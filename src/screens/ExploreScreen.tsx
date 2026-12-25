@@ -67,6 +67,7 @@ import { COMPARISON_LIMIT } from '../utils/propertyComparison';
 import { PropertyCard } from '../components/PropertyCard';
 import { AdminCard } from '../components/AdminCard';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
+import { isWaDumpVisible } from '../utils/waDumpSimple';
 
 interface ExploreScreenProps {
   onOpenProperty: (p: PropertyItem) => void;
@@ -486,6 +487,12 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
           .join(' ')
           .toLowerCase();
         if (!haystack.includes(q) && !privateResult?.ids.has(p.id)) return false;
+      }
+
+      if (!isStaff && /whatsapp|wa[\s_-]?dump/i.test(String(p.source ?? ''))) {
+        if (!isWaDumpVisible({ isRental: isRentalTab(p.tab), amountInr: amt, lastPostedAt: p.lastUpdated })) {
+          return false;
+        }
       }
 
       return true;

@@ -33,6 +33,7 @@ import { resolvePropertyMedia } from '../utils/projectMedia';
 import { buildPropertySeoPath } from '../utils/seoUrls';
 import { useTlcStore } from '../store/useTlcStore';
 import { WhatsAppIcon } from './WhatsAppIcon';
+import { formatRelativeLastPosted } from '../utils/waDumpSimple';
 
 interface PropertyCardProps {
   property: PropertyItem;
@@ -260,7 +261,11 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
             return (
               <div className="pt-2 border-t border-[#F0EDE7] dark:border-[#232A30] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
                 <span className="truncate flex items-center gap-1" title={attr.postedTooltip}>
-                  <span>{attr.postedAgeLabel}</span>
+                  <span>
+                    {/whatsapp|wa[\s_-]?dump/i.test(String(property.source ?? '')) && property.lastUpdated
+                      ? `Last Posted: ${formatRelativeLastPosted(property.lastUpdated)}`
+                      : attr.postedAgeLabel}
+                  </span>
                   {attr.displayName && (
                     <>
                       <span>·</span>
