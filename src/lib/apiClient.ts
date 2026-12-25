@@ -538,7 +538,12 @@ export async function apiRequest<T>(
     return {
       ok: response.ok && json.ok !== false,
       status: response.status,
-      message: response.status === 413 ? 'Upload too large. Remove some photos and save in smaller batches.' : typeof json.message === 'string' ? json.message : undefined,
+      message:
+        typeof json.message === 'string' && json.message.trim().length > 0
+          ? json.message
+          : response.status === 413
+            ? 'File or request exceeds upload size limits (PDF brochures: max 50 MB via direct cloud upload; photos: max 6 MB each; inline JSON API: max 10 MB).'
+            : undefined,
       code: typeof json.code === 'string' ? json.code : undefined,
       data: json as unknown as T,
     };
@@ -2947,10 +2952,30 @@ export const tlcApi = {
     });
   },
 
+  async createAiIntakeUploadUrl(payload: {
+    fileName?: string;
+    mimeType?: string;
+    byteSize?: number;
+  }) {
+    return apiRequest<{
+      ok: boolean;
+      bucket: string;
+      objectPath: string;
+      signedUploadUrl: string;
+      token: string;
+    }>('/api/ai/assistant/upload-url', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   async extractShareIntake(payload: {
     title?: string;
     text?: string;
     url?: string;
+    storagePath?: string;
+    mimeType?: string;
+    imageUrls?: string[];
     pdf?: { data: string; mimeType?: string; fileName?: string };
     images?: Array<{ data: string; mimeType?: string; fileName?: string }>;
   }) {

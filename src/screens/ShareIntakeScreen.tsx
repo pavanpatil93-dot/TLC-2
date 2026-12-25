@@ -262,16 +262,82 @@ export const ShareIntakeScreen: React.FC = () => {
     setExtracting(true);
     setExtractError(null);
     try {
+      const MAX_SIGNED_PDF_BYTES = 50 * 1024 * 1024;
+      const MAX_INLINE_PDF_BYTES = 7 * 1024 * 1024;
       const pdfItem = items.find((i) => i.isPdf);
       const imageItems = items.filter((i) => !i.isPdf).slice(0, 4);
 
-      const pdfPayload = pdfItem
-        ? {
+      let storagePath: string | undefined;
+      let pdfPayload:
+        | { data: string; mimeType?: string; fileName?: string }
+        | undefined;
+
+      if (pdfItem) {
+        if (pdfItem.blob.size > MAX_SIGNED_PDF_BYTES) {
+          const sizeMb = (pdfItem.blob.size / (1024 * 1024)).toFixed(1);
+          setExtractError(
+            `PDF "${pdfItem.name}" (${sizeMb} MB) exceeds the 50 MB maximum brochure upload limit.`
+          );
+          return;
+        }
+
+        const ticketRes = await tlcApi.createAiIntakeUploadUrl({
+          fileName: pdfItem.name,
+          mimeType: 'application/pdf',
+          byteSize: pdfItem.blob.size,
+        });
+
+        if (
+          ticketRes.ok &&
+          ticketRes.data?.signedUploadUrl &&
+          ticketRes.data?.objectPath
+        ) {
+          const putResp = await fetch(ticketRes.data.signedUploadUrl, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/pdf',
+            },
+            body: pdfItem.blob,
+          });
+          if (putResp.ok) {
+            storagePath = ticketRes.data.objectPath;
+          } else if (pdfItem.blob.size <= MAX_INLINE_PDF_BYTES) {
+            pdfPayload = {
+              data: await blobToBase64(pdfItem.blob),
+              mimeType: 'application/pdf',
+              fileName: pdfItem.name,
+            };
+          } else {
+            const sizeMb = (pdfItem.blob.size / (1024 * 1024)).toFixed(1);
+            setExtractError(
+              `Direct cloud upload failed (HTTP ${putResp.status}) for "${pdfItem.name}" (${sizeMb} MB). Please retry on a stable connection.`
+            );
+            return;
+          }
+        } else if (
+          ticketRes.status === 413 ||
+          ticketRes.status === 401 ||
+          ticketRes.status === 403
+        ) {
+          setExtractError(
+            ticketRes.message || 'Not authorized or file exceeds the 50 MB PDF limit.'
+          );
+          return;
+        } else if (pdfItem.blob.size <= MAX_INLINE_PDF_BYTES) {
+          pdfPayload = {
             data: await blobToBase64(pdfItem.blob),
             mimeType: 'application/pdf',
             fileName: pdfItem.name,
-          }
-        : undefined;
+          };
+        } else {
+          const sizeMb = (pdfItem.blob.size / (1024 * 1024)).toFixed(1);
+          setExtractError(
+            ticketRes.message ||
+              `PDF "${pdfItem.name}" (${sizeMb} MB) exceeds the 7 MB inline limit and direct cloud storage is unavailable.`
+          );
+          return;
+        }
+      }
 
       const imagePayloads = await Promise.all(
         imageItems.map(async (img) => {
@@ -291,7 +357,9 @@ export const ShareIntakeScreen: React.FC = () => {
         title: sharedTitle,
         text: sharedText,
         url: sharedUrl,
-        pdf: pdfPayload,
+        ...(storagePath
+          ? { storagePath, mimeType: 'application/pdf' }
+          : { pdf: pdfPayload }),
         images: imagePayloads,
       });
       if (!res.ok || !res.data?.result) {

@@ -4,6 +4,11 @@ import type { GeminiInteractionsClient } from './client.js';
 import { assertUsableGeminiConfig, type GeminiRuntimeConfig, getSafeGeminiStatus, loadGeminiConfig } from './config.js';
 import { extractCommercialProjectBrochure } from './brochureExtractor.js';
 import { generateCommercialPropertyDescription } from './descriptionGenerator.js';
+import {
+  type AiIntakeStorageAdapter,
+  createSupabaseAiIntakeStorageAdapter,
+  type GeminiFilesApiClient,
+} from './geminiFilesClient.js';
 import { extractClientRequirementAndLead, matchCommercialInventory } from './leadAndMatcher.js';
 import { classifyCommercialPropertyPhoto } from './photoClassifier.js';
 import {
@@ -23,8 +28,12 @@ export interface CreateAiRouterDeps {
   config?: GeminiRuntimeConfig;
   rateLimiter?: AiRateLimiter;
   clientOverride?: GeminiInteractionsClient;
-  /** Optional auth middleware injected by ChatGPT's server/app.ts (e.g., requireAuth + staff/submitter role check). */
+  storageAdapter?: AiIntakeStorageAdapter;
+  geminiFilesClient?: GeminiFilesApiClient;
+  /** Optional auth middleware injected by server/app.ts (e.g., requirePermission for active TLC staff). */
   authMiddleware?: (req: Request, res: Response, next: NextFunction) => void;
+  /** Optional actor resolver for per-user storage paths (<user_id>/<uuid>.pdf) and bearer pass-through. */
+  getActor?: (req: Request) => { id: string; accessToken?: string } | null;
   /** Optional rate-limit key resolver (e.g., req.auth?.userId || req.ip). */
   getRateLimitKey?: (req: Request) => string;
   /** Optional async providers for duplicate & matching checks against live Postgres inventory/projects. */
@@ -65,6 +74,17 @@ function handleAiRouteError(res: Response, err: unknown) {
 export function createAiRouter(deps: CreateAiRouterDeps = {}): Router {
   const router = express.Router();
   const resolveConfig = () => deps.config ?? loadGeminiConfig();
+  const resolveStorageAdapter = () => deps.storageAdapter ?? createSupabaseAiIntakeStorageAdapter();
+  const resolveActor = (req: Request): { id: string; accessToken?: string } | null => {
+    if (deps.getActor) {
+      return deps.getActor(req);
+    }
+    if (req.principal?.id) {
+      return { id: req.principal.id, accessToken: req.accessToken };
+    }
+    return null;
+  };
+
   const limiter =
     deps.rateLimiter ??
     createAiRateLimiter({
@@ -73,6 +93,25 @@ export function createAiRouter(deps: CreateAiRouterDeps = {}): Router {
     });
 
   router.use(express.json({ limit: '16mb' }));
+  router.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (
+      err &&
+      typeof err === 'object' &&
+      ((err as { type?: string }).type === 'entity.too.large' ||
+        (err as { status?: number }).status === 413 ||
+        (err as { statusCode?: number }).statusCode === 413)
+    ) {
+      res.status(413).json({
+        ok: false,
+        code: 'PAYLOAD_TOO_LARGE',
+        message:
+          'Inline JSON body exceeds the maximum request limit. Upload PDF brochures (up to 50 MB) directly via POST /api/ai/assistant/upload-url.',
+        retryable: false,
+      });
+      return;
+    }
+    next(err);
+  });
 
   if (deps.authMiddleware) {
     router.use(deps.authMiddleware);
@@ -99,6 +138,49 @@ export function createAiRouter(deps: CreateAiRouterDeps = {}): Router {
   };
 
   const rateLimitMw = createAiRateLimitMiddleware(limiter, deps.getRateLimitKey);
+
+  router.post('/upload-url', rateLimitMw, async (req, res) => {
+    try {
+      const actor = resolveActor(req);
+      if (!actor?.id && !deps.authMiddleware) {
+        res.status(401).json({
+          ok: false,
+          code: 'AUTH_REQUIRED',
+          message: 'Active TLC staff authentication is required to request a signed upload URL.',
+        });
+        return;
+      }
+      const body = (req.body || {}) as Record<string, unknown>;
+      const mimeType =
+        typeof body.mimeType === 'string'
+          ? body.mimeType
+          : typeof body.contentType === 'string'
+            ? body.contentType
+            : 'application/pdf';
+      const byteSize =
+        typeof body.byteSize === 'number'
+          ? body.byteSize
+          : typeof body.fileSize === 'number'
+            ? body.fileSize
+            : undefined;
+
+      const ticket = await resolveStorageAdapter().createSignedPdfUploadUrl({
+        userId: actor?.id || 'staff',
+        mimeType,
+        byteSize,
+        accessToken: actor?.accessToken,
+      });
+      res.json({
+        ok: true,
+        bucket: ticket.bucket,
+        objectPath: ticket.objectPath,
+        signedUploadUrl: ticket.signedUploadUrl,
+        token: ticket.token,
+      });
+    } catch (err) {
+      handleAiRouteError(res, err);
+    }
+  });
 
   router.post('/extract-property', requireUsableAiConfig, rateLimitMw, async (req, res) => {
     try {
@@ -267,6 +349,7 @@ export function createAiRouter(deps: CreateAiRouterDeps = {}): Router {
 
   router.post('/extract-share-intake', rateLimitMw, async (req, res) => {
     try {
+      const actor = resolveActor(req);
       const body = (req.body || {}) as Record<string, unknown>;
       const pdfObj =
         body.pdf && typeof body.pdf === 'object' && !Array.isArray(body.pdf)
@@ -291,12 +374,21 @@ export function createAiRouter(deps: CreateAiRouterDeps = {}): Router {
               fileName: typeof item.fileName === 'string' ? item.fileName : undefined,
             }))
         : undefined;
+      const imageUrls = Array.isArray(body.imageUrls)
+        ? body.imageUrls.filter((u): u is string => typeof u === 'string')
+        : undefined;
       const result = await extractShareIntakePackage({
         title: typeof body.title === 'string' ? body.title : undefined,
         text: typeof body.text === 'string' ? body.text : undefined,
         url: typeof body.url === 'string' ? body.url : undefined,
+        storagePath: typeof body.storagePath === 'string' ? body.storagePath : undefined,
+        mimeType: typeof body.mimeType === 'string' ? body.mimeType : undefined,
+        imageUrls,
         pdf: pdfObj,
         images,
+        accessToken: actor?.accessToken,
+        storageAdapter: deps.storageAdapter,
+        geminiFilesClient: deps.geminiFilesClient,
         config: resolveConfig(),
         clientOverride: deps.clientOverride,
       });

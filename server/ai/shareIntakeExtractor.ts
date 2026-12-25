@@ -6,6 +6,14 @@ import {
 } from './client.js';
 import { type GeminiRuntimeConfig, loadGeminiConfig } from './config.js';
 import {
+  type AiIntakeStorageAdapter,
+  createGeminiFilesApiClient,
+  createSupabaseAiIntakeStorageAdapter,
+  type GeminiFilesApiClient,
+  validateAiIntakeStoragePath,
+  withGeminiStoredPdfHandle,
+} from './geminiFilesClient.js';
+import {
   normalizeDevanagariDigits,
   redactConfidentialContactsForModel,
   safeNullableNumber,
@@ -57,8 +65,14 @@ export interface ShareIntakeExtractionInput {
   title?: string;
   text?: string;
   url?: string;
+  storagePath?: string;
+  mimeType?: string;
+  imageUrls?: string[];
   pdf?: { data: string; mimeType?: string; fileName?: string };
   images?: Array<{ data: string; mimeType?: string; fileName?: string }>;
+  accessToken?: string;
+  storageAdapter?: AiIntakeStorageAdapter;
+  geminiFilesClient?: GeminiFilesApiClient;
   config?: GeminiRuntimeConfig;
   clientOverride?: GeminiInteractionsClient;
 }
@@ -309,6 +323,51 @@ export function computeMissingIntakeChecklist(
   return { missingForProject, missingForUnit };
 }
 
+function inferImageMimeTypeFromUrl(rawUrl: string): string {
+  const pathname = rawUrl.split('?')[0].split('#')[0].toLowerCase();
+  if (pathname.endsWith('.png')) return 'image/png';
+  if (pathname.endsWith('.webp')) return 'image/webp';
+  if (pathname.endsWith('.heic')) return 'image/heic';
+  if (pathname.endsWith('.heif')) return 'image/heif';
+  return 'image/jpeg';
+}
+
+function normalizeImageUrls(rawUrls?: string[]): Array<{ uri: string; mimeType: string }> {
+  if (!Array.isArray(rawUrls)) return [];
+  const normalized: Array<{ uri: string; mimeType: string }> = [];
+  for (const raw of rawUrls.slice(0, 8)) {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) continue;
+    if (!/^https?:\/\//i.test(trimmed)) {
+      throw new AiModuleError(
+        'INVALID_INPUT',
+        `Invalid imageUrl "${trimmed.slice(0, 80)}". Only http(s) image URLs are supported.`,
+        400,
+        false
+      );
+    }
+    normalized.push({
+      uri: trimmed,
+      mimeType: inferImageMimeTypeFromUrl(trimmed),
+    });
+  }
+  return normalized;
+}
+
+function mergeShareIntakeFields(
+  base: ShareIntakeExtractedFields,
+  overlay: ShareIntakeExtractedFields
+): ShareIntakeExtractedFields {
+  return {
+    ...base,
+    ...Object.fromEntries(
+      Object.entries(overlay).filter(([, v]) =>
+        Array.isArray(v) ? v.length > 0 : v !== null && v !== undefined && v !== ''
+      )
+    ),
+  } as ShareIntakeExtractedFields;
+}
+
 export async function extractShareIntakePackage(
   input: ShareIntakeExtractionInput
 ): Promise<ShareIntakeExtractionResult> {
@@ -316,15 +375,33 @@ export async function extractShareIntakePackage(
     .map((v) => String(v || '').trim())
     .filter(Boolean);
   const combinedText = textParts.join('\n');
-  const redactedText = combinedText
-    ? redactConfidentialContactsForModel(combinedText).modelSafePromptText
-    : '';
+  const redaction = combinedText ? redactConfidentialContactsForModel(combinedText) : null;
+  const redactedText = redaction ? redaction.modelSafePromptText : '';
+  const cleanWorkingText = redaction ? redaction.cleanWorkingText : '';
 
-  const hasPdf = Boolean(input.pdf && typeof input.pdf.data === 'string' && input.pdf.data.trim());
+  const rawStoragePath = typeof input.storagePath === 'string' ? input.storagePath.trim() : '';
+  const hasStoredPdf = rawStoragePath.length > 0;
+  let safeStoragePath = '';
+  if (hasStoredPdf) {
+    safeStoragePath = validateAiIntakeStoragePath(rawStoragePath);
+    const normalizedStoredMime = String(input.mimeType ?? 'application/pdf').trim().toLowerCase();
+    if (normalizedStoredMime && normalizedStoredMime !== 'application/pdf') {
+      throw new AiModuleError(
+        'INVALID_INPUT',
+        `storagePath extraction only supports application/pdf, received "${input.mimeType}".`,
+        400,
+        false
+      );
+    }
+  }
+
+  const normalizedImageUrls = normalizeImageUrls(input.imageUrls);
+  const hasImageUrls = normalizedImageUrls.length > 0;
+  const hasInlinePdf = Boolean(input.pdf && typeof input.pdf.data === 'string' && input.pdf.data.trim());
   const rawImages = Array.isArray(input.images) ? input.images.slice(0, 4) : [];
-  const hasImages = rawImages.some((img) => typeof img?.data === 'string' && img.data.trim());
+  const hasInlineImages = rawImages.some((img) => typeof img?.data === 'string' && img.data.trim());
 
-  if (!combinedText && !hasPdf && !hasImages) {
+  if (!combinedText && !hasStoredPdf && !hasInlinePdf && !hasImageUrls && !hasInlineImages) {
     throw new AiModuleError(
       'INVALID_INPUT',
       'Provide a PDF brochure, photos, or text to extract.',
@@ -334,35 +411,32 @@ export async function extractShareIntakePackage(
   }
 
   const config = input.config ?? loadGeminiConfig();
-  const canUseAi = Boolean(input.clientOverride || (config.apiKey && config.apiKey.trim().length > 0));
+  const hasGeminiApiKey = Boolean(config.apiKey && config.apiKey.trim().length > 0);
+  const canUseAi = Boolean(input.clientOverride || hasGeminiApiKey);
 
-  let extracted = deterministicExtractShareText(redactedText);
+  let extracted = deterministicExtractShareText(cleanWorkingText);
   let usedAi = false;
   const warnings: string[] = [];
 
-  if (canUseAi) {
-    const contentParts: GeminiContentPart[] = [];
+  const buildBaseParts = (): GeminiContentPart[] => {
+    const parts: GeminiContentPart[] = [];
     if (redactedText) {
-      contentParts.push({
+      parts.push({
         type: 'text',
         text: `Shared intake text/notes:\n${redactedText}`,
       });
     } else {
-      contentParts.push({
+      parts.push({
         type: 'text',
         text: 'Extract commercial project and unit details from the attached PDF/images.',
       });
     }
 
-    if (hasPdf && input.pdf) {
-      const validatedPdf = validateBase64Media(
-        { data: input.pdf.data, mimeType: input.pdf.mimeType || 'application/pdf' },
-        'pdf'
-      );
-      contentParts.push({
-        type: 'document',
-        data: validatedPdf.base64Data,
-        mime_type: validatedPdf.mimeType,
+    for (const imgUrl of normalizedImageUrls) {
+      parts.push({
+        type: 'image',
+        uri: imgUrl.uri,
+        mime_type: imgUrl.mimeType,
       });
     }
 
@@ -372,10 +446,86 @@ export async function extractShareIntakePackage(
         { data: img.data, mimeType: img.mimeType || 'image/jpeg' },
         'image'
       );
-      contentParts.push({
+      parts.push({
         type: 'image',
         data: validatedImg.base64Data,
         mime_type: validatedImg.mimeType,
+      });
+    }
+
+    return parts;
+  };
+
+  if (hasStoredPdf) {
+    const geminiFilesClient =
+      input.geminiFilesClient ??
+      (hasGeminiApiKey ? createGeminiFilesApiClient({ apiKey: config.apiKey }) : null);
+
+    if (!canUseAi || !geminiFilesClient) {
+      warnings.push(
+        'Gemini AI / Files API is not configured in this environment (GEMINI_API_KEY missing); only explicit text details could be parsed.'
+      );
+    } else {
+      const baseParts = buildBaseParts();
+      const storageAdapter = input.storageAdapter ?? createSupabaseAiIntakeStorageAdapter();
+      try {
+        const aiResp = await withGeminiStoredPdfHandle(
+          {
+            storagePath: safeStoragePath,
+            accessToken: input.accessToken,
+            storageAdapter,
+            geminiFilesClient,
+          },
+          async (handle) => {
+            const contentParts: GeminiContentPart[] = [
+              baseParts[0],
+              {
+                type: 'document',
+                uri: handle.fileUri,
+                mime_type: handle.mimeType || 'application/pdf',
+              },
+              ...baseParts.slice(1),
+            ];
+            return invokeGeminiStructuredJson<Record<string, unknown>>({
+              input: contentParts,
+              systemInstruction: SHARE_INTAKE_SYSTEM_INSTRUCTION,
+              schema: SHARE_INTAKE_SCHEMA,
+              config,
+              clientOverride: input.clientOverride,
+              thinkingLevel: 'medium',
+              maxOutputTokens: 2048,
+            });
+          }
+        );
+        const aiFields = normalizeShareIntakeFields(aiResp.data);
+        extracted = mergeShareIntakeFields(extracted, aiFields);
+        usedAi = true;
+      } catch (err) {
+        if (
+          err instanceof AiModuleError &&
+          (err.code === 'PAYLOAD_TOO_LARGE' ||
+            (err.code === 'INVALID_INPUT' && err.statusCode === 400))
+        ) {
+          throw err;
+        }
+        const reason = err instanceof Error ? err.message : 'Gemini Files API handle failed.';
+        warnings.push(
+          `Large PDF extraction fell back to deterministic text parsing: ${reason}`
+        );
+      }
+    }
+  } else if (canUseAi) {
+    const contentParts = buildBaseParts();
+
+    if (hasInlinePdf && input.pdf) {
+      const validatedPdf = validateBase64Media(
+        { data: input.pdf.data, mimeType: input.pdf.mimeType || 'application/pdf' },
+        'pdf'
+      );
+      contentParts.splice(1, 0, {
+        type: 'document',
+        data: validatedPdf.base64Data,
+        mime_type: validatedPdf.mimeType,
       });
     }
 
@@ -389,16 +539,9 @@ export async function extractShareIntakePackage(
       maxOutputTokens: 2048,
     });
     const aiFields = normalizeShareIntakeFields(aiResp.data);
-    extracted = {
-      ...extracted,
-      ...Object.fromEntries(
-        Object.entries(aiFields).filter(([, v]) =>
-          Array.isArray(v) ? v.length > 0 : v !== null && v !== undefined && v !== ''
-        )
-      ),
-    } as ShareIntakeExtractedFields;
+    extracted = mergeShareIntakeFields(extracted, aiFields);
     usedAi = true;
-  } else if (hasPdf || hasImages) {
+  } else if (hasInlinePdf || hasImageUrls || hasInlineImages) {
     warnings.push(
       'Gemini AI is not configured in this environment; only explicit text details could be parsed.'
     );

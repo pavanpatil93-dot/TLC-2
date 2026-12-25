@@ -580,6 +580,24 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   });
 
   app.use('/api', express.json({ limit: '10mb' }));
+  app.use('/api', (err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (
+      err &&
+      typeof err === 'object' &&
+      ((err as { type?: string }).type === 'entity.too.large' ||
+        (err as { status?: number }).status === 413 ||
+        (err as { statusCode?: number }).statusCode === 413)
+    ) {
+      res.status(413).json({
+        ok: false,
+        code: 'PAYLOAD_TOO_LARGE',
+        message:
+          'Request body exceeds the 10 MB inline API JSON limit. Upload large PDF brochures (up to 50 MB) via POST /api/ai/assistant/upload-url.',
+      });
+      return;
+    }
+    next(err);
+  });
   app.use('/api', attachPrincipal);
   const safeTextIntake = createSafeTextIntake();
   const pilotPermission = requirePermission(p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active');
@@ -596,6 +614,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           p.role !== UserRole.READ_ONLY,
         'TLC AI Assistant is restricted to active authorized TLC staff.'
       ),
+      getActor: (req) =>
+        req.principal ? { id: req.principal.id, accessToken: req.accessToken } : null,
       getRateLimitKey: (req) => req.principal?.id || req.ip || 'staff',
       getExistingInventory: async () => (db.isConfigured() ? db.listProperties().catch(() => []) : []),
       getExistingProjects: async () => (db.isConfigured() ? db.listProjects().catch(() => []) : []),
