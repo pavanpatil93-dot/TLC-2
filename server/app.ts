@@ -145,6 +145,7 @@ import { validateCommercialTerms } from './propertyTermsPolicy.js';
 import { detectDuplicatePropertyListing } from './propertyDuplicatePolicy.js';
 import { applyServerProjectInheritance } from '../src/utils/projectInheritance.js';
 import { parseCommercialPath } from '../src/utils/globalCommercialSeo.js';
+import { parseLocalityCommercialPath } from '../src/utils/localitySeoPages.js';
 import {
   buildDeveloperInviteOgMetadata,
   buildOgMetadataForRoutePath,
@@ -4453,7 +4454,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }).send(rendered);
   };
 
-  // Global /commercial/* routes pass through to SSR HTML handler (HTTP 200); legacy URLs 301 redirect
+  // Global /commercial/* routes pass through to SSR HTML handler (HTTP 200 or 404); legacy URLs 301 redirect
   app.get('/commercial/{*splat}', (req, res, next) => {
     const parsed = parseCommercialSeoRoute(req.path);
     if (parsed.valid) {
@@ -4462,7 +4463,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       res.redirect(301, `${parsed.canonicalPath}${query}`);
       return;
     }
-    if (parseCommercialPath(req.path)) {
+    if (parseCommercialPath(req.path) || parseLocalityCommercialPath(req.path)) {
       next();
       return;
     }
