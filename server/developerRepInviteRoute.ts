@@ -57,7 +57,7 @@ function encodeInviteLabel(meta: ParsedInviteLabelMeta): string {
   return `${INVITE_META_PREFIX}${compact}`;
 }
 
-function decodeInviteLabel(label: string): ParsedInviteLabelMeta | null {
+export function decodeDeveloperInviteLabel(label: string): ParsedInviteLabelMeta | null {
   const trimmed = (label || '').trim();
   if (trimmed.startsWith(INVITE_META_PREFIX)) {
     try {
@@ -651,7 +651,7 @@ export function createDeveloperRepInviteRouter(deps: {
       return;
     }
 
-    const meta = decodeInviteLabel(inv.label);
+    const meta = decodeDeveloperInviteLabel(inv.label);
     if (!meta?.projectId) {
       res.status(404).json({ ok: false, code: 'INVITE_INVALID_SCOPE', message: 'Invitation is not linked to a project.' });
       return;
@@ -714,7 +714,7 @@ export function createDeveloperRepInviteRouter(deps: {
       return;
     }
 
-    const meta = decodeInviteLabel(inv.label);
+    const meta = decodeDeveloperInviteLabel(inv.label);
     if (!meta?.projectId) {
       res.status(400).json({ ok: false, code: 'INVITE_INVALID_SCOPE', message: 'Invalid project invitation.' });
       return;

@@ -8,7 +8,7 @@ import { createPostgresSiteVisitStore } from './siteVisitsPostgres.js';
 import { createPostgresBrokerageLedgerStore } from './brokerageLedgerPostgres.js';
 import { createBetaFeedbackRouter, createInMemoryBetaFeedbackStore } from './betaFeedbackRoute.js';
 import { createPostgresBetaFeedbackStore } from './betaFeedbackPostgres.js';
-import { createSourcingIntakeRouter, createInMemorySourcingIntakeStore } from './sourcingIntakeRoute.js';
+import { createSourcingIntakeRouter, createInMemorySourcingIntakeStore, hashIntakeToken } from './sourcingIntakeRoute.js';
 import { createPostgresSourcingIntakeStore } from './sourcingIntakePostgres.js';
 import { createDeveloperPortalRouter, createInMemoryDeveloperPortalStore } from './developerPortalRoute.js';
 import { createPostgresDeveloperPortalStore } from './developerPortalPostgres.js';
@@ -62,7 +62,7 @@ import { createProjectCleanupRouter, type ProjectCleanupRepository } from './pro
 import { isProjectPubliclyVisible } from './projectCleanup.js';
 import { createProjectManagementRouter } from './projectManagementRoute.js';
 import { createDeveloperRouter } from './developerRoute.js';
-import { createDeveloperRepInviteRouter, createDeveloperRepSessionSigner } from './developerRepInviteRoute.js';
+import { createDeveloperRepInviteRouter, createDeveloperRepSessionSigner, decodeDeveloperInviteLabel } from './developerRepInviteRoute.js';
 import { createLeadsRouter } from './leadsRoute.js';
 import { classifyBrokerConnectSegments, inferPuneZoneFromLocality } from '../src/utils/developerRepInvite.js';
 import {
@@ -146,6 +146,7 @@ import { detectDuplicatePropertyListing } from './propertyDuplicatePolicy.js';
 import { applyServerProjectInheritance } from '../src/utils/projectInheritance.js';
 import { parseCommercialPath } from '../src/utils/globalCommercialSeo.js';
 import {
+  buildDeveloperInviteOgMetadata,
   buildOgMetadataForRoutePath,
   findProjectBySlugOrId,
   injectOgMetaIntoHtml,
@@ -6899,6 +6900,91 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       resolvePrincipal: async (req) => req.principal ?? null,
     }),
   );
+
+  const renderDeveloperInviteOgHtml = async (
+    req: express.Request,
+    res: express.Response,
+    rawToken: string,
+    queryProjectId: string
+  ) => {
+    let targetProjectId = queryProjectId.trim();
+    if (!targetProjectId && rawToken.trim().length >= 12) {
+      try {
+        const inv = await devRepInviteStore.findInvitationByHash(hashIntakeToken(rawToken.trim()));
+        if (inv?.label) {
+          const decoded = decodeDeveloperInviteLabel(inv.label);
+          if (decoded?.projectId) targetProjectId = decoded.projectId.trim();
+        }
+      } catch {
+        // Zero 500s on expired/missing/unconfigured token lookup
+      }
+    }
+    let matchedProject: DirectoryProject | null = null;
+    let centralMedia: PropertyMediaItem[] = [];
+    if (targetProjectId) {
+      try {
+        const [projects, media] = await Promise.all([
+          loadAllEffectiveCommercialProjectsForPortals().catch(() => []),
+          typeof publicDb.listCentralMedia === 'function'
+            ? publicDb.listCentralMedia().catch(() => [])
+            : Promise.resolve([]),
+        ]);
+        matchedProject =
+          projects.find((p) => p.id.toLowerCase() === targetProjectId.toLowerCase()) ?? null;
+        centralMedia = media;
+      } catch {
+        // Fall back cleanly to branded OG card
+      }
+    }
+    const meta = buildDeveloperInviteOgMetadata({
+      project: matchedProject,
+      centralMedia,
+      originalUrl: req.originalUrl || req.path || '/',
+    });
+    const candidateHtmlPaths = [
+      path.resolve(process.cwd(), 'dist/index.html'),
+      path.resolve(process.cwd(), 'index.html'),
+    ];
+    let html = '';
+    for (const candidate of candidateHtmlPaths) {
+      if (fs.existsSync(candidate)) {
+        html = fs.readFileSync(candidate, 'utf8');
+        break;
+      }
+    }
+    if (!html) {
+      html =
+        '<!doctype html><html lang="en"><head><meta charset="UTF-8" /><title>The Leasing Company</title></head><body><div id="root"></div></body></html>';
+    }
+    const rendered = injectOgMetaIntoHtml(html, meta);
+    res
+      .status(200)
+      .set({
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'public, max-age=60',
+        'X-Robots-Tag': 'noindex, nofollow',
+      })
+      .send(rendered);
+  };
+
+  app.get('/invite/developer/:token', async (req, res) => {
+    await renderDeveloperInviteOgHtml(
+      req,
+      res,
+      String(req.params.token || ''),
+      String(req.query.projectId || '')
+    );
+  });
+
+  app.get('/', async (req, res, next) => {
+    const intakeToken = String(req.query.intakeToken || '').trim();
+    const projectId = String(req.query.projectId || '').trim();
+    if (!intakeToken && !projectId) {
+      next();
+      return;
+    }
+    await renderDeveloperInviteOgHtml(req, res, intakeToken, projectId);
+  });
   app.use('/api/projects', projectManagementRoutes.publicRouter);
   app.use('/api/admin/projects', projectManagementRoutes.adminRouter);
   const developerRoutes = createDeveloperRouter({
