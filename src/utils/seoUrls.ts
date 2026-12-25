@@ -583,3 +583,105 @@ export function isPropertyRoutePath(pathname: string): boolean {
 export function isLegacyPropertiesPluralDetailPath(pathname: string): boolean {
   return /^\/properties\/[^/?#]+\/?$/i.test(pathname);
 }
+
+export type ColdLoadAppRoute =
+  | 'dashboard'
+  | 'explore'
+  | 'projects'
+  | 'project-admin'
+  | 'tlc-connect'
+  | 'shorts'
+  | 'flex'
+  | 'services'
+  | 'compare'
+  | 'saved'
+  | 'brokerage-calc'
+  | 'pune-intel'
+  | 'property-detail'
+  | 'project-detail';
+
+export function resolveBrowserLocationState(
+  rawPathname: string,
+  rawSearch = ''
+): {
+  route: ColdLoadAppRoute;
+  propertySlug: string | null;
+  projectSlug: string | null;
+  directoryRoute: ParsedDirectorySeoPath | null;
+  urlRef: string | null;
+  initialQuery: string;
+} {
+  const pathname = rawPathname || '/';
+  const params = new URLSearchParams(rawSearch || '');
+  const urlRef = params.get('ref')?.trim() || null;
+  const initialQuery = (
+    params.get('q') ||
+    params.get('project') ||
+    params.get('building') ||
+    ''
+  ).trim();
+
+  const propMatch = pathname.match(/^\/propert(?:y|ies)\/([^/?#]+)/i);
+  if (propMatch?.[1]) {
+    return {
+      route: 'property-detail',
+      propertySlug: decodeURIComponent(propMatch[1]).trim(),
+      projectSlug: null,
+      directoryRoute: null,
+      urlRef,
+      initialQuery,
+    };
+  }
+
+  const projMatch = pathname.match(/^\/projects\/([^/?#]+)/i);
+  if (projMatch?.[1]) {
+    return {
+      route: 'project-detail',
+      propertySlug: null,
+      projectSlug: decodeURIComponent(projMatch[1]).trim(),
+      directoryRoute: null,
+      urlRef,
+      initialQuery,
+    };
+  }
+
+  const directoryRoute = parseDirectorySeoPath(pathname);
+  if (directoryRoute) {
+    return {
+      route: 'explore',
+      propertySlug: null,
+      projectSlug: null,
+      directoryRoute,
+      urlRef,
+      initialQuery,
+    };
+  }
+
+  const page = pathname.replace(/\/$/, '').toLowerCase();
+  const route: ColdLoadAppRoute =
+    page === '/properties' || page === '/property' || page.startsWith('/commercial/')
+      ? 'explore'
+      : page === '/projects' || page === '/developers'
+        ? 'projects'
+        : page === '/project-admin'
+          ? 'project-admin'
+          : page === '/tlc-connect'
+            ? 'tlc-connect'
+            : page === '/shorts'
+              ? 'shorts'
+              : page === '/flex'
+                ? 'flex'
+                : page === '/services'
+                  ? 'services'
+                  : page === '/compare'
+                    ? 'compare'
+                    : page === '/saved'
+                      ? 'saved'
+                      : page === '/calculators'
+                        ? 'brokerage-calc'
+                        : page === '/intelligence'
+                          ? 'pune-intel'
+                          : 'dashboard';
+  return { route, propertySlug: null, projectSlug: null, directoryRoute: null, urlRef, initialQuery };
+}
+

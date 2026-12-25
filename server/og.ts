@@ -575,20 +575,22 @@ export async function buildOgMetadataForRoutePath(
         const prj = resolved.project;
         const canonicalProjUrl = `${origin}/projects/${encodeURIComponent(resolved.canonicalSlug)}`;
         const projImageUrl = `${origin}/api/og/image/project/${encodeURIComponent(resolved.canonicalSlug)}`;
-        const publicDeveloper = sanitizePublicDeveloperName(prj.developerName);
         const cleanName = scrubPublicPlaceholder(prj.officialName);
         const cleanLoc = scrubPublicPlaceholder(prj.locality);
         const cleanStatus = scrubPublicPlaceholder(prj.constructionStatus);
         const cleanArea = scrubPublicPlaceholder(prj.areaRange);
         const cleanPrice = scrubPublicPlaceholder(prj.priceRange);
+        const cleanAssetMix = scrubPublicPlaceholder(prj.subcategory || prj.category);
+        const cleanGrade = scrubPublicPlaceholder(prj.buildingGrade);
+        const cleanRera = prj.reraNumber ? `MahaRERA ${scrubPublicPlaceholder(prj.reraNumber)}` : '';
         const eligible = isProjectSeoEligible(prj);
         const projTitle = scrubPublicSeoText(
           cleanLoc
-            ? `${cleanName} — Commercial Properties in ${cleanLoc}, Pune | The Leasing Company`
-            : `${cleanName} | The Leasing Company Pune`
+            ? `${cleanName}, ${cleanLoc} Pune — Offices, Retail & Rent/Sale | The Leasing Company`
+            : `${cleanName}, Pune — Offices, Retail & Rent/Sale | The Leasing Company`
         );
         const projDesc = scrubPublicSeoText(
-          [cleanName, publicDeveloper, cleanLoc, 'Pune', cleanStatus, cleanArea, cleanPrice]
+          [cleanName, cleanLoc ? `${cleanLoc}, Pune` : 'Pune', cleanAssetMix, cleanArea, cleanGrade, cleanRera, cleanStatus, cleanPrice]
             .filter(Boolean)
             .join(' · ')
         );
@@ -601,6 +603,14 @@ export async function buildOgMetadataForRoutePath(
           robots: eligible ? 'index, follow' : 'noindex, follow',
           type: 'website',
           structuredData: [
+            {
+              '@context': 'https://schema.org',
+              '@type': 'Organization',
+              '@id': `${origin}/#company`,
+              name: 'The Leasing Company',
+              url: origin,
+              logo: `${origin}/icon-192.png`,
+            },
             {
               '@context': 'https://schema.org',
               '@type': 'Place',

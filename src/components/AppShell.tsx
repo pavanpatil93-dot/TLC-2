@@ -819,7 +819,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               aria-label="The Leasing Company"
               className={`${publicNavigation ? "" : "lg:hidden"} shrink-0 focus-visible:outline-2 focus-visible:outline-[#E96932]`}
             >
-              <TlcLogo className={publicNavigation ? "w-[76px] min-[360px]:w-24 sm:w-32 lg:w-36" : "w-[76px] min-[360px]:w-24 sm:w-28"} />
+              <TlcLogo />
             </button>
             {!publicNavigation && <div className="flex items-center gap-2 text-sm min-w-0">
               <span className="hidden sm:inline text-[#646D72] dark:text-[#9AA3A8] whitespace-nowrap">

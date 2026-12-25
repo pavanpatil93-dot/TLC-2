@@ -108,6 +108,7 @@ import {
   buildSingleProjectSeoSlug,
   findPropertyInListBySlugOrCode,
   parseDirectorySeoPath,
+  resolveBrowserLocationState,
   slugifySeoToken,
   type DirectoryCategorySlug,
   type ParsedDirectorySeoPath,
@@ -140,73 +141,19 @@ function parseBrowserLocationState(): {
   projectSlug: string | null;
   directoryRoute: ParsedDirectorySeoPath | null;
   urlRef: string | null;
+  initialQuery: string;
 } {
   if (typeof window === 'undefined') {
-    return { route: 'dashboard', propertySlug: null, projectSlug: null, directoryRoute: null, urlRef: null };
-  }
-  const pathname = window.location.pathname || '/';
-  const params = new URLSearchParams(window.location.search || '');
-  const urlRef = params.get('ref')?.trim() || null;
-
-  const propMatch = pathname.match(/^\/propert(?:y|ies)\/([^/?#]+)/i);
-  if (propMatch?.[1]) {
     return {
-      route: 'property-detail',
-      propertySlug: decodeURIComponent(propMatch[1]).trim(),
-      projectSlug: null,
-      directoryRoute: null,
-      urlRef,
-    };
-  }
-
-  const projMatch = pathname.match(/^\/projects\/([^/?#]+)/i);
-  if (projMatch?.[1]) {
-    return {
-      route: 'project-detail',
-      propertySlug: null,
-      projectSlug: decodeURIComponent(projMatch[1]).trim(),
-      directoryRoute: null,
-      urlRef,
-    };
-  }
-
-  const directoryRoute = parseDirectorySeoPath(pathname);
-  if (directoryRoute) {
-    return {
-      route: 'explore',
+      route: 'dashboard',
       propertySlug: null,
       projectSlug: null,
-      directoryRoute,
-      urlRef,
+      directoryRoute: null,
+      urlRef: null,
+      initialQuery: '',
     };
   }
-
-  const page = pathname.replace(/\/$/, '').toLowerCase();
-  const route =
-    page === '/properties' || page === '/property' || page.startsWith('/commercial/')
-      ? 'explore'
-      : page === '/projects' || page === '/developers'
-        ? 'projects'
-        : page === '/project-admin'
-          ? 'project-admin'
-          : page === '/tlc-connect'
-            ? 'tlc-connect'
-            : page === '/shorts'
-            ? 'shorts'
-            : page === '/flex'
-              ? 'flex'
-              : page === '/services'
-                ? 'services'
-                : page === '/compare'
-                  ? 'compare'
-                  : page === '/saved'
-                    ? 'saved'
-                    : page === '/calculators'
-                      ? 'brokerage-calc'
-                      : page === '/intelligence'
-                        ? 'pune-intel'
-                        : 'dashboard';
-  return { route, propertySlug: null, projectSlug: null, directoryRoute: null, urlRef };
+  return resolveBrowserLocationState(window.location.pathname || '/', window.location.search || '');
 }
 
 export interface ProjectDirectoryStats {
@@ -695,7 +642,16 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [activeReferral, setActiveReferral] = useState<VerifiedReferralAttribution | null>(null);
   const [myReferralToken, setMyReferralToken] = useState<string | null>(null);
   const [filter, setFilter] = useState<SmartFilterCriteria>(() => {
-    if (!initialLocation.directoryRoute) return DEFAULT_FILTER;
+    if (!initialLocation.directoryRoute) {
+      if (initialLocation.initialQuery) {
+        return {
+          ...DEFAULT_FILTER,
+          portfolio: 'Commercial',
+          query: initialLocation.initialQuery,
+        };
+      }
+      return DEFAULT_FILTER;
+    }
     const dir = initialLocation.directoryRoute;
     return {
       ...DEFAULT_FILTER,
@@ -703,6 +659,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       tab: dir.tabFilter,
       areaBasis: AreaRateBasis.BUILT_UP,
       locations: dir.locationSlug === 'pune' ? [] : [dir.locationLabel],
+      ...(initialLocation.initialQuery ? { query: initialLocation.initialQuery } : {}),
     };
   });
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -762,7 +719,14 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           tab: dir.tabFilter,
           areaBasis: AreaRateBasis.BUILT_UP,
           locations: dir.locationSlug === 'pune' ? [] : [dir.locationLabel],
+          ...(parsed.initialQuery ? { query: parsed.initialQuery } : {}),
         });
+      } else if (parsed.initialQuery) {
+        setFilter((prev) => ({
+          ...prev,
+          portfolio: 'Commercial',
+          query: parsed.initialQuery,
+        }));
       }
     };
     window.addEventListener('popstate', handlePopState);
@@ -1495,16 +1459,26 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const pendingTarget = pendingRouteRef.current;
     pendingRouteRef.current = null;
     const canUsePending = Boolean(pendingTarget && canAccessRoute(acc.role, pendingTarget));
-    const keepRoute = preservePublicRoute && (route === 'property-detail' || route === 'project-detail');
+    const PRESERVABLE_PUBLIC_ROUTES: AppRoute[] = [
+      'explore',
+      'projects',
+      'project-detail',
+      'property-detail',
+      'shorts',
+      'flex',
+      'services',
+      'compare',
+      'saved',
+      'brokerage-calc',
+      'pune-intel',
+    ];
+    const keepRoute = preservePublicRoute && PRESERVABLE_PUBLIC_ROUTES.includes(route);
     const targetRoute = canUsePending && pendingTarget
       ? pendingTarget
       : keepRoute
         ? route
         : getDefaultRouteForRole(acc.role);
-    const useAdminPortal =
-      isInternalStaffRole(acc.role) &&
-      targetRoute !== 'property-detail' &&
-      targetRoute !== 'project-detail';
+    const useAdminPortal = isInternalStaffRole(acc.role) && !keepRoute;
     setPortalViewRaw(useAdminPortal ? 'admin' : 'public');
     if (targetRoute !== route) setRouteRaw(targetRoute);
     setAuthModalOpen(false);
