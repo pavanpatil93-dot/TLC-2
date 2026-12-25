@@ -11,6 +11,7 @@ import {
   extractCommercialPropertyFromText,
   extractWhatsAppPropertyMessages,
 } from './propertyExtractor.js';
+import { extractShareIntakePackage } from './shareIntakeExtractor.js';
 import {
   type AiRateLimiter,
   createAiRateLimiter,
@@ -255,6 +256,47 @@ export function createAiRouter(deps: CreateAiRouterDeps = {}): Router {
         includeLandOrPlot:
           typeof body.includeLandOrPlot === 'boolean' ? body.includeLandOrPlot : undefined,
         limit: typeof body.limit === 'number' ? body.limit : undefined,
+        config: resolveConfig(),
+        clientOverride: deps.clientOverride,
+      });
+      res.json({ ok: true, result });
+    } catch (err) {
+      handleAiRouteError(res, err);
+    }
+  });
+
+  router.post('/extract-share-intake', rateLimitMw, async (req, res) => {
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const pdfObj =
+        body.pdf && typeof body.pdf === 'object' && !Array.isArray(body.pdf)
+          ? {
+              data: String((body.pdf as { data?: unknown }).data ?? ''),
+              mimeType:
+                typeof (body.pdf as { mimeType?: unknown }).mimeType === 'string'
+                  ? (body.pdf as { mimeType?: string }).mimeType
+                  : undefined,
+              fileName:
+                typeof (body.pdf as { fileName?: unknown }).fileName === 'string'
+                  ? (body.pdf as { fileName?: string }).fileName
+                  : undefined,
+            }
+          : undefined;
+      const images = Array.isArray(body.images)
+        ? body.images
+            .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item)))
+            .map((item) => ({
+              data: String(item.data ?? ''),
+              mimeType: typeof item.mimeType === 'string' ? item.mimeType : undefined,
+              fileName: typeof item.fileName === 'string' ? item.fileName : undefined,
+            }))
+        : undefined;
+      const result = await extractShareIntakePackage({
+        title: typeof body.title === 'string' ? body.title : undefined,
+        text: typeof body.text === 'string' ? body.text : undefined,
+        url: typeof body.url === 'string' ? body.url : undefined,
+        pdf: pdfObj,
+        images,
         config: resolveConfig(),
         clientOverride: deps.clientOverride,
       });

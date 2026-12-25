@@ -11,6 +11,10 @@ const __dirname = path.dirname(__filename);
 async function startServer() {
   const { config, app, db, masterSheet } = getServerRuntime();
 
+  app.post('/intake/share', (_req, res) => {
+    res.redirect(303, '/intake/share?receiving=1');
+  });
+
   if (!config.isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
