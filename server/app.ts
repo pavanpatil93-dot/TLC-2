@@ -82,6 +82,7 @@ import { validateProjectShortlist } from './projectShortlist.js';
 import { parseTraffic } from './traffic.js';
 import fs from 'node:fs';
 import path from 'node:path';
+import { gzip } from 'node:zlib';
 import crypto from 'node:crypto';
 import express, { Express, NextFunction, Request, Response } from 'express';
 import cors from 'cors';
@@ -478,6 +479,37 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
+  // Zero-dependency gzip compression for JSON API payloads >= 1KB
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const acceptEncoding = String(req.headers['accept-encoding'] || '');
+    if (!/\bgzip\b/i.test(acceptEncoding)) {
+      next();
+      return;
+    }
+    const originalJson = res.json.bind(res);
+    res.json = ((body: unknown) => {
+      if (res.headersSent || res.getHeader('Content-Encoding')) {
+        return originalJson(body);
+      }
+      const serialized = Buffer.from(JSON.stringify(body), 'utf8');
+      if (serialized.length < 1024) {
+        return originalJson(body);
+      }
+      gzip(serialized, (err, compressed) => {
+        if (err || res.headersSent) {
+          originalJson(body);
+          return;
+        }
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('Content-Length', String(compressed.length));
+        res.end(compressed);
+      });
+      return res;
+    }) as typeof res.json;
+    next();
+  });
   app.use(createApiResponseSizeMonitor(telemetryCollector));
 
   // Security headers for API responses (allow public cache on OG image routes)
@@ -3561,7 +3593,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         req.principal.status === 'Active' &&
         isStaffRole(req.principal.role)
       );
-      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader(
+        'Cache-Control',
+        staffViewer ? 'private, no-store' : 'public, max-age=60, stale-while-revalidate=300'
+      );
       const forceRefresh = staffViewer && req.query.refresh === 'true';
       if (forceRefresh) {
         db.invalidateEgressCache?.('projects');
@@ -3592,6 +3627,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           );
           mediaAvailable = true;
         }
+      }
+      if (!mediaAvailable) {
+        res.setHeader('Cache-Control', 'no-store');
       }
 
       if (databaseProjectAuthority) {
@@ -4351,20 +4389,20 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   // Global /commercial/* routes pass through to SSR HTML handler (HTTP 200); legacy URLs 301 redirect
   app.get('/commercial/{*splat}', (req, res, next) => {
+    const parsed = parseCommercialSeoRoute(req.path);
+    if (parsed.valid) {
+      const qIdx = req.originalUrl.indexOf('?');
+      const query = qIdx < 0 ? '' : req.originalUrl.slice(qIdx);
+      res.redirect(301, `${parsed.canonicalPath}${query}`);
+      return;
+    }
     if (parseCommercialPath(req.path)) {
       next();
       return;
     }
-    const parsed = parseCommercialSeoRoute(req.path);
-    if (!parsed.valid) {
-      res.status(404).set({ 'Content-Type': 'text/html; charset=utf-8', 'X-Robots-Tag': 'noindex, nofollow' }).send(
-        '<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="robots" content="noindex, nofollow" /><title>404 Not Found | The Leasing Company</title></head><body><main><h1>Commercial Page Not Found</h1><p>The requested commercial property route is not valid.</p><a href="/properties">Explore Commercial Properties</a></main></body></html>',
-      );
-      return;
-    }
-    const qIdx = req.originalUrl.indexOf('?');
-    const query = qIdx < 0 ? '' : req.originalUrl.slice(qIdx);
-    res.redirect(301, `${parsed.canonicalPath}${query}`);
+    res.status(404).set({ 'Content-Type': 'text/html; charset=utf-8', 'X-Robots-Tag': 'noindex, nofollow' }).send(
+      '<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="robots" content="noindex, nofollow" /><title>404 Not Found | The Leasing Company</title></head><body><main><h1>Commercial Page Not Found</h1><p>The requested commercial property route is not valid.</p><a href="/properties">Explore Commercial Properties</a></main></body></html>',
+    );
   });
 
   // Legacy /properties/:slug -> permanent 301 redirect to /property/{descriptive-seo-slug}

@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "NODE_ENV=production tsx server.ts",
-    "build": "npm run test:auth && npm run test:projects && npm run test:ai && npm run test:dev-handoff && tsc --noEmit && vite build",
+    "build": "node scripts/run-isolated-tests.mjs npm run test:auth && node scripts/run-isolated-tests.mjs npm run test:projects && node scripts/run-isolated-tests.mjs npm run test:ai && node scripts/run-isolated-tests.mjs npm run test:dev-handoff && tsc --noEmit && vite build",
     "test:auth": "tsx --test tests/auth-session.test.ts tests/developer-login-recovery.test.ts tests/auth-redesign-cycle002.test.ts tests/project-claim-requests.test.ts tests/tlc-developer-critical-fix-p001.test.ts",
     "lint": "tsc --noEmit",
     "preview": "NODE_ENV=production tsx server.ts",

@@ -1,43 +1,102 @@
 import { useTraffic } from './lib/traffic';
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { DirectoryProject, PropertyItem, UserRole } from './types/tlc';
 import { TlcProvider, useTlcStore } from './store/useTlcStore';
 import { AppShell } from './components/AppShell';
-import { PropertyDetailDrawer } from './components/PropertyDetailDrawer';
-import { AuthModal } from './components/AuthModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { WhatsAppShareModal } from './components/WhatsAppShareModal';
 import { DashboardScreen } from './screens/DashboardScreen';
-import { RoleDashboardScreen } from './screens/RoleDashboardScreen';
-import { RoleEnquiriesScreen } from './screens/RoleEnquiriesScreen';
-import { MyListingsScreen } from './screens/MyListingsScreen';
-import { TlcConnectScreen } from './screens/TlcConnectScreen';
-import { ReverificationRequiredScreen } from './screens/ReverificationRequiredScreen';
-import { ExploreScreen } from './screens/ExploreScreen';
-import { PropertyUploadScreen } from './screens/PropertyUploadScreen';
-import { CompareScreen } from './screens/CompareScreen';
-import { ClientMatcherScreen } from './screens/ClientMatcherScreen';
-import { PublicRequirementRecommendations } from './components/PublicRequirementRecommendations';
-import { SavedScreen } from './screens/SavedScreen';
-import { FlexCoworkingScreen } from './screens/FlexCoworkingScreen';
-import { CommercialServicesScreen } from './screens/CommercialServicesScreen';
-import { ShortsScreen } from './screens/ShortsScreen';
-import { ProjectDirectoryScreen } from './screens/ProjectDirectoryScreen';
-import { CrmWorkspaceScreen } from './screens/CrmWorkspaceScreen';
-import { DealPipelineScreen } from './screens/DealPipelineScreen';
-import { CallIntelligenceScreen } from './screens/CallIntelligenceScreen';
-import { TenantsLeasesScreen } from './screens/TenantsLeasesScreen';
-import { PuneIntelligenceScreen } from './screens/PuneIntelligenceScreen';
-import { BrokerageCalculatorScreen } from './screens/BrokerageCalculatorScreen';
-import { DailyOpsScreen } from './screens/DailyOpsScreen';
-import { SettingsScreen } from './screens/SettingsScreen';
-import { PropertyDetailPage } from './screens/PropertyDetailPage';
-import { ProjectDetailPage } from './screens/ProjectDetailPage';
-import { AdminProjectManagementWorkspace } from './components/AdminProjectManagementWorkspace';
 import { canAccessRoute } from './utils/permissions';
 
+const PropertyDetailDrawer = lazy(() =>
+  import('./components/PropertyDetailDrawer').then((m) => ({ default: m.PropertyDetailDrawer }))
+);
+const AuthModal = lazy(() =>
+  import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
+);
+const WhatsAppShareModal = lazy(() =>
+  import('./components/WhatsAppShareModal').then((m) => ({ default: m.WhatsAppShareModal }))
+);
+const RoleDashboardScreen = lazy(() =>
+  import('./screens/RoleDashboardScreen').then((m) => ({ default: m.RoleDashboardScreen }))
+);
+const RoleEnquiriesScreen = lazy(() =>
+  import('./screens/RoleEnquiriesScreen').then((m) => ({ default: m.RoleEnquiriesScreen }))
+);
+const MyListingsScreen = lazy(() =>
+  import('./screens/MyListingsScreen').then((m) => ({ default: m.MyListingsScreen }))
+);
+const TlcConnectScreen = lazy(() =>
+  import('./screens/TlcConnectScreen').then((m) => ({ default: m.TlcConnectScreen }))
+);
+const ReverificationRequiredScreen = lazy(() =>
+  import('./screens/ReverificationRequiredScreen').then((m) => ({ default: m.ReverificationRequiredScreen }))
+);
+const ExploreScreen = lazy(() =>
+  import('./screens/ExploreScreen').then((m) => ({ default: m.ExploreScreen }))
+);
+const PropertyUploadScreen = lazy(() =>
+  import('./screens/PropertyUploadScreen').then((m) => ({ default: m.PropertyUploadScreen }))
+);
+const CompareScreen = lazy(() =>
+  import('./screens/CompareScreen').then((m) => ({ default: m.CompareScreen }))
+);
+const ClientMatcherScreen = lazy(() =>
+  import('./screens/ClientMatcherScreen').then((m) => ({ default: m.ClientMatcherScreen }))
+);
+const PublicRequirementRecommendations = lazy(() =>
+  import('./components/PublicRequirementRecommendations').then((m) => ({ default: m.PublicRequirementRecommendations }))
+);
+const SavedScreen = lazy(() =>
+  import('./screens/SavedScreen').then((m) => ({ default: m.SavedScreen }))
+);
+const FlexCoworkingScreen = lazy(() =>
+  import('./screens/FlexCoworkingScreen').then((m) => ({ default: m.FlexCoworkingScreen }))
+);
+const CommercialServicesScreen = lazy(() =>
+  import('./screens/CommercialServicesScreen').then((m) => ({ default: m.CommercialServicesScreen }))
+);
+const ShortsScreen = lazy(() =>
+  import('./screens/ShortsScreen').then((m) => ({ default: m.ShortsScreen }))
+);
+const ProjectDirectoryScreen = lazy(() =>
+  import('./screens/ProjectDirectoryScreen').then((m) => ({ default: m.ProjectDirectoryScreen }))
+);
+const CrmWorkspaceScreen = lazy(() =>
+  import('./screens/CrmWorkspaceScreen').then((m) => ({ default: m.CrmWorkspaceScreen }))
+);
+const DealPipelineScreen = lazy(() =>
+  import('./screens/DealPipelineScreen').then((m) => ({ default: m.DealPipelineScreen }))
+);
+const CallIntelligenceScreen = lazy(() =>
+  import('./screens/CallIntelligenceScreen').then((m) => ({ default: m.CallIntelligenceScreen }))
+);
+const TenantsLeasesScreen = lazy(() =>
+  import('./screens/TenantsLeasesScreen').then((m) => ({ default: m.TenantsLeasesScreen }))
+);
+const PuneIntelligenceScreen = lazy(() =>
+  import('./screens/PuneIntelligenceScreen').then((m) => ({ default: m.PuneIntelligenceScreen }))
+);
+const BrokerageCalculatorScreen = lazy(() =>
+  import('./screens/BrokerageCalculatorScreen').then((m) => ({ default: m.BrokerageCalculatorScreen }))
+);
+const DailyOpsScreen = lazy(() =>
+  import('./screens/DailyOpsScreen').then((m) => ({ default: m.DailyOpsScreen }))
+);
+const SettingsScreen = lazy(() =>
+  import('./screens/SettingsScreen').then((m) => ({ default: m.SettingsScreen }))
+);
+const PropertyDetailPage = lazy(() =>
+  import('./screens/PropertyDetailPage').then((m) => ({ default: m.PropertyDetailPage }))
+);
+const ProjectDetailPage = lazy(() =>
+  import('./screens/ProjectDetailPage').then((m) => ({ default: m.ProjectDetailPage }))
+);
+const AdminProjectManagementWorkspace = lazy(() =>
+  import('./components/AdminProjectManagementWorkspace').then((m) => ({ default: m.AdminProjectManagementWorkspace }))
+);
+
 export const TlcWorkspaceRouter: React.FC = () => {
-  const { route, filter, properties, startUploadProperty, openAuthModal } = useTlcStore();
+  const { route, filter, properties, startUploadProperty, openAuthModal, authModalOpen } = useTlcStore();
 
   const [detailPropertyId, setDetailPropertyId] = useState<string | null>(null);
   const [shareProperties, setShareProperties] = useState<PropertyItem[]>([]);
@@ -252,31 +311,45 @@ export const TlcWorkspaceRouter: React.FC = () => {
         resetKey={`${route}:${activeAccount.id}:${activeAccount.role}:${portalView}`}
         onGoHome={() => setRoute('dashboard')}
       >
-        {renderScreen()}
+        <Suspense
+          fallback={
+            <div className="py-16 text-center text-sm text-[#646D72]" role="status">
+              Loading workspace…
+            </div>
+          }
+        >
+          {renderScreen()}
+        </Suspense>
       </ErrorBoundary>
 
-      <PropertyDetailDrawer
-        key={activeAccount.id}
-        property={canViewPropertyDetails ? detailProperty : null}
-        areaBasis={filter.areaBasis}
-        onClose={() => setDetailPropertyId(null)}
-        onEdit={openEditModal}
-        onShareWhatsApp={(p) => openShareProperties([p])}
-      />
+      <Suspense fallback={null}>
+        {canViewPropertyDetails && detailProperty ? (
+          <PropertyDetailDrawer
+            key={activeAccount.id}
+            property={detailProperty}
+            areaBasis={filter.areaBasis}
+            onClose={() => setDetailPropertyId(null)}
+            onEdit={openEditModal}
+            onShareWhatsApp={(p) => openShareProperties([p])}
+          />
+        ) : null}
 
-      <WhatsAppShareModal
-        open={shareProperties.length > 0 || Boolean(shareProject)}
-        properties={shareProperties}
-        project={shareProject?.project ?? null}
-        projectUnitsCount={shareProject?.verifiedUnitsCount ?? 0}
-        areaBasis={filter.areaBasis}
-        onClose={() => {
-          setShareProperties([]);
-          setShareProject(null);
-        }}
-      />
+        {shareProperties.length > 0 || Boolean(shareProject) ? (
+          <WhatsAppShareModal
+            open={true}
+            properties={shareProperties}
+            project={shareProject?.project ?? null}
+            projectUnitsCount={shareProject?.verifiedUnitsCount ?? 0}
+            areaBasis={filter.areaBasis}
+            onClose={() => {
+              setShareProperties([]);
+              setShareProject(null);
+            }}
+          />
+        ) : null}
 
-      <AuthModal />
+        {authModalOpen ? <AuthModal /> : null}
+      </Suspense>
     </AppShell>
   );
 };
