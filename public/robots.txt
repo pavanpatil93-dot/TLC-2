@@ -10,6 +10,7 @@ Allow: /retail-shop-for-lease/
 Allow: /retail-shop-for-sale/
 Allow: /pre-leased-properties/
 Allow: /api/og/
+Allow: /og-developer-invite.png
 Allow: /api/sitemap.xml
 Disallow: /api/
 Disallow: /admin
