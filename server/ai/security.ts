@@ -214,9 +214,15 @@ export function validateBase64Media(
     throw new AiModuleError('INVALID_INPUT', 'Empty binary media payload.', 400, false);
   }
   if (estimatedBytes > maxBytes) {
+    const sizeMb = (estimatedBytes / (1024 * 1024)).toFixed(1);
+    const limitMb = Math.round(maxBytes / (1024 * 1024));
+    const guidance =
+      expectedKind === 'pdf'
+        ? `Upload PDF brochures up to ${Math.round(AI_LIMITS.MAX_SIGNED_PDF_BYTES / (1024 * 1024))} MB via direct cloud storage (/api/ai/assistant/upload-url) instead of inline base64.`
+        : 'Compress photos to 1600px WebP before uploading.';
     throw new AiModuleError(
       'PAYLOAD_TOO_LARGE',
-      `${expectedKind.toUpperCase()} payload (${Math.round(estimatedBytes / 1024)} KB) exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB limit.`,
+      `Inline ${expectedKind.toUpperCase()} file (${sizeMb} MB / ${Math.round(estimatedBytes / 1024)} KB) exceeds the ${limitMb} MB inline limit. ${guidance}`,
       413,
       false
     );

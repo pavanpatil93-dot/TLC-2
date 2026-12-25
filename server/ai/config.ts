@@ -26,11 +26,14 @@ export const PAID_ONLY_GEMINI_MODELS = new Set<string>([
   'lyria-3-clip-preview',
 ]);
 
+export const AI_INTAKE_RAW_BUCKET = 'ai-intake-raw';
+
 export const AI_LIMITS = {
   MAX_TEXT_CHARS: 24_000,
   MAX_SHORT_PROMPT_CHARS: 8_000,
   MAX_IMAGE_BYTES: 6 * 1024 * 1024,
   MAX_PDF_BYTES: 12 * 1024 * 1024,
+  MAX_SIGNED_PDF_BYTES: 50 * 1024 * 1024,
   MAX_BROCHURE_PAGES: 12,
   MIN_TIMEOUT_MS: 2_000,
   MAX_TIMEOUT_MS: 45_000,

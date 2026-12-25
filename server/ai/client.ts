@@ -9,7 +9,9 @@ import { AiModuleError } from './types.js';
 export type GeminiContentPart =
   | { type: 'text'; text: string }
   | { type: 'image'; data: string; mime_type: string }
-  | { type: 'document'; data: string; mime_type: string };
+  | { type: 'image'; uri: string; mime_type: string }
+  | { type: 'document'; data: string; mime_type: string }
+  | { type: 'document'; uri: string; mime_type: string };
 
 export interface GeminiJsonSchemaResponseFormat {
   type: 'text';
