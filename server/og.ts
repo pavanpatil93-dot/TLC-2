@@ -29,6 +29,8 @@ import {
 
 export interface OgPageMetadata {
   title: string;
+  ogTitle?: string;
+  siteName?: string;
   description: string;
   imageUrl: string;
   canonicalUrl: string;
@@ -226,6 +228,10 @@ export function escapeHtmlAttr(str: string): string {
 
 export function injectOgMetaIntoHtml(html: string, meta: OgPageMetadata): string {
   const safeTitle = escapeHtmlAttr(meta.title);
+  const safeOgTitle = escapeHtmlAttr(meta.ogTitle || meta.title);
+  const safeSiteName = escapeHtmlAttr(
+    meta.siteName || "The Leasing Company | India's First & Only Commercial Property Portal"
+  );
   const safeDesc = escapeHtmlAttr(meta.description);
   const safeImg = escapeHtmlAttr(meta.imageUrl);
   const safeUrl = escapeHtmlAttr(meta.canonicalUrl);
@@ -248,15 +254,16 @@ export function injectOgMetaIntoHtml(html: string, meta: OgPageMetadata): string
     robotsContent ? `<meta name="robots" content="${escapeHtmlAttr(robotsContent)}" />` : '',
     `<title>${safeTitle}</title>`,
     `<meta name="description" content="${safeDesc}" />`,
-    `<meta property="og:title" content="${safeTitle}" />`,
+    `<meta property="og:title" content="${safeOgTitle}" />`,
     `<meta property="og:description" content="${safeDesc}" />`,
     `<link rel="canonical" href="${safeUrl}" />`,
     `<meta property="og:type" content="${meta.type}" />`,
-    `<meta property="og:site_name" content="The Leasing Company | India's First &amp; Only Commercial Property Portal" />`,
+    `<meta property="og:site_name" content="${safeSiteName}" />`,
     `<meta property="og:url" content="${safeUrl}" />`,
     `<meta property="og:image" content="${safeImg}" />`,
+    `<meta property="og:image:secure_url" content="${safeImg}" />`,
     `<meta name="twitter:card" content="summary_large_image" />`,
-    `<meta name="twitter:title" content="${safeTitle}" />`,
+    `<meta name="twitter:title" content="${safeOgTitle}" />`,
     `<meta name="twitter:description" content="${safeDesc}" />`,
     `<meta name="twitter:image" content="${safeImg}" />`,
     safeJsonLd,
@@ -729,3 +736,63 @@ export async function buildOgMetadataForRoutePath(
     type: 'website',
   };
 }
+
+export function isValidPublicRasterHttpsUrl(raw?: string | null): raw is string {
+  if (!raw || typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('https://')) return false;
+  if (/^data:/i.test(trimmed)) return false;
+  const pathWithoutQuery = trimmed.split('?')[0].split('#')[0].toLowerCase();
+  if (pathWithoutQuery.endsWith('.svg')) return false;
+  return /\.(?:jpe?g|png|webp)$/i.test(pathWithoutQuery) || !/\.[a-z0-9]{2,5}$/i.test(pathWithoutQuery);
+}
+
+export function buildDeveloperInviteOgMetadata(options: {
+  project?: DirectoryProject | null;
+  centralMedia?: PropertyMediaItem[];
+  originalUrl: string;
+}): OgPageMetadata {
+  const origin = 'https://www.theleasingcompany.in';
+  const project = options.project ?? null;
+  const cleanName = scrubPublicPlaceholder(project?.officialName) || 'Commercial Project';
+  const cleanLoc = scrubPublicPlaceholder(project?.locality) || 'Pune';
+  const fallbackImage = `${origin}/og-developer-invite.png`;
+
+  const candidates: Array<string | undefined | null> = [];
+  if (project) {
+    const ext = project as DirectoryProject & { media?: PropertyMediaItem[]; coverImageUrl?: string };
+    if (ext.coverImageUrl) candidates.push(ext.coverImageUrl);
+    if (Array.isArray(ext.media)) {
+      const sorted = [...ext.media].sort((a, b) => Number(Boolean(b.isCover)) - Number(Boolean(a.isCover)));
+      for (const m of sorted) {
+        if (m?.approvalStatus === 'Approved' || !m?.approvalStatus) {
+          candidates.push(m?.url);
+        }
+      }
+    }
+    if (Array.isArray(options.centralMedia)) {
+      const matched = options.centralMedia
+        .filter((m) => m.projectId === project.id && (m.approvalStatus === 'Approved' || !m.approvalStatus))
+        .sort((a, b) => Number(Boolean(b.isCover)) - Number(Boolean(a.isCover)));
+      for (const m of matched) {
+        candidates.push(m?.url);
+      }
+    }
+  }
+
+  const chosenImage = candidates.find((u) => isValidPublicRasterHttpsUrl(u)) || fallbackImage;
+  const cleanOriginalUrl = options.originalUrl.startsWith('/') ? options.originalUrl : `/${options.originalUrl}`;
+
+  return {
+    title: `${cleanName} — Developer Portal Invite | The Leasing Company`,
+    ogTitle: `Claim ${cleanName} on The Leasing Company`,
+    siteName: 'The Leasing Company',
+    description: `Official Developer Portal access for ${cleanName} (${cleanLoc}). Publish live inventory, reach segment-sorted commercial Channel Partners & showcase TLC Shorts — free for everyone.`,
+    imageUrl: chosenImage,
+    canonicalUrl: `${origin}${cleanOriginalUrl}`,
+    type: 'website',
+    noIndex: true,
+    robots: 'noindex, nofollow',
+  };
+}
+
