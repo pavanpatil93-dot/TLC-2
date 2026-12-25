@@ -58,6 +58,7 @@ import { FinancialYieldBreakdown } from '../components/FinancialYieldBreakdown';
 import { StickyEnquiryBookingRail } from '../components/StickyEnquiryBookingRail';
 import {
   buildSourceCpConfirmUrl,
+  buildWaEnquiryMessage,
   formatRelativeLastPosted,
 } from '../utils/waDumpSimple';
 
@@ -370,7 +371,11 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   const videoWalkthroughUrl = safeHttpsVideoUrl(property.videoUrl);
 
   const similarProperties = isStaff?[]:selectRelatedPublicProperties(property,properties,inventoryLoadError);
-  const deskLink = `https://wa.me/919766880099?text=${encodeURIComponent(`Hi TLC, I am interested in ${property.propertyCode} - ${property.projectName || property.propertyType}.\n${canonicalUrl}`)}`;
+  const deskLink = `https://wa.me/919766880099?text=${encodeURIComponent(buildWaEnquiryMessage({
+    canonicalUrl,
+    propertyCode: property.propertyCode,
+    projectName: property.projectName || property.propertyType,
+  }))}`;
   const contactPhoneDigits =
     activeReferral?.contactSharingEnabled && activeReferral.phone
       ? activeReferral.phone.replace(/\D/g, '').slice(-10)
