@@ -817,9 +817,12 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               type="button"
               onClick={handleBrandClick}
               aria-label="The Leasing Company"
-              className={`${publicNavigation ? "" : "lg:hidden"} shrink-0 focus-visible:outline-2 focus-visible:outline-[#E96932]`}
+              className={`${publicNavigation ? "" : "lg:hidden"} inline-flex items-center shrink-0 focus-visible:outline-2 focus-visible:outline-[#E96932]`}
             >
               <TlcLogo className={publicNavigation ? "w-[76px] min-[360px]:w-24 sm:w-32 lg:w-36" : "w-[76px] min-[360px]:w-24 sm:w-28"} />
+              <span className="hidden xl:inline-flex items-center border-l border-[#E6E3DD] dark:border-[#2A3138] pl-2.5 ml-2.5 text-[11px] font-semibold tracking-tight text-[#646D72] dark:text-[#9AA3A8] whitespace-nowrap">
+                India&apos;s First &amp; Only Commercial Property Portal
+              </span>
             </button>
             {!publicNavigation && <div className="flex items-center gap-2 text-sm min-w-0">
               <span className="hidden sm:inline text-[#646D72] dark:text-[#9AA3A8] whitespace-nowrap">

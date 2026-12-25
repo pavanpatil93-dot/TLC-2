@@ -588,7 +588,7 @@ export const DeveloperInviteClaimModal: React.FC<DeveloperInviteClaimModalProps>
                 Developer Representative Access
               </h3>
               <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                The Leasing Company · Official Project Portal
+                The Leasing Company · India&apos;s First &amp; Only Commercial Property Portal
               </p>
             </div>
           </div>
