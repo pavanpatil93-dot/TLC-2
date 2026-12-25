@@ -85,6 +85,9 @@ const DailyOpsScreen = lazy(() =>
 const SettingsScreen = lazy(() =>
   import('./screens/SettingsScreen').then((m) => ({ default: m.SettingsScreen }))
 );
+const ShareIntakeScreen = lazy(() =>
+  import('./screens/ShareIntakeScreen').then((m) => ({ default: m.ShareIntakeScreen }))
+);
 const PropertyDetailPage = lazy(() =>
   import('./screens/PropertyDetailPage').then((m) => ({ default: m.PropertyDetailPage }))
 );
@@ -148,6 +151,12 @@ export const TlcWorkspaceRouter: React.FC = () => {
   };
 
   const renderScreen = () => {
+    if (
+      typeof window !== 'undefined' &&
+      window.location.pathname.startsWith('/intake/share')
+    ) {
+      return <ShareIntakeScreen />;
+    }
     switch (route) {
       case 'role-dashboard':
         return (

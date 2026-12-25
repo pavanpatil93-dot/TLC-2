@@ -60,8 +60,76 @@ async function publicAsset(request) {
   }
   return response;
 }
+const SHARE_DB_NAME = 'tlc-share-intake-db';
+const SHARE_DB_VERSION = 1;
+const SHARE_STORE_NAME = 'batches';
+
+function openShareIntakeDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(SHARE_DB_NAME, SHARE_DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(SHARE_STORE_NAME)) {
+        db.createObjectStore(SHARE_STORE_NAME, { keyPath: 'id' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function saveShareBatchToIdb(batch) {
+  const db = await openShareIntakeDb();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(SHARE_STORE_NAME, 'readwrite');
+      tx.objectStore(SHARE_STORE_NAME).put(batch);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function handleShareTargetPost(request) {
+  try {
+    const formData = await request.formData();
+    const rawFiles = formData.getAll('files');
+    const files = [];
+    for (const item of rawFiles) {
+      if (item && typeof item === 'object' && typeof item.arrayBuffer === 'function') {
+        files.push({
+          name: String(item.name || 'shared-file'),
+          type: String(item.type || ''),
+          size: Number(item.size || 0),
+          lastModified: Number(item.lastModified || Date.now()),
+          blob: item,
+        });
+      }
+    }
+    await saveShareBatchToIdb({
+      id: 'latest',
+      title: String(formData.get('title') || ''),
+      text: String(formData.get('text') || ''),
+      url: String(formData.get('url') || ''),
+      files,
+      receivedAt: new Date().toISOString(),
+    });
+  } catch {
+    // Still redirect cleanly so the intake screen can show an error/manual fallback
+  }
+  return Response.redirect('/intake/share?receiving=1', 303);
+}
+
 self.addEventListener('fetch', event => {
-  if (isPublicAsset(event.request)) event.respondWith(publicAsset(event.request));
+  const req = event.request;
+  const url = new URL(req.url);
+  if (req.method === 'POST' && url.origin === self.location.origin && url.pathname === '/intake/share') {
+    event.respondWith(handleShareTargetPost(req));
+    return;
+  }
+  if (isPublicAsset(req)) event.respondWith(publicAsset(req));
 });
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith(PREFIX) && k !== CACHE).map(k => caches.delete(k)))).catch(() => {}));

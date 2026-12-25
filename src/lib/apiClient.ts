@@ -2946,5 +2946,50 @@ export const tlcApi = {
       body: JSON.stringify(payload),
     });
   },
+
+  async extractShareIntake(payload: {
+    title?: string;
+    text?: string;
+    url?: string;
+    pdf?: { data: string; mimeType?: string; fileName?: string };
+    images?: Array<{ data: string; mimeType?: string; fileName?: string }>;
+  }) {
+    return apiRequest<{
+      ok: boolean;
+      result: {
+        extracted: {
+          projectName: string | null;
+          developerName: string | null;
+          mahareraNumber: string | null;
+          microMarket: string | null;
+          address: string | null;
+          totalTowers: number | null;
+          totalFloors: number | null;
+          totalUnits: number | null;
+          possessionStatus: string | null;
+          possessionDate: string | null;
+          unitSizes: string | null;
+          typicalFloorPlate: string | null;
+          carpetAreaSqft: number | null;
+          loadingPercent: number | null;
+          parkingRatio: string | null;
+          powerBackup: string | null;
+          floorHeight: string | null;
+          askingPsf: number | null;
+          askingRent: number | null;
+          amenities: string[];
+          highlights: string[];
+          description: string | null;
+        };
+        missingForProject: Array<{ field: string; label: string; requiredFor: 'project' | 'unit' | 'both' }>;
+        missingForUnit: Array<{ field: string; label: string; requiredFor: 'project' | 'unit' | 'both' }>;
+        usedAi: boolean;
+        warnings: string[];
+      };
+    }>('/api/ai/assistant/extract-share-intake', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
 };
 
