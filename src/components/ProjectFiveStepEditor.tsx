@@ -542,24 +542,35 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
     return Object.entries(src).filter(([k]) => !['confirmIdentityChange', 'identityOverrideReason'].includes(k));
   }, [editing, form, baseline, confirmIdentityChange, identityOverrideReason]);
 
-  // Contacts loader/saver (Step 4)
+  // Contacts loader/saver (Step 4) — bounded by 6s timeout so Builder Vault never stays stuck on Loading...
   const loadOrSaveContacts = async (save: boolean) => {
     if (!project || !capabilities.canManageContacts || contactsBusy) return;
     const session = getSessionGeneration();
     setContactsBusy(true);
     setContactsMsg('');
     try {
-      const res = save
-        ? await tlcApi.saveAdminProjectContacts(project.id, contactsRevision, contacts)
-        : await tlcApi.getAdminProjectContacts(project.id);
+      const request = save
+        ? tlcApi.saveAdminProjectContacts(project.id, contactsRevision, contacts)
+        : tlcApi.getAdminProjectContacts(project.id);
+      const timeout = new Promise<'TIMEOUT'>((resolve) => {
+        window.setTimeout(() => resolve('TIMEOUT'), 6000);
+      });
+      const race = await Promise.race([request, timeout]);
       if (session !== getSessionGeneration()) return;
-      if (!res.ok || !Array.isArray(res.data?.contacts) || !Number.isInteger(res.data.revision)) {
-        setContactsMsg(res.message || 'Contacts unavailable. Reload before retrying.');
+      if (race === 'TIMEOUT') {
+        setContactsMsg('Contact lookup timed out. Retry or use Invite Developer.');
         return;
       }
-      setContacts(res.data.contacts);
-      setContactsRevision(res.data.revision);
+      if (!race.ok || !Array.isArray(race.data?.contacts) || !Number.isInteger(race.data.revision)) {
+        setContactsMsg(race.message || 'Contacts unavailable. Reload before retrying.');
+        return;
+      }
+      setContacts(race.data.contacts);
+      setContactsRevision(race.data.revision);
       setContactsMsg(save ? 'Private contacts saved.' : '');
+    } catch {
+      if (session !== getSessionGeneration()) return;
+      setContactsMsg('Contacts unavailable. Retry shortly.');
     } finally {
       setContactsBusy(false);
     }
@@ -911,20 +922,19 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs sm:text-sm">
-          {/* Autosave Recovery Banner */}
+          {/* Compact 1-line Autosave Recovery Strip */}
           {autosaveBanner && (
             <div
               role="status"
-              className="rounded-lg border border-[#E96932]/60 bg-[#FFF5EF] dark:bg-[#2A1D16] p-3 flex flex-wrap items-center justify-between gap-2"
+              className="h-9 px-2.5 rounded-lg border border-[#E96932]/50 bg-[#FFF5EF] dark:bg-[#2A1D16] flex items-center justify-between gap-2 text-[11px]"
             >
-              <div className="flex items-center gap-2 text-xs">
-                <History className="w-4 h-4 text-[#B84514] dark:text-[#F48A5D] shrink-0" />
-                <span>
-                  Unsaved draft found from{' '}
-                  <strong className="font-mono-num">{autosaveBanner.savedAt.slice(0, 16).replace('T', ' ')}</strong>.
+              <span className="inline-flex items-center gap-1.5 text-[#7A3415] dark:text-[#F48A5D] font-medium truncate">
+                <History className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate font-mono-num">
+                  Draft {autosaveBanner.savedAt.slice(5, 16).replace('T', ' ')}
                 </span>
-              </div>
-              <div className="flex items-center gap-2">
+              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
@@ -934,19 +944,20 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
                     setStep(autosaveBanner.step || 1);
                     setAutosaveBanner(null);
                   }}
-                  className="min-h-9 px-3 rounded-md bg-[#E96932] text-[#121619] text-xs font-semibold whitespace-nowrap"
+                  className="h-6 px-2 rounded bg-[#E96932] text-white text-[10px] font-bold whitespace-nowrap"
                 >
-                  Restore autosaved draft
+                  Restore
                 </button>
                 <button
                   type="button"
+                  aria-label="Discard autosaved draft"
                   onClick={() => {
                     clearProjectEditorAutosave(storageKey);
                     setAutosaveBanner(null);
                   }}
-                  className="min-h-9 px-2.5 rounded-md border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium"
+                  className="h-6 w-6 rounded border border-[#E96932]/40 text-[#7A3415] dark:text-[#F48A5D] text-[10px] font-bold inline-flex items-center justify-center"
                 >
-                  Discard
+                  ✕
                 </button>
               </div>
             </div>

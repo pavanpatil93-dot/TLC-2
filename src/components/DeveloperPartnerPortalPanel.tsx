@@ -24,6 +24,65 @@ import type {
   DirectoryProject,
 } from '../types/tlc';
 
+import {
+  PUNE_ZONES,
+  TLC_CONNECT_CP_SEGMENTS,
+  classifyBrokerConnectSegments,
+  inferPuneZoneFromLocality,
+} from '../utils/developerRepInvite';
+
+export interface ConnectBrokerSummary {
+  id: string;
+  name: string;
+  company: string;
+  locality: string;
+  specializations: string[];
+  segments?: string[];
+  zones?: string[];
+  reraNumber?: string;
+  verified: boolean;
+  activeListingsCount?: number;
+}
+
+export function filterConnectBrokersBySegmentAndZone(
+  brokers: readonly ConnectBrokerSummary[],
+  opts: { segment?: string; zone?: string; query?: string }
+): ConnectBrokerSummary[] {
+  const seg = (opts.segment || 'All').trim();
+  const zone = (opts.zone || 'All').trim();
+  const q = (opts.query || '').trim().toLowerCase();
+
+  return brokers
+    .filter((b) => {
+      const derivedSegments =
+        Array.isArray(b.segments) && b.segments.length > 0
+          ? b.segments
+          : classifyBrokerConnectSegments(b.specializations || []);
+      const derivedZones =
+        Array.isArray(b.zones) && b.zones.length > 0
+          ? b.zones
+          : (() => {
+              const inferred = inferPuneZoneFromLocality(b.locality);
+              return inferred ? [inferred] : [];
+            })();
+
+      if (seg !== 'All' && !derivedSegments.includes(seg)) return false;
+      if (zone !== 'All' && !derivedZones.includes(zone)) return false;
+      if (q) {
+        const hay = `${b.name} ${b.company} ${b.locality} ${b.reraNumber || ''} ${b.specializations.join(' ')} ${derivedSegments.join(' ')} ${derivedZones.join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      const aSeg = (a.segments?.[0] || classifyBrokerConnectSegments(a.specializations || [])[0] || '');
+      const bSeg = (b.segments?.[0] || classifyBrokerConnectSegments(b.specializations || [])[0] || '');
+      const segCmp = aSeg.localeCompare(bSeg);
+      if (segCmp !== 0) return segCmp;
+      return (a.zones?.[0] || a.locality).localeCompare(b.zones?.[0] || b.locality);
+    });
+}
+
 export type DeveloperConnectTab = 'cp-network' | 'cp-offers' | 'empanelment' | 'performance' | 'enquiries';
 
 interface DeveloperPartnerPortalPanelProps {
@@ -52,18 +111,9 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
   const [readiness, setReadiness] = useState<DeveloperReadinessSummary | null>(null);
   const [cpOffers, setCpOffers] = useState<DeveloperCpBrokerageOffer[]>([]);
   const [empanelments, setEmpanelments] = useState<DeveloperCpEmpanelment[]>([]);
-  const [verifiedBrokers, setVerifiedBrokers] = useState<
-    Array<{
-      id: string;
-      name: string;
-      company: string;
-      locality: string;
-      specializations: string[];
-      reraNumber?: string;
-      verified: boolean;
-      activeListingsCount?: number;
-    }>
-  >([]);
+  const [verifiedBrokers, setVerifiedBrokers] = useState<ConnectBrokerSummary[]>([]);
+  const [cpSegmentFilter, setCpSegmentFilter] = useState<string>('All');
+  const [cpZoneFilter, setCpZoneFilter] = useState<string>('All');
   const [cpPerformance, setCpPerformance] = useState<
     Array<{
       brokerUserId: string;
@@ -411,25 +461,23 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
     </div>
   );
 
-  const filteredVerifiedBrokers = verifiedBrokers.filter((b) => {
-    const q = brokerSearch.trim().toLowerCase();
-    if (!q) return true;
-    return `${b.name} ${b.company} ${b.locality} ${b.reraNumber || ''} ${b.specializations.join(' ')}`
-      .toLowerCase()
-      .includes(q);
+  const filteredVerifiedBrokers = filterConnectBrokersBySegmentAndZone(verifiedBrokers, {
+    segment: cpSegmentFilter,
+    zone: cpZoneFilter,
+    query: brokerSearch,
   });
 
   const renderCpNetworkTab = () => (
     <div className="space-y-4">
-      {/* Verified Broker Network Directory */}
+      {/* Verified Broker Network Directory (Segment- & Zone-Sorted, Strictly Read-Only) */}
       <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3.5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-xs font-bold text-[#202629] dark:text-[#F5F5F2]">
-              TLC Verified Commercial Broker Network ({verifiedBrokers.length})
+              TLC Connect — Verified Commercial Channel Partners ({filteredVerifiedBrokers.length}/{verifiedBrokers.length})
             </h3>
             <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-              Verified Pune commercial Channel Partners eligible for your project CP offers and empanelment.
+              Segment-sorted read-only directory of verified Pune commercial CPs (private notes &amp; vault fields hidden).
             </p>
           </div>
           <div className="relative w-full sm:w-60">
@@ -444,31 +492,82 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
           </div>
         </div>
 
+        {/* Commercial Segment filter pills */}
+        <div role="group" aria-label="Filter Channel Partners by segment" className="flex flex-wrap gap-1.5">
+          {(['All', ...TLC_CONNECT_CP_SEGMENTS] as const).map((seg) => (
+            <button
+              key={seg}
+              type="button"
+              aria-pressed={cpSegmentFilter === seg}
+              onClick={() => setCpSegmentFilter(seg)}
+              className={`min-h-8 px-2.5 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                cpSegmentFilter === seg
+                  ? 'border-[#202629] bg-[#202629] text-white dark:border-[#F5F5F2] dark:bg-[#F5F5F2] dark:text-[#121619]'
+                  : 'border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-[#525A5F] dark:text-[#9AA3A8]'
+              }`}
+            >
+              {seg}
+            </button>
+          ))}
+        </div>
+
+        {/* Pune Zone filter pills */}
+        <div role="group" aria-label="Filter Channel Partners by Pune zone" className="flex flex-wrap gap-1.5">
+          {(['All', ...PUNE_ZONES] as const).map((z) => (
+            <button
+              key={z}
+              type="button"
+              aria-pressed={cpZoneFilter === z}
+              onClick={() => setCpZoneFilter(z)}
+              className={`min-h-7 px-2.5 rounded-full border text-[10.5px] font-semibold transition-colors whitespace-nowrap ${
+                cpZoneFilter === z
+                  ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                  : 'border-[#E6E3DD] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-[#525A5F] dark:text-[#9AA3A8]'
+              }`}
+            >
+              {z === 'All' ? 'All Pune Zones' : z}
+            </button>
+          ))}
+        </div>
+
         {filteredVerifiedBrokers.length === 0 ? (
           <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
             {verifiedBrokers.length === 0
               ? 'Verified Channel Partners will appear here as brokers complete TLC verification.'
-              : 'No verified brokers match that search.'}
+              : 'No verified Channel Partners match the selected segment, zone, or search.'}
           </p>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {filteredVerifiedBrokers.slice(0, 10).map((b) => (
-              <div
-                key={b.id}
-                className="rounded-lg border border-[#ECE9E3] dark:border-[#272E34] bg-[#FBF9F5] dark:bg-[#242B30] p-2.5 text-xs space-y-1"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-[#202629] dark:text-[#F5F5F2]">{b.name}</span>
-                  <span className="rounded-full bg-[#DCFCE7] text-[#166534] dark:bg-[#142D1E] dark:text-[#86EFAC] px-2 py-0.5 text-[10px] font-semibold">
-                    TLC Verified
-                  </span>
-                </div>
-                <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                  {[b.company, b.locality, b.reraNumber ? `RERA ${b.reraNumber}` : ''].filter(Boolean).join(' · ')}
-                </div>
-                {b.specializations.length > 0 && (
+            {filteredVerifiedBrokers.slice(0, 12).map((b) => {
+              const displaySegments =
+                Array.isArray(b.segments) && b.segments.length > 0
+                  ? b.segments
+                  : classifyBrokerConnectSegments(b.specializations || []);
+              const displayZone = b.zones?.[0] || inferPuneZoneFromLocality(b.locality);
+              return (
+                <div
+                  key={b.id}
+                  className="rounded-lg border border-[#ECE9E3] dark:border-[#272E34] bg-[#FBF9F5] dark:bg-[#242B30] p-2.5 text-xs space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-[#202629] dark:text-[#F5F5F2]">{b.name}</span>
+                    <span className="rounded-full bg-[#DCFCE7] text-[#166534] dark:bg-[#142D1E] dark:text-[#86EFAC] px-2 py-0.5 text-[10px] font-semibold shrink-0">
+                      TLC Verified
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                    {[b.company, b.locality, displayZone, b.reraNumber ? `RERA ${b.reraNumber}` : ''].filter(Boolean).join(' · ')}
+                  </div>
                   <div className="flex flex-wrap gap-1 pt-0.5">
-                    {b.specializations.slice(0, 3).map((sp) => (
+                    {displaySegments.slice(0, 3).map((seg) => (
+                      <span
+                        key={seg}
+                        className="rounded bg-[#FFF1EB] dark:bg-[#2B201B] text-[#B84514] dark:text-[#F48A5D] border border-[#E96932]/25 px-1.5 py-0.5 text-[10px] font-semibold"
+                      >
+                        {seg}
+                      </span>
+                    ))}
+                    {b.specializations.slice(0, 2).map((sp) => (
                       <span
                         key={sp}
                         className="rounded bg-white dark:bg-[#171C20] border border-[#E6E3DD] dark:border-[#2F373D] px-1.5 py-0.5 text-[10px]"
@@ -477,9 +576,9 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
                       </span>
                     ))}
                   </div>
-                )}
-              </div>
-            ))}
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

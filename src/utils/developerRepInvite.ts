@@ -39,16 +39,47 @@ export function parseDeveloperRepInvitePath(pathname: string): { token: string }
   }
 }
 
+export function buildDeveloperRepInviteWhatsAppMessage(params: {
+  projectName: string;
+  inviteUrl: string;
+  designation?: string;
+  repName?: string;
+  locality?: string;
+}): string {
+  const greeting = params.repName?.trim() ? `Hi ${params.repName.trim()},` : 'Hi,';
+  const locText = params.locality?.trim() ? ` (${params.locality.trim()})` : '';
+  const roleText = params.designation?.trim() ? ` as ${params.designation.trim()}` : '';
+  return [
+    `${greeting} welcome to *The Leasing Company (TLC)* — Pune's free-for-everyone, commercial-only real estate ecosystem.`,
+    `You're invited to manage *${params.projectName}*${locText}${roleText} directly on our portal using your personal 7-day link:`,
+    params.inviteUrl,
+    [
+      'What your team unlocks on TLC:',
+      '• Live Leasing & Sales Inventory for verified CPs',
+      '• *TLC Connect* — segment-sorted commercial Channel Partners',
+      '• *TLC Shorts* — vertical video showcase for your project',
+      '• *Market Intelligence & Project Compare* across Pune',
+      '• Curated Direct Clients routed via TLC',
+    ].join('\n'),
+    'No listing fees — built exclusively for Pune commercial real estate. Looking forward to partnering with you!',
+  ].join('\n\n');
+}
+
 export function buildDeveloperRepInviteWhatsAppUrl(params: {
   projectName: string;
   inviteUrl: string;
   designation?: string;
   repName?: string;
+  locality?: string;
   phone?: string;
 }): string {
-  const greeting = params.repName ? `Hi ${params.repName}, ` : 'Hi, ';
-  const roleText = params.designation ? ` as ${params.designation}` : '';
-  const text = `${greeting}The Leasing Company (TLC) has invited you to manage "${params.projectName}"${roleText} directly on our portal (instant publish, zero email verification). Activate your single-use 7-day link here: ${params.inviteUrl}`;
+  const text = buildDeveloperRepInviteWhatsAppMessage({
+    projectName: params.projectName,
+    inviteUrl: params.inviteUrl,
+    designation: params.designation,
+    repName: params.repName,
+    locality: params.locality,
+  });
   const digits = (params.phone || '').replace(/\D/g, '');
   const base = digits ? `https://wa.me/${digits}` : 'https://wa.me/';
   return `${base}?text=${encodeURIComponent(text)}`;
@@ -514,4 +545,39 @@ export function buildProjectUnitPrefill(project: {
     powerBackupStatus,
   };
 }
+
+// ============================================================================
+// TLC CONNECT — SEGMENT-SORTED COMMERCIAL CHANNEL PARTNER HELPERS
+// ============================================================================
+
+export const TLC_CONNECT_CP_SEGMENTS = [
+  'Office Leasing',
+  'Retail & Showroom',
+  'Pre-Leased / Investment',
+  'Warehousing / Industrial',
+] as const;
+
+export type TlcConnectCpSegment = (typeof TLC_CONNECT_CP_SEGMENTS)[number];
+
+export function classifyBrokerConnectSegments(
+  specializations: readonly string[] = [],
+  legacySegments: readonly string[] = []
+): TlcConnectCpSegment[] {
+  const hay = [...specializations, ...legacySegments].join(' | ').toLowerCase();
+  const matched: TlcConnectCpSegment[] = [];
+  if (/office|it\s*park|business\s*park|corporate|co-?working|flex|commercial\s*leas/.test(hay)) {
+    matched.push('Office Leasing');
+  }
+  if (/retail|shop|showroom|high\s*street|f&b|restaurant|mall/.test(hay)) {
+    matched.push('Retail & Showroom');
+  }
+  if (/pre[\s-]*leased|investment|yield|roi|outright|sale/.test(hay)) {
+    matched.push('Pre-Leased / Investment');
+  }
+  if (/warehouse|warehousing|industrial|logistics|godown|factory|land/.test(hay)) {
+    matched.push('Warehousing / Industrial');
+  }
+  return matched.length > 0 ? matched : ['Office Leasing'];
+}
+
 

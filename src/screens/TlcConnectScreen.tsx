@@ -2152,7 +2152,7 @@ const DeveloperTlcConnectView: React.FC<DeveloperTlcConnectViewProps> = ({
   onOpenEnquiries,
   onOpenMyProjects,
 }) => {
-  const { projects } = useTlcStore();
+  const { projects, setRoute, startUploadProperty } = useTlcStore();
   const [assignedProjects, setAssignedProjects] = useState<DirectoryProject[]>([]);
   const [loadingProjects, setLoadingProjects] = useState(accountStatus === 'Active');
   const [selectedProjectId, setSelectedProjectId] = useState('');
@@ -2202,6 +2202,18 @@ const DeveloperTlcConnectView: React.FC<DeveloperTlcConnectViewProps> = ({
     return Array.from(byId.values());
   }, [assignedProjects, projects, activeAccountId]);
 
+  const activeDevProject =
+    associatedProjects.find((p) => p.id === selectedProjectId) || associatedProjects[0] || null;
+
+  const handleAddUnitForAssignedProject = (projectId: string) => {
+    try {
+      window.sessionStorage.setItem('tlc_prefill_project_id', projectId);
+    } catch {
+      /* ignore */
+    }
+    startUploadProperty(null);
+  };
+
   if (accountStatus === 'Pending Approval') {
     return (
       <div className="rounded-xl border border-amber-300 bg-amber-50 dark:border-amber-500/40 dark:bg-[#2A2112] p-5 space-y-3">
@@ -2231,6 +2243,52 @@ const DeveloperTlcConnectView: React.FC<DeveloperTlcConnectViewProps> = ({
 
   return (
     <div className="space-y-4">
+      {/* Developer Rep Quick Ecosystem Bar */}
+      <div
+        data-developer-ecosystem-bar="true"
+        className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 flex flex-wrap items-center justify-between gap-2.5 text-xs"
+      >
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <span className="font-bold text-[#202629] dark:text-[#F5F5F2]">
+            Developer Ecosystem
+          </span>
+          {activeDevProject && (
+            <button
+              type="button"
+              onClick={() => handleAddUnitForAssignedProject(activeDevProject.id)}
+              className="h-9 px-3 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-white font-bold inline-flex items-center gap-1 whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>+ Add Unit ({activeDevProject.officialName})</span>
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onOpenMyProjects}
+            className="h-9 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] whitespace-nowrap"
+          >
+            Compare Projects
+          </button>
+          <button
+            type="button"
+            onClick={() => setRoute('shorts')}
+            className="h-9 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] whitespace-nowrap"
+          >
+            TLC Shorts
+          </button>
+          <button
+            type="button"
+            onClick={() => setRoute('pune-intel')}
+            className="h-9 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] whitespace-nowrap"
+          >
+            Market Intelligence
+          </button>
+        </div>
+      </div>
+
       {!loadingProjects && associatedProjects.length === 0 && (
         <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-0.5">

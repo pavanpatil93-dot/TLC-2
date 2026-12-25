@@ -6,11 +6,13 @@ import {
   DEVELOPER_REP_ROLE,
   DEVELOPER_REP_RESTRICTIONS,
   buildDeveloperRepInvitePath,
+  buildDeveloperRepInviteWhatsAppMessage,
   buildDeveloperRepInviteWhatsAppUrl,
   buildLeadTagWhatsAppMessage,
   buildLeadTagWhatsAppUrl,
   buildProjectUnitPrefill,
   canDeveloperRepEditProject,
+  classifyBrokerConnectSegments,
   generateLeadTagId,
   getDeveloperContactForViewer,
   inferPuneZoneFromLocality,
@@ -23,6 +25,8 @@ import {
   serializeIndicativeRateBands,
 } from '../src/utils/developerRepInvite.js';
 import { canRenderProjectsSuperAdminStrip } from '../src/screens/ProjectDirectoryScreen.js';
+import { buildProjectComparisonRows } from '../src/components/ProjectCompareDrawer.js';
+import { filterConnectBrokersBySegmentAndZone } from '../src/components/DeveloperPartnerPortalPanel.js';
 import { UserRole, type DirectoryProject, type PropertyEnquiry } from '../src/types/tlc.js';
 import { createTlcApiApp, type TlcServerDeps } from '../server/app.js';
 import type { UserProfileRecord } from '../server/db.js';
@@ -448,7 +452,23 @@ test('End-to-End HTTP: 752-rep search, 7-day magic invite claim & burn, scoped P
     });
     assert.equal(blockedPiiDir.status, 403);
 
-    // 5) 1-Click Lead Tagging: Admin tags enquiry to Vikram -> Vikram sees TLC-TAG-XXXX; other builder rep sees 0
+    // 5) Direct Client Routing Guardrail: before TLC Admin tags the enquiry, Developer Rep sees 0 enquiries
+    const untaggedRepEnqRes = await fetch(`${base}/api/enquiries`, {
+      headers: { Authorization: `Bearer ${repToken}` },
+    });
+    assert.equal(untaggedRepEnqRes.status, 200);
+    const untaggedRepEnqBody = await untaggedRepEnqRes.json();
+    assert.equal(untaggedRepEnqBody.items.length, 0);
+
+    // TLC Admin still sees the direct client enquiry
+    const adminEnqRes = await fetch(`${base}/api/enquiries`, {
+      headers: { Authorization: 'Bearer admin-token' },
+    });
+    assert.equal(adminEnqRes.status, 200);
+    const adminEnqBody = await adminEnqRes.json();
+    assert.equal(adminEnqBody.items.length, 1);
+
+    // 5b) 1-Click Lead Tagging: Admin tags enquiry to Vikram -> Vikram sees TLC-TAG-XXXX; other builder rep sees 0
     const tagRes = await fetch(`${base}/api/admin/enquiries/enq-gera-101/tag-developer`, {
       method: 'POST',
       headers: {
@@ -510,3 +530,127 @@ test('End-to-End HTTP: 752-rep search, 7-day magic invite claim & burn, scoped P
     server.closeAllConnections?.();
   }
 });
+
+test('Upgraded WhatsApp Developer Invite copy pitches full TLC commercial ecosystem without cold approval wording', () => {
+  const msg = buildDeveloperRepInviteWhatsAppMessage({
+    projectName: 'Gera Imperium Alpha',
+    locality: 'Kharadi',
+    designation: 'Leasing Manager',
+    repName: 'Vikram',
+    inviteUrl: 'https://www.theleasingcompany.in/invite/developer/tok_eco',
+  });
+  assert.match(msg, /Hi Vikram,/);
+  assert.match(msg, /Gera Imperium Alpha/);
+  assert.match(msg, /Kharadi/);
+  assert.match(msg, /Leasing Manager/);
+  assert.match(msg, /Live Leasing & Sales Inventory/i);
+  assert.match(msg, /TLC Connect/i);
+  assert.match(msg, /TLC Shorts/i);
+  assert.match(msg, /Market Intelligence & Project Compare/i);
+  assert.match(msg, /Curated Direct Clients routed via TLC/i);
+  assert.match(msg, /free-for-everyone/i);
+  assert.doesNotMatch(msg, /subject to TLC approval/i);
+});
+
+test('Compare Commercial Projects drawer builds all 10 required side-by-side comparison rows', () => {
+  const makeEntry = (overrides: Partial<DirectoryProject>, totalUnits: number, leaseText: string | null) =>
+    ({
+      project: {
+        id: overrides.id || 'p1',
+        officialName: overrides.officialName || 'Tower A',
+        developerName: overrides.developerName || 'Gera',
+        locality: overrides.locality || 'Kharadi',
+        zone: overrides.zone || 'East Pune',
+        division: 'Commercial',
+        category: 'Commercial',
+        constructionStatus: 'Ready to Move',
+        reraNumber: overrides.reraNumber || 'P52100012345',
+        areaRange: '1,200 - 10,000 sq.ft.',
+        priceRange: 'Price on Request',
+        buildingGrade: overrides.buildingGrade || 'A+',
+        floorPlateDetails: overrides.floorPlateDetails || '22000 sq.ft.',
+        loadingPercent: overrides.loadingPercent || '40%',
+        ocStatus: 'Received',
+        fireNocStatus: 'Yes',
+        powerBackupDetails: '100% DG Backup',
+        verificationStatus: 'Developer Verified',
+      },
+      safeDeveloperName: overrides.developerName || 'Gera',
+      safeReraNumber: overrides.reraNumber || 'P52100012345',
+      telemetry: {
+        totalUnits,
+        verifiedCount: totalUnits,
+        leaseCount: totalUnits,
+        saleCount: 0,
+        preLeasedCount: 0,
+        carpetRangeText: '1,200 - 5,000 sq.ft.',
+        displayAreaRangeText: '1,200 - 5,000 sq.ft.',
+        leaseCarpetRateRangeText: leaseText,
+        salePriceRangeText: null,
+        commercialSubtypes: ['Office'],
+      },
+    }) as any;
+
+  const rows = buildProjectComparisonRows([
+    makeEntry({ id: 'p1', officialName: 'Gera Imperium', locality: 'Kharadi', zone: 'East Pune', buildingGrade: 'A+' }, 4, '₹90 - ₹110 / sq.ft.'),
+    makeEntry({ id: 'p2', officialName: 'Amar Business Park', locality: 'Baner', zone: 'West Pune', buildingGrade: 'A' }, 2, '₹80 - ₹95 / sq.ft.'),
+  ]);
+  assert.equal(rows.length, 10);
+  const byKey = new Map(rows.map((r) => [r.key, r.values]));
+  assert.deepEqual(byKey.get('location'), ['Kharadi · East Pune', 'Baner · West Pune']);
+  assert.deepEqual(byKey.get('grade'), ['A+', 'A']);
+  assert.deepEqual(byKey.get('loading'), ['40%', '40%']);
+  assert.match(byKey.get('compliance')![0], /OC: Received.*Fire: Yes.*DG: 100% DG Backup/);
+  assert.deepEqual(byKey.get('activeUnits'), ['4 (4 verified)', '2 (2 verified)']);
+});
+
+test('TLC Connect CP Directory classifies and filters verified Channel Partners by segment and Pune Zone', () => {
+  assert.deepEqual(classifyBrokerConnectSegments(['Showroom Leasing', 'High Street Retail']), ['Retail & Showroom']);
+  assert.deepEqual(classifyBrokerConnectSegments(['Logistics Parks']), ['Warehousing / Industrial']);
+  assert.deepEqual(classifyBrokerConnectSegments(['Pre-Leased Assets']), ['Pre-Leased / Investment']);
+
+  const brokers = [
+    {
+      id: 'b1',
+      name: 'Rohan Patil',
+      company: 'East Office Advisors',
+      locality: 'Kharadi',
+      specializations: ['IT Park Offices'],
+      verified: true,
+    },
+    {
+      id: 'b2',
+      name: 'Sneha Joshi',
+      company: 'West Retail Hub',
+      locality: 'Baner',
+      specializations: ['Showroom', 'Retail'],
+      verified: true,
+    },
+    {
+      id: 'b3',
+      name: 'Amit Kulkarni',
+      company: 'PCMC Industrial Desk',
+      locality: 'Chakan',
+      specializations: ['Warehouse & Logistics'],
+      verified: true,
+    },
+  ];
+
+  const retailWest = filterConnectBrokersBySegmentAndZone(brokers, {
+    segment: 'Retail & Showroom',
+    zone: 'West Pune',
+  });
+  assert.equal(retailWest.length, 1);
+  assert.equal(retailWest[0].name, 'Sneha Joshi');
+
+  const pcmcOnly = filterConnectBrokersBySegmentAndZone(brokers, {
+    zone: 'PCMC',
+  });
+  assert.equal(pcmcOnly.length, 1);
+  assert.equal(pcmcOnly[0].name, 'Amit Kulkarni');
+
+  const allSorted = filterConnectBrokersBySegmentAndZone(brokers, {});
+  assert.equal(allSorted.length, 3);
+  assert.equal(allSorted[0].name, 'Rohan Patil');
+});
+

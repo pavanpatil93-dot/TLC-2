@@ -5,6 +5,7 @@ import { WhatsAppIcon } from './WhatsAppIcon';
 import {
   DEVELOPER_REP_DESIGNATIONS,
   buildDeveloperRepInvitePath,
+  buildDeveloperRepInviteWhatsAppMessage,
   buildDeveloperRepInviteWhatsAppUrl,
   type DeveloperRepDesignation,
 } from '../utils/developerRepInvite';
@@ -37,14 +38,12 @@ export function buildDeveloperInviteMessage(
   inviteUrl: string,
   contactName?: string,
 ): string {
-  const greeting = contactName?.trim() ? `Hi ${contactName.trim()},` : 'Hello,';
-  const loc = project.locality?.trim() ? ` (${project.locality.trim()})` : '';
-  return [
-    greeting,
-    `You are invited to register on The Leasing Company (TLC) Developer Portal for *${project.officialName}*${loc}.`,
-    `Please complete your developer registration and project assignment request here (subject to TLC approval):`,
+  return buildDeveloperRepInviteWhatsAppMessage({
+    projectName: project.officialName,
     inviteUrl,
-  ].join('\n\n');
+    repName: contactName,
+    locality: project.locality,
+  });
 }
 
 interface DirectoryRepCandidate {
@@ -79,6 +78,7 @@ export const DeveloperInviteModal: React.FC<DeveloperInviteModalProps> = ({
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
   const [waUrl, setWaUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copiedMsg, setCopiedMsg] = useState(false);
 
   useEffect(() => {
     if (!project) return;
@@ -180,6 +180,7 @@ export const DeveloperInviteModal: React.FC<DeveloperInviteModalProps> = ({
           inviteUrl: url,
           designation,
           repName: contactName.trim() || undefined,
+          locality: project.locality,
           phone: cleanPhone || undefined,
         })
       );
@@ -199,6 +200,24 @@ export const DeveloperInviteModal: React.FC<DeveloperInviteModalProps> = ({
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
       setError('Copy failed. Please select and copy the link manually.');
+    }
+  };
+
+  const handleCopyMessage = async () => {
+    if (!inviteUrl) return;
+    const text = buildDeveloperRepInviteWhatsAppMessage({
+      projectName: project.officialName,
+      inviteUrl,
+      designation,
+      repName: contactName.trim() || undefined,
+      locality: project.locality,
+    });
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedMsg(true);
+      window.setTimeout(() => setCopiedMsg(false), 2000);
+    } catch {
+      setError('Copy failed. Please use Send Invite via WhatsApp.');
     }
   };
 
@@ -442,13 +461,21 @@ export const DeveloperInviteModal: React.FC<DeveloperInviteModalProps> = ({
                   href={waUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex-1 h-11 inline-flex items-center justify-center gap-2 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white font-semibold px-4"
+                  className="flex-1 h-11 inline-flex items-center justify-center gap-2 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white font-semibold px-4 whitespace-nowrap"
                 >
                   <WhatsAppIcon className="w-4 h-4" />
                   <span>Send Invite via WhatsApp</span>
                   <ExternalLink className="w-3.5 h-3.5" />
                 </a>
               )}
+              <button
+                type="button"
+                onClick={() => void handleCopyMessage()}
+                className="h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-semibold inline-flex items-center gap-1.5 hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] whitespace-nowrap"
+              >
+                {copiedMsg ? <Check className="w-3.5 h-3.5 text-[#16A34A]" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedMsg ? 'Pitch Copied' : 'Copy Message'}</span>
+              </button>
               <button
                 type="button"
                 onClick={onClose}

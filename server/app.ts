@@ -63,6 +63,7 @@ import { isProjectPubliclyVisible } from './projectCleanup.js';
 import { createProjectManagementRouter } from './projectManagementRoute.js';
 import { createDeveloperRouter } from './developerRoute.js';
 import { createDeveloperRepInviteRouter, createDeveloperRepSessionSigner } from './developerRepInviteRoute.js';
+import { classifyBrokerConnectSegments, inferPuneZoneFromLocality } from '../src/utils/developerRepInvite.js';
 import {
   buildCanonicalProjectSlug,
   checkProtectedIdentityMutation,
@@ -6000,44 +6001,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
               items.push(taggedProjection);
             }
           }
-          // 2) Untagged project-level enquiries on assigned projects (privacy-masked unless consented)
-          const allProjects = await loadAllEffectiveCommercialProjectsForPortals().catch(() => []);
-          const devProjectIds = new Set(
-            allProjects
-              .filter(
-                (p) =>
-                  p.submittedById === principal.id ||
-                  p.developerId === principal.id ||
-                  (Array.isArray(p.authorizedAccountIds) && p.authorizedAccountIds.includes(principal.id)),
-              )
-              .map((p) => p.id),
-          );
-          for (const enq of all) {
-            if (!enq.projectId || !devProjectIds.has(enq.projectId)) continue;
-            if (items.some((item) => item.id === enq.id)) continue;
-            items.push({
-              id: enq.id,
-              kind: enq.kind,
-              propertyId: enq.propertyId,
-              propertyCode: enq.propertyCode,
-              projectId: enq.projectId,
-              projectName: enq.projectName,
-              location: enq.location,
-              requesterId: '',
-              requesterName: 'TLC Protected Client',
-              requesterRole: enq.requesterRole,
-              ownerAccountId: principal.id,
-              referringBrokerId: enq.referringBrokerId,
-              referringBrokerName: enq.referringBrokerName,
-              referringBrokerCompany: enq.referringBrokerCompany,
-              preferredDate: enq.preferredDate,
-              preferredTime: enq.preferredTime,
-              message: '',
-              status: enq.status,
-              createdAt: enq.createdAt,
-              updatedAt: enq.updatedAt,
-            });
-          }
+          // Direct Client Routing Guardrail: untagged direct public client enquiries stay strictly
+          // in TLC Admin/Staff Enquiries until explicitly tagged (TLC-TAG-XXXX) or partner-consented.
         }
         // Referral-attributed enquiries for active Brokers (privacy-masked, enables real referral tracking)
         if (principal.role === UserRole.BROKER) {
@@ -7517,17 +7482,35 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
         return profiles
           .filter((b) => b.verificationStatus === 'Verified' && b.accessStatus === 'Active')
-          .map((b) => ({
-            id: b.id,
-            userId: b.claimedByAccountId,
-            name: b.name,
-            company: b.company || '',
-            locality: (b.workingLocations || [])[0] || 'Pune',
-            specializations: b.specializations || [],
-            reraNumber: b.reraNumber || undefined,
-            verified: true,
-            activeListingsCount: b.claimedByAccountId ? activeCounts.get(b.claimedByAccountId) || 0 : 0,
-          }));
+          .map((b) => {
+            const segments = classifyBrokerConnectSegments(b.specializations || [], b.segments || []);
+            const zones = Array.from(
+              new Set(
+                (b.workingLocations || [])
+                  .map((loc) => inferPuneZoneFromLocality(loc))
+                  .filter((z): z is Exclude<ReturnType<typeof inferPuneZoneFromLocality>, ''> => Boolean(z))
+              )
+            );
+            // Strictly redact private phone, email, notes, and vault fields for Developer Rep directory view
+            return {
+              id: b.id,
+              userId: b.claimedByAccountId,
+              name: b.name,
+              company: b.company || '',
+              locality: (b.workingLocations || [])[0] || 'Pune',
+              specializations: b.specializations || [],
+              segments,
+              zones,
+              reraNumber: b.reraNumber || undefined,
+              verified: true,
+              activeListingsCount: b.claimedByAccountId ? activeCounts.get(b.claimedByAccountId) || 0 : 0,
+            };
+          })
+          .sort((a, b) => {
+            const segCmp = (a.segments[0] || '').localeCompare(b.segments[0] || '');
+            if (segCmp !== 0) return segCmp;
+            return (a.zones[0] || a.locality).localeCompare(b.zones[0] || b.locality);
+          });
       },
       computeCpPerformance: async (_principal, associatedProjectIds, empanelments) => {
         const [allEnquiries, allDeals, allVisits] = await Promise.all([

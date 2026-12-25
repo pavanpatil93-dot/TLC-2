@@ -471,6 +471,7 @@ export function createDeveloperRepInviteRouter(deps: {
       inviteUrl,
       designation,
       repName: repName || undefined,
+      locality: project.locality,
       phone: repPhone.length === 10 ? `91${repPhone}` : undefined,
     });
 

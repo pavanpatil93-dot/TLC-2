@@ -4,6 +4,7 @@ import {
   Building2,
   CheckCircle2,
   MapPin,
+  Scale,
 } from 'lucide-react';
 import { DirectoryProject } from '../types/tlc';
 import { buildProjectSeoPath } from '../utils/seoUrls';
@@ -39,6 +40,9 @@ export interface ProjectCardProps {
   isVerified: boolean;
   layout?: 'grid' | 'list';
   adminOverlay?: ProjectCardAdminOverlay | null;
+  compareSelected?: boolean;
+  compareDisabled?: boolean;
+  onToggleCompare?: () => void;
   onViewProperties: () => void;
   onRequestInventory: () => void;
   onOpenFullPage: () => void;
@@ -53,6 +57,9 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   isVerified,
   layout = 'grid',
   adminOverlay = null,
+  compareSelected = false,
+  compareDisabled = false,
+  onToggleCompare,
   onViewProperties,
   onRequestInventory,
   onOpenFullPage,
@@ -337,6 +344,23 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
                 <span>Project Details</span>
                 <ArrowUpRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               </button>
+              {onToggleCompare && (
+                <button
+                  type="button"
+                  aria-pressed={compareSelected}
+                  disabled={!compareSelected && compareDisabled}
+                  onClick={onToggleCompare}
+                  aria-label={`${compareSelected ? 'Remove' : 'Add'} ${project.officialName} ${compareSelected ? 'from' : 'to'} comparison`}
+                  className={`inline-flex items-center justify-center gap-1.5 min-h-9 px-3 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap disabled:opacity-45 ${
+                    compareSelected
+                      ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                      : 'border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-[#525A5F] dark:text-[#B4BDC2] hover:border-[#B84514]'
+                  }`}
+                >
+                  <Scale className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>{compareSelected ? 'Added' : 'Compare'}</span>
+                </button>
+              )}
             </div>
           </div>
         </>
@@ -461,7 +485,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
           {/* Primary & Secondary Card Actions */}
           <div
             data-card-footer="true"
-            className="px-3.5 sm:px-4 py-3 border-t border-[#F0EDE7] dark:border-[#232A30] bg-[#FAF9F6] dark:bg-[#14191D]"
+            className="px-3.5 sm:px-4 py-3 border-t border-[#F0EDE7] dark:border-[#232A30] bg-[#FAF9F6] dark:bg-[#14191D] space-y-2"
           >
             <div className="flex items-stretch gap-2 w-full">
               <button
@@ -479,6 +503,23 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
                 Project Details
               </button>
             </div>
+            {onToggleCompare && (
+              <button
+                type="button"
+                aria-pressed={compareSelected}
+                disabled={!compareSelected && compareDisabled}
+                onClick={onToggleCompare}
+                aria-label={`${compareSelected ? 'Remove' : 'Add'} ${project.officialName} ${compareSelected ? 'from' : 'to'} comparison`}
+                className={`w-full inline-flex items-center justify-center gap-1.5 min-h-9 px-3 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap disabled:opacity-45 ${
+                  compareSelected
+                    ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                    : 'border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-[#525A5F] dark:text-[#B4BDC2] hover:border-[#B84514]'
+                }`}
+              >
+                <Scale className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{compareSelected ? 'Added to Compare' : 'Compare'}</span>
+              </button>
+            )}
           </div>
         </>
       )}

@@ -9,6 +9,7 @@ import {
   List as ListIcon,
   MapPin,
   Plus,
+  Scale,
   Search,
   SlidersHorizontal,
   X,
@@ -33,6 +34,9 @@ const LazyProjectFourTabEditDrawer = React.lazy(
 );
 const LazyDeveloperInviteModal = React.lazy(() =>
   import('../components/DeveloperInviteModal').then((m) => ({ default: m.DeveloperInviteModal }))
+);
+const LazyProjectCompareDrawer = React.lazy(
+  () => import('../components/ProjectCompareDrawer')
 );
 
 export type AdminProjectQueueFilter =
@@ -100,6 +104,16 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
   const [editingProject, setEditingProject] = useState<DirectoryProject | null>(null);
   const [creatingProject, setCreatingProject] = useState(false);
   const [inviteProject, setInviteProject] = useState<DirectoryProject | null>(null);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [compareDrawerOpen, setCompareDrawerOpen] = useState(false);
+
+  const toggleCompareProject = (projectId: string) => {
+    setCompareIds((prev) => {
+      if (prev.includes(projectId)) return prev.filter((id) => id !== projectId);
+      if (prev.length >= 3) return prev;
+      return [...prev, projectId];
+    });
+  };
 
   const showAdminControls = isStaffAdmin && !publicViewMode;
 
@@ -340,6 +354,13 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
     () => filteredEntries.slice(0, visibleCount),
     [filteredEntries, visibleCount]
   );
+
+  const compareEntries = useMemo(() => {
+    const byId = new Map(directoryData.allCommercialBuildings.map((e) => [e.project.id, e]));
+    return compareIds
+      .map((id) => byId.get(id))
+      .filter((entry): entry is PublicDirectoryEntry => Boolean(entry));
+  }, [directoryData.allCommercialBuildings, compareIds]);
 
   const activeFilterCount =
     (localityFilter ? 1 : 0) +
@@ -992,6 +1013,9 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
                   isVerified={entry.isVerifiedBadgeVisible}
                   layout="grid"
                   adminOverlay={buildCardAdminOverlay(entry)}
+                  compareSelected={compareIds.includes(entry.project.id)}
+                  compareDisabled={compareIds.length >= 3}
+                  onToggleCompare={() => toggleCompareProject(entry.project.id)}
                   onViewProperties={() => openProjectToSection(entry.project, 'tlc-project-units')}
                   onRequestInventory={() => openProjectToSection(entry.project, 'tlc-project-enquiry')}
                   onOpenFullPage={() => openProjectPage(entry.project)}
@@ -1011,6 +1035,9 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
                   isVerified={entry.isVerifiedBadgeVisible}
                   layout="list"
                   adminOverlay={buildCardAdminOverlay(entry)}
+                  compareSelected={compareIds.includes(entry.project.id)}
+                  compareDisabled={compareIds.length >= 3}
+                  onToggleCompare={() => toggleCompareProject(entry.project.id)}
                   onViewProperties={() => openProjectToSection(entry.project, 'tlc-project-units')}
                   onRequestInventory={() => openProjectToSection(entry.project, 'tlc-project-enquiry')}
                   onOpenFullPage={() => openProjectPage(entry.project)}
@@ -1076,6 +1103,61 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
               setCreatingProject(false);
             }}
             onOpenInviteRep={(proj) => setInviteProject(proj)}
+          />
+        </Suspense>
+      )}
+
+      {compareEntries.length > 0 && (
+        <div
+          data-compare-floating-pill="true"
+          className="fixed bottom-20 lg:bottom-5 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-full bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] px-3.5 py-2 shadow-xl border border-white/15 text-xs print:hidden max-w-[94vw]"
+        >
+          <Scale className="w-4 h-4 text-[#E96932] shrink-0" aria-hidden="true" />
+          <span className="font-semibold whitespace-nowrap truncate">
+            {compareEntries.length >= 2
+              ? `${compareEntries.length} selected`
+              : 'Pick 1 more (1/3)'}
+          </span>
+          {compareEntries.length >= 2 && (
+            <button
+              type="button"
+              onClick={() => setCompareDrawerOpen(true)}
+              className="h-8 px-3 rounded-full bg-[#E96932] hover:bg-[#D85A24] text-white font-bold whitespace-nowrap shrink-0"
+            >
+              Compare ({compareEntries.length}/3) →
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label="Clear compare selection"
+            onClick={() => {
+              setCompareIds([]);
+              setCompareDrawerOpen(false);
+            }}
+            className="h-7 w-7 rounded-full hover:bg-white/15 dark:hover:bg-black/10 inline-flex items-center justify-center shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {compareDrawerOpen && (
+        <Suspense fallback={null}>
+          <LazyProjectCompareDrawer
+            entries={compareEntries}
+            onClose={() => setCompareDrawerOpen(false)}
+            onRemove={(id) =>
+              setCompareIds((prev) => {
+                const next = prev.filter((item) => item !== id);
+                if (next.length < 2) setCompareDrawerOpen(false);
+                return next;
+              })
+            }
+            onClear={() => {
+              setCompareIds([]);
+              setCompareDrawerOpen(false);
+            }}
+            onOpenProject={(proj) => openProjectPage(proj)}
           />
         </Suspense>
       )}
