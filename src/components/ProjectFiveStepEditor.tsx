@@ -549,10 +549,18 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
     setContactsBusy(true);
     setContactsMsg('');
     try {
-      const res = save
-        ? await tlcApi.saveAdminProjectContacts(project.id, contactsRevision, contacts)
-        : await tlcApi.getAdminProjectContacts(project.id);
+      const requestPromise = save
+        ? tlcApi.saveAdminProjectContacts(project.id, contactsRevision, contacts)
+        : tlcApi.getAdminProjectContacts(project.id);
+      const res = await Promise.race([
+        requestPromise,
+        new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 5000)),
+      ]);
       if (session !== getSessionGeneration()) return;
+      if (!res) {
+        setContactsMsg('Private contacts timed out. Retry or check Super Admin session.');
+        return;
+      }
       if (!res.ok || !Array.isArray(res.data?.contacts) || !Number.isInteger(res.data.revision)) {
         setContactsMsg(res.message || 'Contacts unavailable. Reload before retrying.');
         return;
@@ -560,6 +568,8 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
       setContacts(res.data.contacts);
       setContactsRevision(res.data.revision);
       setContactsMsg(save ? 'Private contacts saved.' : '');
+    } catch {
+      setContactsMsg('Unable to reach Private Developer Contacts vault.');
     } finally {
       setContactsBusy(false);
     }
