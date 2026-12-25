@@ -1086,6 +1086,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
             project={editingProject}
             isCreateMode={creatingProject}
             isStaff={isStaffAdmin}
+            isSuperAdmin={activeAccount?.role === UserRole.SUPER_ADMIN}
             isDeveloperRep={!isStaffAdmin && activeAccount?.role === UserRole.DEVELOPER}
             allProjects={projects}
             existingMedia={

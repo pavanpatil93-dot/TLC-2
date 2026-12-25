@@ -587,6 +587,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
             project={project}
             isCreateMode={false}
             isStaff={isStaffAdmin}
+            isSuperAdmin={activeAccount?.role === UserRole.SUPER_ADMIN}
             isDeveloperRep={!isStaffAdmin && isAssignedDevRep}
             allProjects={projects}
             existingMedia={effectiveMediaLibrary.filter((m) => m.projectId === project.id)}

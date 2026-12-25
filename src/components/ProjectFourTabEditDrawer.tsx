@@ -5,11 +5,11 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  Clock,
   FileText,
   Film,
   GitMerge,
   Loader2,
+  Lock,
   MapPin,
   Plus,
   RefreshCw,
@@ -21,12 +21,12 @@ import {
 import type { DeveloperProfile, DirectoryProject, MediaCategory, PropertyMediaItem } from '../types/tlc';
 import { tlcApi } from '../lib/apiClient';
 import { compressImageFileToDataUrl } from '../utils/propertyIntake';
+import { evaluateProjectCompletenessPreview } from '../utils/projectManagementWorkspace';
 import { WhatsAppIcon } from './WhatsAppIcon';
 import {
   PUNE_ZONES,
   PROJECT_ASSET_MIX_CORE,
   PROJECT_ASSET_MIX_MORE,
-  buildDeveloperRepInviteWhatsAppUrl,
   inferPuneZoneFromLocality,
   parseAssetMixChips,
   parseAssetSizeRanges,
@@ -42,6 +42,7 @@ export interface ProjectFourTabEditDrawerProps {
   project: DirectoryProject | null;
   isCreateMode?: boolean;
   isStaff: boolean;
+  isSuperAdmin?: boolean;
   isDeveloperRep?: boolean;
   allProjects?: DirectoryProject[];
   existingMedia?: PropertyMediaItem[];
@@ -134,6 +135,7 @@ export const ProjectFourTabEditDrawer: React.FC<ProjectFourTabEditDrawerProps> =
   project,
   isCreateMode = false,
   isStaff,
+  isSuperAdmin = false,
   isDeveloperRep = false,
   allProjects = [],
   existingMedia = [],
@@ -214,7 +216,7 @@ export const ProjectFourTabEditDrawer: React.FC<ProjectFourTabEditDrawerProps> =
     project?.mahareraApplicable === 'Exempt' || project?.mahareraApplicable === 'No'
   );
   const [reraNumber, setReraNumber] = useState(project?.reraNumber || '');
-  const [reraValidityDate, setReraValidityDate] = useState(() => {
+  const [mahareraValidityDate, setMahareraValidityDate] = useState(() => {
     const raw = (project?.mahareraValidityDate || '').trim();
     return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : '';
   });
@@ -256,23 +258,29 @@ export const ProjectFourTabEditDrawer: React.FC<ProjectFourTabEditDrawerProps> =
   );
   const [googleMapsLink, setGoogleMapsLink] = useState(project?.officialUrl || '');
 
-  // Tab 4: Media, Builder Vault & Reps
+  // Tab 4: Media & Access
   const [mediaList, setMediaList] = useState<PropertyMediaItem[]>(existingMedia);
   const [uploadingPhotos, setUploadingPhotos] = useState(false);
   const [brochureDocName, setBrochureDocName] = useState<string>(() => {
     const doc = existingMedia.find((m) => m.category === 'Floor Plan' && m.caption?.includes('Brochure'));
     return doc?.fileName || doc?.caption || '';
   });
-  const [vaultContacts, setVaultContacts] = useState<
-    Array<{ name: string; phone: string; role: string; source: 'vault' | 'directory' }>
-  >([]);
-  const [vaultStatus, setVaultStatus] = useState<'idle' | 'loading' | 'ready' | 'timeout' | 'error'>('idle');
-  const [vaultError, setVaultError] = useState<string | null>(null);
-  const [vaultReloadTick, setVaultReloadTick] = useState(0);
-  const [invitingKey, setInvitingKey] = useState<string | null>(null);
   const [assignedReps, setAssignedReps] = useState<
-    Array<{ userId: string; name: string; mobile: string; designation: string }>
+    Array<{ userId: string; name: string; mobile: string; designation: string; status?: string }>
   >([]);
+  const [vaultContacts, setVaultContacts] = useState<
+    Array<{ name: string; role: string; phone: string }>
+  >([]);
+  const [vaultRevision, setVaultRevision] = useState<number | null>(null);
+  const [vaultLoading, setVaultLoading] = useState(false);
+  const [vaultError, setVaultError] = useState<string | null>(null);
+  const [vaultSaving, setVaultSaving] = useState(false);
+  const [addingVaultContact, setAddingVaultContact] = useState(false);
+  const [newVaultName, setNewVaultName] = useState('');
+  const [newVaultRole, setNewVaultRole] = useState('Sales');
+  const [newVaultMobile, setNewVaultMobile] = useState('');
+  const [invitingKey, setInvitingKey] = useState<string | null>(null);
+
   const [isPublicLive, setIsPublicLive] = useState<boolean>(() => {
     if (isCreateMode) return true;
     const state = project?.publicationState || 'Published';
@@ -282,27 +290,14 @@ export const ProjectFourTabEditDrawer: React.FC<ProjectFourTabEditDrawerProps> =
   const [mergeTargetId, setMergeTargetId] = useState('');
   const [mergeBusy, setMergeBusy] = useState(false);
 
-  // Compact 1-line unsaved draft strip (localStorage-backed per project)
-  const draftStorageKey = `tlc_proj4_draft_${isCreateMode ? 'new' : project?.id || 'unknown'}`;
-  const [pendingDraft, setPendingDraft] = useState<{
-    savedAt: string;
-    officialName: string;
-    locality: string;
-    zone: PuneZone | '';
-    assetMix: string[];
-    launchDate: string;
-    expectedPossession: string;
-    readyToMove: boolean;
-    totalFloors: number;
-    reraNumber: string;
-    reraValidityDate: string;
-  } | null>(() => {
+  const draftStorageKey = `tlc.project4tab.draft.${project?.id || 'new'}`;
+  const [pendingDraft, setPendingDraft] = useState<{ savedAt: string; data: Record<string, unknown> } | null>(() => {
     if (typeof window === 'undefined') return null;
     try {
-      const raw = window.localStorage.getItem(draftStorageKey);
+      const raw = window.localStorage.getItem(`tlc.project4tab.draft.${project?.id || 'new'}`);
       if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      return parsed && typeof parsed.savedAt === 'string' ? parsed : null;
+      const parsed = JSON.parse(raw) as { savedAt?: string; data?: Record<string, unknown> };
+      return parsed?.savedAt && parsed?.data ? { savedAt: parsed.savedAt, data: parsed.data } : null;
     } catch {
       return null;
     }
@@ -311,77 +306,69 @@ export const ProjectFourTabEditDrawer: React.FC<ProjectFourTabEditDrawerProps> =
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
 
-  const loadVaultContactsFast = async (signalCancelled: () => boolean) => {
-    if (!isStaff || !project?.id || isCreateMode) return;
-    setVaultStatus('loading');
+  const completenessPreview = useMemo(() => {
+    const serializedSizes = serializeAssetSizeRanges(assetMix, sizeRanges);
+    return evaluateProjectCompletenessPreview(
+      {
+        officialName,
+        developerName,
+        locality,
+        reraNumber: reraExempt ? 'Exempt' : reraNumber,
+        constructionStatus: readyToMove ? 'Ready to Move' : 'Under Construction',
+        expectedPossession: readyToMove ? 'Ready to Move' : expectedPossession,
+        areaRange: serializedSizes.areaRange || project?.areaRange || '',
+        configurationsSummary: serializedSizes.configurationsSummary || project?.configurationsSummary || '',
+        floorPlateDetails: floorPlateSqFt ? `${floorPlateSqFt} sq.ft.` : project?.floorPlateDetails || '',
+        powerBackupDetails: dgBackup,
+        liftDetails: `${elevatorsCount} Elevators`,
+        developerStockStatus: project?.developerStockStatus || 'Available',
+      },
+      mediaList.filter((m) => m.approvedForPublic || m.approvalStatus === 'Approved').length,
+      project?.totalUnits || 0
+    );
+  }, [
+    officialName,
+    developerName,
+    locality,
+    reraExempt,
+    reraNumber,
+    readyToMove,
+    expectedPossession,
+    assetMix,
+    sizeRanges,
+    floorPlateSqFt,
+    dgBackup,
+    elevatorsCount,
+    mediaList,
+    project,
+  ]);
+
+  const loadPrivateVaultContacts = async (projectId: string) => {
+    setVaultLoading(true);
     setVaultError(null);
-
-    const timeoutPromise = new Promise<'TIMEOUT'>((resolve) => {
-      window.setTimeout(() => resolve('TIMEOUT'), 6000);
-    });
-
     try {
-      const fetchPromise = Promise.allSettled([
-        tlcApi.getAdminProjectContacts(project.id),
-        tlcApi.searchDeveloperRepDirectory({
-          projectId: project.id,
-          developerName: project.developerName,
-          limit: 12,
-        }),
+      const res = await Promise.race([
+        tlcApi.getAdminProjectContacts(projectId),
+        new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 5000)),
       ]);
-
-      const race = await Promise.race([fetchPromise, timeoutPromise]);
-      if (signalCancelled()) return;
-
-      if (race === 'TIMEOUT') {
-        setVaultStatus('timeout');
-        setVaultError('Contact lookup timed out. Tap Retry or invite a new rep below.');
+      if (!res) {
+        setVaultError('Private vault request timed out. Tap Retry.');
         return;
       }
-
-      const [vaultRes, dirRes] = race;
-      const dedup = new Map<string, { name: string; phone: string; role: string; source: 'vault' | 'directory' }>();
-
-      if (vaultRes.status === 'fulfilled' && vaultRes.value.ok && Array.isArray(vaultRes.value.data?.contacts)) {
-        for (const c of vaultRes.value.data.contacts) {
-          const digits = String(c.phone || '').replace(/\D/g, '').slice(-10);
-          if (!c.name?.trim() && digits.length !== 10) continue;
-          const key = digits || c.name.trim().toLowerCase();
-          dedup.set(key, {
-            name: c.name?.trim() || 'Builder Contact',
-            phone: digits,
-            role: c.role?.trim() || 'Sales',
-            source: 'vault',
-          });
-        }
+      if (!res.ok || !Array.isArray(res.data?.contacts)) {
+        setVaultError(res.message || 'Private contacts unavailable for this project.');
+        return;
       }
-
-      if (dirRes.status === 'fulfilled' && dirRes.value.ok && Array.isArray(dirRes.value.data?.items)) {
-        for (const item of dirRes.value.data.items) {
-          if (!item.matchedProjectDeveloper) continue;
-          const digits = String(item.mobile || '').replace(/\D/g, '').slice(-10);
-          const key = digits || item.name.trim().toLowerCase();
-          if (!dedup.has(key)) {
-            dedup.set(key, {
-              name: item.name?.trim() || 'Builder Rep',
-              phone: digits,
-              role: item.designation?.trim() || 'Sourcing Manager',
-              source: 'directory',
-            });
-          }
-        }
-      }
-
-      setVaultContacts(Array.from(dedup.values()));
-      setVaultStatus('ready');
+      setVaultContacts(res.data.contacts);
+      setVaultRevision(typeof res.data.revision === 'number' ? res.data.revision : 0);
     } catch {
-      if (signalCancelled()) return;
-      setVaultStatus('error');
-      setVaultError('Private contacts unavailable right now. Retry or invite directly.');
+      setVaultError('Unable to reach Private Developer Contacts vault.');
+    } finally {
+      setVaultLoading(false);
     }
   };
 
-  // Load developers for autocomplete + assigned reps + fast Builder Vault contacts for Tab 4 (Staff only)
+  // Load developers, assigned reps, and Super Admin Private Contacts Vault (fast 5s timeout, never hangs)
   useEffect(() => {
     if (!isStaff) return;
     let active = true;
@@ -400,54 +387,14 @@ export const ProjectFourTabEditDrawer: React.FC<ProjectFourTabEditDrawerProps> =
           setAssignedReps(res.data.reps);
         }
       });
+      if (isSuperAdmin && !isDeveloperRep) {
+        void loadPrivateVaultContacts(project.id);
+      }
     }
     return () => {
       active = false;
     };
-  }, [isStaff, project?.id, isCreateMode]);
-
-  useEffect(() => {
-    if (!isStaff || isDeveloperRep || !project?.id || isCreateMode || activeTab !== 4) return;
-    if (vaultStatus === 'ready' && vaultReloadTick === 0) return;
-    let cancelled = false;
-    void loadVaultContactsFast(() => cancelled);
-    return () => {
-      cancelled = true;
-    };
-  }, [isStaff, isDeveloperRep, project?.id, isCreateMode, activeTab, vaultReloadTick]);
-
-  // Persist compact draft on meaningful edits
-  const isDirtyRef = useRef(false);
-  useEffect(() => {
-    if (!isDirtyRef.current) {
-      isDirtyRef.current = true;
-      return;
-    }
-    if (typeof window === 'undefined') return;
-    const timer = window.setTimeout(() => {
-      try {
-        window.localStorage.setItem(
-          draftStorageKey,
-          JSON.stringify({
-            savedAt: new Date().toISOString().slice(5, 16).replace('T', ' '),
-            officialName,
-            locality,
-            zone,
-            assetMix,
-            launchDate,
-            expectedPossession,
-            readyToMove,
-            totalFloors,
-            reraNumber,
-            reraValidityDate,
-          })
-        );
-      } catch {
-        // Ignore storage quota restrictions
-      }
-    }, 500);
-    return () => window.clearTimeout(timer);
-  }, [draftStorageKey, officialName, locality, zone, assetMix, launchDate, expectedPossession, readyToMove, totalFloors, reraNumber, reraValidityDate]);
+  }, [isStaff, isSuperAdmin, isDeveloperRep, project?.id, isCreateMode]);
 
   const handleLocalityChange = (val: string) => {
     setLocality(val);
@@ -568,49 +515,6 @@ export const ProjectFourTabEditDrawer: React.FC<ProjectFourTabEditDrawerProps> =
     }
   };
 
-  const handleQuickWhatsAppInvite = async (target: {
-    key: string;
-    name: string;
-    phone: string;
-    designation: string;
-  }) => {
-    if (!project?.id || invitingKey) return;
-    const cleanDigits = target.phone.replace(/\D/g, '').slice(-10);
-    setInvitingKey(target.key);
-    setError(null);
-    try {
-      const origin =
-        typeof window !== 'undefined' ? window.location.origin : 'https://www.theleasingcompany.in';
-      const res = await tlcApi.createProjectDeveloperRepInvite(project.id, {
-        designation: target.designation || 'Sourcing Manager',
-        repName: target.name || undefined,
-        repPhone: cleanDigits.length === 10 ? cleanDigits : undefined,
-        origin,
-      });
-      if (res.ok && res.data?.invite?.whatsappUrl) {
-        window.open(res.data.invite.whatsappUrl, '_blank', 'noopener,noreferrer');
-        setToast(`WhatsApp invite ready for ${target.name}.`);
-        return;
-      }
-      if (onOpenInviteRep) {
-        onOpenInviteRep(project);
-      } else {
-        setError(res.message || 'Could not generate WhatsApp invite link.');
-      }
-    } catch {
-      const fallbackUrl = buildDeveloperRepInviteWhatsAppUrl({
-        projectName: project.officialName,
-        inviteUrl: `${typeof window !== 'undefined' ? window.location.origin : 'https://www.theleasingcompany.in'}/projects`,
-        designation: target.designation,
-        repName: target.name,
-        phone: cleanDigits.length === 10 ? `91${cleanDigits}` : undefined,
-      });
-      window.open(fallbackUrl, '_blank', 'noopener,noreferrer');
-    } finally {
-      setInvitingKey(null);
-    }
-  };
-
   const handleMergeDuplicate = async () => {
     if (!project?.id || !mergeTargetId || mergeBusy) return;
     setMergeBusy(true);
@@ -627,6 +531,107 @@ export const ProjectFourTabEditDrawer: React.FC<ProjectFourTabEditDrawerProps> =
     }
     setToast('Duplicate project merged cleanly.');
     onClose();
+  };
+
+  const handleSaveVaultContacts = async (
+    nextContacts: Array<{ name: string; role: string; phone: string }>
+  ) => {
+    if (!project?.id || vaultSaving) return;
+    setVaultSaving(true);
+    setVaultError(null);
+    const rev = vaultRevision ?? 0;
+    const res = await tlcApi.saveAdminProjectContacts(project.id, rev, nextContacts);
+    setVaultSaving(false);
+    if (!res.ok || !Array.isArray(res.data?.contacts)) {
+      setVaultError(res.message || 'Could not save private vault contacts.');
+      return;
+    }
+    setVaultContacts(res.data.contacts);
+    setVaultRevision(res.data.revision);
+    setToast('Private Builder Vault updated.');
+  };
+
+  const handleAddVaultContact = async () => {
+    const cleanPhone = newVaultMobile.replace(/\D/g, '').slice(-10);
+    if (!newVaultName.trim() || cleanPhone.length !== 10) {
+      setVaultError('Enter contact name and valid 10-digit Indian mobile.');
+      return;
+    }
+    const next = [
+      ...vaultContacts,
+      { name: newVaultName.trim(), role: newVaultRole, phone: cleanPhone },
+    ];
+    await handleSaveVaultContacts(next);
+    setNewVaultName('');
+    setNewVaultMobile('');
+    setAddingVaultContact(false);
+  };
+
+  const handleOneTapInviteContact = async (contact: {
+    name: string;
+    role: string;
+    phone: string;
+  }) => {
+    if (!project?.id || invitingKey) return;
+    const cleanPhone = contact.phone.replace(/\D/g, '').slice(-10);
+    const key = `${cleanPhone}:${contact.name}`;
+    setInvitingKey(key);
+    setError(null);
+    try {
+      const origin =
+        typeof window !== 'undefined' ? window.location.origin : 'https://www.theleasingcompany.in';
+      const roleMap: Record<string, string> = {
+        Sales: 'Sales Person',
+        Leasing: 'Leasing Manager',
+        'Sourcing manager': 'Sourcing Manager',
+      };
+      const designation = roleMap[contact.role] || contact.role || 'Sourcing Manager';
+      const res = await tlcApi.createProjectDeveloperRepInvite(project.id, {
+        designation,
+        repName: contact.name,
+        repPhone: cleanPhone || undefined,
+        origin,
+      });
+      if (!res.ok || !res.data?.invite) {
+        setError(res.message || 'Could not generate 7-day WhatsApp invite.');
+        return;
+      }
+      setToast(`7-day WhatsApp invite ready for ${contact.name}`);
+      if (typeof window !== 'undefined' && res.data.invite.whatsappUrl) {
+        window.open(res.data.invite.whatsappUrl, '_blank', 'noopener,noreferrer');
+      }
+    } finally {
+      setInvitingKey(null);
+    }
+  };
+
+  const handleRestoreDraft = () => {
+    if (!pendingDraft?.data) return;
+    const d = pendingDraft.data;
+    if (typeof d.officialName === 'string') setOfficialName(d.officialName);
+    if (typeof d.locality === 'string') setLocality(d.locality);
+    if (typeof d.zone === 'string' && PUNE_ZONES.includes(d.zone as PuneZone)) {
+      setZone(d.zone as PuneZone);
+    }
+    if (typeof d.launchDate === 'string') setLaunchDate(d.launchDate);
+    if (typeof d.expectedPossession === 'string') setExpectedPossession(d.expectedPossession);
+    if (typeof d.totalFloors === 'number') setTotalFloors(d.totalFloors);
+    if (typeof d.reraNumber === 'string') setReraNumber(d.reraNumber);
+    if (typeof d.mahareraValidityDate === 'string') setMahareraValidityDate(d.mahareraValidityDate);
+    if (typeof d.googleMapsLink === 'string') setGoogleMapsLink(d.googleMapsLink);
+    setPendingDraft(null);
+    setToast('Unsaved draft restored.');
+  };
+
+  const handleDismissDraft = () => {
+    setPendingDraft(null);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(draftStorageKey);
+      } catch {
+        /* ignore */
+      }
+    }
   };
 
   const handleSave = async () => {
@@ -667,12 +672,12 @@ export const ProjectFourTabEditDrawer: React.FC<ProjectFourTabEditDrawerProps> =
       numberOfBuildings: towersCount,
       floorPlateDetails: floorPlateSqFt ? `${floorPlateSqFt} sq.ft.` : '',
       loadingPercent: loadingPreset,
-      mahareraValidityDate: reraExempt ? '' : reraValidityDate,
       ocStatus,
       fireNocStatus,
       powerBackupDetails: dgBackup === '100%' ? '100% DG Backup' : dgBackup,
       liftDetails: `${elevatorsCount} Elevators`,
       officialUrl: googleMapsLink.trim(),
+      mahareraValidityDate: reraExempt ? '' : mahareraValidityDate,
       ...(brochureDocName
         ? {
             overviewDescription: project?.overviewDescription
@@ -760,11 +765,6 @@ export const ProjectFourTabEditDrawer: React.FC<ProjectFourTabEditDrawerProps> =
       }
 
       if (savedProject) {
-        try {
-          window.localStorage.removeItem(draftStorageKey);
-        } catch {
-          /* ignore */
-        }
         onSaved(savedProject);
       }
     } catch {
@@ -789,11 +789,20 @@ export const ProjectFourTabEditDrawer: React.FC<ProjectFourTabEditDrawerProps> =
         {/* Compact Drawer Header (hides internal prj-cp-... IDs) */}
         <div className="px-4 py-3 border-b border-[#E6E3DD] dark:border-[#252C32] flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <Building2 className="w-4 h-4 text-[#E96932] shrink-0" />
               <h2 className="text-sm sm:text-base font-bold text-[#202629] dark:text-[#F5F5F2] truncate">
                 {isCreateMode ? 'Add Commercial Project' : officialName || project?.officialName}
               </h2>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                  completenessPreview.missingRequiredFields.length === 0
+                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                    : 'bg-[#FFF3ED] text-[#C84E1B] dark:bg-[#2C1D16] dark:text-[#F7A37E]'
+                }`}
+              >
+                {completenessPreview.score}% · {completenessPreview.missingRequiredFields.length === 0 ? 'Ready to publish' : 'Needs details'}
+              </span>
             </div>
             <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] truncate">
               {[locality || 'Pune', zone].filter(Boolean).join(' · ')}
@@ -810,8 +819,34 @@ export const ProjectFourTabEditDrawer: React.FC<ProjectFourTabEditDrawerProps> =
           </button>
         </div>
 
-        {/* Sticky 1-Row 4-Tab Bar (unclipped on 360px mobile) */}
-        <div className="px-2 py-1.5 border-b border-[#E6E3DD] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#181E23] flex items-center gap-1 overflow-x-auto [scrollbar-width:none] shrink-0">
+        {/* Single-line Slim Unsaved Draft Banner */}
+        {pendingDraft && (
+          <div className="px-3 py-1.5 bg-[#FFF8F5] dark:bg-[#221915] border-b border-[#E96932]/25 flex items-center justify-between gap-2 text-[11px] shrink-0">
+            <span className="truncate text-[#7A3B1E] dark:text-[#F4B497] font-medium">
+              ⏱ Draft {pendingDraft.savedAt}
+            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleRestoreDraft}
+                className="px-2 py-0.5 rounded bg-[#E96932] text-white font-bold text-[10px]"
+              >
+                Restore
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss draft"
+                onClick={handleDismissDraft}
+                className="px-1.5 py-0.5 rounded border border-[#DCD8D0] dark:border-[#3A434A] text-[#646D72] font-bold text-[10px]"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Sticky 1-Row 4-Tab Bar (fits cleanly on 360px-412px mobile) */}
+        <div className="px-2.5 py-1.5 border-b border-[#E6E3DD] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#181E23] grid grid-cols-4 gap-1 shrink-0">
           {(
             [
               [1, '1. Core'],
@@ -826,7 +861,7 @@ export const ProjectFourTabEditDrawer: React.FC<ProjectFourTabEditDrawerProps> =
                 key={tabNum}
                 type="button"
                 onClick={() => setActiveTab(tabNum)}
-                className={`h-9 flex-1 min-w-fit px-2 rounded-lg text-[10.5px] sm:text-[11px] font-bold whitespace-nowrap transition-colors ${
+                className={`h-10 px-1 rounded-lg text-[11px] font-bold truncate transition-colors ${
                   active
                     ? 'bg-[#202629] text-white dark:bg-[#F5F5F2] dark:text-[#121619] shadow-sm'
                     : 'text-[#5A6368] dark:text-[#A3ACB2] hover:bg-[#EFECE6] dark:hover:bg-[#222A30]'
@@ -840,56 +875,6 @@ export const ProjectFourTabEditDrawer: React.FC<ProjectFourTabEditDrawerProps> =
 
         {/* Scrollable Tab Body */}
         <div className="flex-1 overflow-y-auto p-4 pb-28 space-y-4 text-xs">
-          {/* Compact 1-line Unsaved Draft Strip */}
-          {pendingDraft && (
-            <div
-              role="status"
-              className="h-9 px-2.5 rounded-lg border border-[#E96932]/45 bg-[#FFF5EF] dark:bg-[#2A1D16] flex items-center justify-between gap-2 text-[11px]"
-            >
-              <span className="inline-flex items-center gap-1.5 text-[#7A3415] dark:text-[#F7A37E] font-medium truncate">
-                <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate">Draft {pendingDraft.savedAt}</span>
-              </span>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (pendingDraft.officialName) setOfficialName(pendingDraft.officialName);
-                    if (pendingDraft.locality) setLocality(pendingDraft.locality);
-                    if (pendingDraft.zone) setZone(pendingDraft.zone);
-                    if (Array.isArray(pendingDraft.assetMix) && pendingDraft.assetMix.length > 0) {
-                      setAssetMix(pendingDraft.assetMix);
-                    }
-                    if (pendingDraft.launchDate) setLaunchDate(pendingDraft.launchDate);
-                    if (pendingDraft.expectedPossession) setExpectedPossession(pendingDraft.expectedPossession);
-                    setReadyToMove(Boolean(pendingDraft.readyToMove));
-                    if (pendingDraft.totalFloors) setTotalFloors(pendingDraft.totalFloors);
-                    if (pendingDraft.reraNumber) setReraNumber(pendingDraft.reraNumber);
-                    if (pendingDraft.reraValidityDate) setReraValidityDate(pendingDraft.reraValidityDate);
-                    setPendingDraft(null);
-                  }}
-                  className="h-6 px-2 rounded bg-[#E96932] text-white font-bold text-[10px]"
-                >
-                  Restore
-                </button>
-                <button
-                  type="button"
-                  aria-label="Dismiss saved draft"
-                  onClick={() => {
-                    try {
-                      window.localStorage.removeItem(draftStorageKey);
-                    } catch {
-                      /* ignore */
-                    }
-                    setPendingDraft(null);
-                  }}
-                  className="h-6 w-6 rounded border border-[#E96932]/35 text-[#7A3415] dark:text-[#F7A37E] inline-flex items-center justify-center font-bold"
-                >
-                  ✕
-                </button>
-              </div>
-            </div>
-          )}
           {error && (
             <div
               role="alert"
@@ -1289,9 +1274,9 @@ export const ProjectFourTabEditDrawer: React.FC<ProjectFourTabEditDrawerProps> =
                 )}
               </div>
 
-              {/* MahaRERA Registration Number + Validity Date */}
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+              {/* MahaRERA Registration Number & Validity Date */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
                     MahaRERA Registration
                   </span>
@@ -1302,36 +1287,17 @@ export const ProjectFourTabEditDrawer: React.FC<ProjectFourTabEditDrawerProps> =
                       </span>
                     )}
                     {!isDeveloperRep && (
-                      <div
-                        role="group"
-                        aria-label="MahaRERA applicability"
-                        className="inline-flex rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] overflow-hidden text-[10px] font-bold"
+                      <button
+                        type="button"
+                        onClick={() => setReraExempt((v) => !v)}
+                        className={`px-2 py-0.5 rounded border text-[10px] font-semibold ${
+                          reraExempt
+                            ? 'bg-[#202629] text-white border-[#202629] dark:bg-[#F5F5F2] dark:text-[#121619]'
+                            : 'border-[#DCD8D0] dark:border-[#2F373D] text-[#646D72]'
+                        }`}
                       >
-                        <button
-                          type="button"
-                          aria-pressed={!reraExempt}
-                          onClick={() => setReraExempt(false)}
-                          className={`h-7 px-2.5 transition-colors ${
-                            !reraExempt
-                              ? 'bg-[#202629] text-white dark:bg-[#F5F5F2] dark:text-[#121619]'
-                              : 'bg-white dark:bg-[#121619] text-[#646D72]'
-                          }`}
-                        >
-                          RERA Registered
-                        </button>
-                        <button
-                          type="button"
-                          aria-pressed={reraExempt}
-                          onClick={() => setReraExempt(true)}
-                          className={`h-7 px-2.5 border-l border-[#DCD8D0] dark:border-[#2F373D] transition-colors ${
-                            reraExempt
-                              ? 'bg-[#202629] text-white dark:bg-[#F5F5F2] dark:text-[#121619]'
-                              : 'bg-white dark:bg-[#121619] text-[#646D72]'
-                          }`}
-                        >
-                          Exempt
-                        </button>
-                      </div>
+                        Exempt / Pre-RERA
+                      </button>
                     )}
                   </div>
                 </div>
@@ -1342,20 +1308,17 @@ export const ProjectFourTabEditDrawer: React.FC<ProjectFourTabEditDrawerProps> =
                     value={reraExempt ? 'Exempt / Pre-RERA' : reraNumber}
                     onChange={(e) => setReraNumber(e.target.value.toUpperCase())}
                     placeholder="e.g. P52100012345"
-                    aria-label="MahaRERA Registration Number"
                     className="w-full h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-3 text-xs font-mono text-[#202629] dark:text-[#F5F5F2] disabled:opacity-60"
                   />
-                  <label className="relative flex items-center h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-2.5 gap-2">
-                    <span className="text-[10px] font-semibold text-[#646D72] dark:text-[#9AA3A8] whitespace-nowrap shrink-0">
-                      Valid Till
-                    </span>
+                  <label className="relative flex items-center">
+                    <span className="sr-only">RERA Validity Date</span>
                     <input
                       type="date"
-                      disabled={reraExempt || isDeveloperRep}
-                      value={reraExempt ? '' : reraValidityDate}
-                      onChange={(e) => setReraValidityDate(e.target.value)}
+                      disabled={reraExempt}
+                      value={mahareraValidityDate}
+                      onChange={(e) => setMahareraValidityDate(e.target.value)}
                       aria-label="RERA Validity Date"
-                      className="flex-1 min-w-0 h-full bg-transparent text-xs text-[#202629] dark:text-[#F5F5F2] focus:outline-none disabled:opacity-50"
+                      className="w-full h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-3 text-xs text-[#202629] dark:text-[#F5F5F2] disabled:opacity-50"
                     />
                   </label>
                 </div>
@@ -1442,7 +1405,7 @@ export const ProjectFourTabEditDrawer: React.FC<ProjectFourTabEditDrawerProps> =
               </div>
 
               {/* 2x2 Compliance & Infra Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <span className="block text-[11px] font-semibold text-[#202629] dark:text-[#F5F5F2]">
                     OC Status
@@ -1453,7 +1416,7 @@ export const ProjectFourTabEditDrawer: React.FC<ProjectFourTabEditDrawerProps> =
                         key={opt}
                         type="button"
                         onClick={() => setOcStatus(opt)}
-                        className={`h-full rounded-lg border text-[10px] font-bold whitespace-nowrap px-1 ${
+                        className={`h-full rounded-lg border text-[10px] font-bold truncate px-0.5 ${
                           ocStatus === opt
                             ? 'bg-[#202629] text-white border-[#202629] dark:bg-[#F5F5F2] dark:text-[#121619]'
                             : 'bg-white dark:bg-[#121619] text-[#4E565B] dark:text-[#C5CCD0] border-[#DCD8D0] dark:border-[#2F373D]'
@@ -1684,104 +1647,158 @@ export const ProjectFourTabEditDrawer: React.FC<ProjectFourTabEditDrawerProps> =
                 </a>
               </div>
 
-              {/* Staff-only: Builder Contacts Vault, Assigned Developer Accounts + Visibility & Governance */}
-              {isStaff && !isDeveloperRep && !isCreateMode && project && (
-                <>
-                  {/* Private Developer & Builder Contacts (Fast query + timeout/empty state + 1-tap green Invite) */}
-                  <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#FAF9F6] dark:bg-[#181E23] p-3 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="font-bold text-[#202629] dark:text-[#F5F5F2]">
-                          Private Developer &amp; Builder Contacts
-                          {vaultStatus === 'ready' ? ` (${vaultContacts.length})` : ''}
-                        </div>
-                        <p className="text-[11px] text-[#646D72] truncate">
-                          TLC Staff-only vault · 1-tap WhatsApp invite per contact
-                        </p>
+              {/* Super Admin Only: Private Developer & Builder Contacts Vault (never rendered for Developer Reps) */}
+              {isSuperAdmin && !isDeveloperRep && !isCreateMode && project && (
+                <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 font-bold text-[#202629] dark:text-[#F5F5F2]">
+                        <Lock className="w-3.5 h-3.5 text-[#E96932] shrink-0" />
+                        <span className="truncate">Private Developer &amp; Builder Contacts</span>
                       </div>
+                      <p className="text-[11px] text-[#646D72]">
+                        Super Admin Vault · Never exposed on public or broker views
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => setVaultReloadTick((n) => n + 1)}
-                        disabled={vaultStatus === 'loading'}
-                        aria-label="Refresh builder contacts"
-                        className="h-8 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
+                        onClick={() => void loadPrivateVaultContacts(project.id)}
+                        aria-label="Reload private contacts"
+                        className="h-8 w-8 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] inline-flex items-center justify-center hover:bg-[#F4F2EE] dark:hover:bg-[#1E2429]"
                       >
-                        <RefreshCw className={`w-3 h-3 ${vaultStatus === 'loading' ? 'animate-spin' : ''}`} />
-                        <span>{vaultStatus === 'timeout' || vaultStatus === 'error' ? 'Retry' : 'Refresh'}</span>
+                        <RefreshCw className={`w-3.5 h-3.5 ${vaultLoading ? 'animate-spin' : ''}`} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAddingVaultContact((v) => !v)}
+                        className="h-8 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] font-semibold inline-flex items-center gap-1"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Add Vault Contact</span>
                       </button>
                     </div>
-
-                    {vaultStatus === 'loading' ? (
-                      <div className="py-2.5 px-3 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] flex items-center gap-2 text-[#646D72]">
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E96932]" />
-                        <span>Checking builder contacts (max 6s)…</span>
-                      </div>
-                    ) : vaultStatus === 'timeout' || vaultStatus === 'error' ? (
-                      <div className="py-2.5 px-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
-                        <span>{vaultError || 'Contacts unavailable right now.'}</span>
-                        <button
-                          type="button"
-                          onClick={() => setVaultReloadTick((n) => n + 1)}
-                          className="font-bold underline shrink-0"
-                        >
-                          Retry
-                        </button>
-                      </div>
-                    ) : vaultContacts.length === 0 ? (
-                      <div className="py-2.5 px-3 rounded-lg border border-dashed border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-[#646D72]">
-                        No private builder contacts saved yet. Use <strong className="text-[#202629] dark:text-[#F5F5F2]">+ Invite New via WhatsApp</strong> below.
-                      </div>
-                    ) : (
-                      <div className="divide-y divide-[#E6E3DD] dark:divide-[#272E34] rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619]">
-                        {vaultContacts.map((c, idx) => {
-                          const key = `vault-${c.phone || idx}`;
-                          const isBusy = invitingKey === key;
-                          return (
-                            <div
-                              key={key}
-                              className="px-3 py-2 flex items-center justify-between gap-2"
-                            >
-                              <div className="min-w-0">
-                                <div className="font-semibold text-[#202629] dark:text-[#F5F5F2] truncate">
-                                  {c.name}
-                                </div>
-                                <div className="text-[11px] text-[#646D72] truncate">
-                                  {c.role}
-                                  {c.phone ? ` · +91 ${c.phone}` : ''}
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() =>
-                                  void handleQuickWhatsAppInvite({
-                                    key,
-                                    name: c.name,
-                                    phone: c.phone,
-                                    designation: c.role,
-                                  })
-                                }
-                                className="h-8 px-2.5 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0 disabled:opacity-60"
-                              >
-                                <WhatsAppIcon className="w-3.5 h-3.5" />
-                                <span>{isBusy ? 'Sending…' : 'Invite'}</span>
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
                   </div>
 
-                  {/* Unified Assigned Developer Accounts Card */}
+                  {vaultError && (
+                    <div className="rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
+                      <span>{vaultError}</span>
+                      <button
+                        type="button"
+                        onClick={() => void loadPrivateVaultContacts(project.id)}
+                        className="font-bold underline shrink-0"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+
+                  {addingVaultContact && (
+                    <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-[#FAF9F6] dark:bg-[#181E23] p-2.5 space-y-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          value={newVaultName}
+                          onChange={(e) => setNewVaultName(e.target.value)}
+                          placeholder="Contact Name"
+                          className="h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-2.5 text-xs"
+                        />
+                        <select
+                          value={newVaultRole}
+                          onChange={(e) => setNewVaultRole(e.target.value)}
+                          className="h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-2 text-xs"
+                        >
+                          {['Sales', 'Leasing', 'Sourcing manager', 'Other'].map((r) => (
+                            <option key={r} value={r}>
+                              {r}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="tel"
+                          inputMode="numeric"
+                          maxLength={10}
+                          value={newVaultMobile}
+                          onChange={(e) => setNewVaultMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                          placeholder="10-digit mobile"
+                          className="h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-2.5 text-xs font-mono"
+                        />
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setAddingVaultContact(false)}
+                          className="h-8 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] font-semibold"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={vaultSaving}
+                          onClick={() => void handleAddVaultContact()}
+                          className="h-8 px-3 rounded-lg bg-[#202629] text-white text-[11px] font-bold disabled:opacity-50"
+                        >
+                          {vaultSaving ? 'Saving…' : 'Save Contact'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {vaultLoading ? (
+                    <div className="py-2 text-[11px] text-[#646D72] flex items-center gap-1.5">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Checking private builder vault…</span>
+                    </div>
+                  ) : vaultContacts.length === 0 ? (
+                    <p className="text-[11px] text-[#646D72]">
+                      No private builder contacts saved yet. Add a contact to enable 1-tap WhatsApp onboarding.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-[#EFECE6] dark:divide-[#232A30] rounded-lg border border-[#E6E3DD] dark:border-[#272E34]">
+                      {vaultContacts.map((vc, idx) => {
+                        const inviteKey = `${vc.phone.replace(/\D/g, '').slice(-10)}:${vc.name}`;
+                        const isInviting = invitingKey === inviteKey;
+                        return (
+                          <div
+                            key={`${vc.phone}-${idx}`}
+                            className="px-3 py-2 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-semibold text-[#202629] dark:text-[#F5F5F2] truncate">
+                                {vc.name}
+                              </span>
+                              <span className="text-[11px] text-[#646D72] ml-1.5">
+                                · {vc.role} · <span className="font-mono">+91 {vc.phone.replace(/\D/g, '').slice(-10)}</span>
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={isInviting}
+                              onClick={() => void handleOneTapInviteContact(vc)}
+                              className="h-8 px-2.5 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0 disabled:opacity-60"
+                            >
+                              <WhatsAppIcon className="w-3 h-3" />
+                              <span>{isInviting ? 'Sending…' : '📲 Invite'}</span>
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Staff-only: Unified Assigned Developer Accounts + Visibility & Governance */}
+              {isStaff && !isDeveloperRep && !isCreateMode && project && (
+                <>
                   <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#FAF9F6] dark:bg-[#181E23] p-3 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center justify-between gap-2">
                       <div>
                         <div className="font-bold text-[#202629] dark:text-[#F5F5F2]">
                           Assigned Developer Accounts ({assignedReps.length})
                         </div>
                         <p className="text-[11px] text-[#646D72]">
-                          Scoped project access (account activation &amp; ownership remain governed by TLC approval)
+                          Assigned reps can propose specification &amp; stock updates for TLC approval (never direct auto-publish).
                         </p>
                       </div>
                       {onOpenInviteRep && (
@@ -1796,56 +1813,53 @@ export const ProjectFourTabEditDrawer: React.FC<ProjectFourTabEditDrawerProps> =
                       )}
                     </div>
 
-                    {assignedReps.length === 0 ? (
-                      <div className="py-2.5 px-3 rounded-lg border border-dashed border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-[#646D72]">
-                        No developer accounts assigned to this project yet.
-                      </div>
-                    ) : (
+                    {assignedReps.length > 0 && (
                       <div className="divide-y divide-[#E6E3DD] dark:divide-[#272E34] rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619]">
-                        {assignedReps.map((rep) => {
-                          const resendKey = `resend-${rep.userId}`;
-                          return (
-                            <div
-                              key={rep.userId}
-                              className="px-3 py-2 flex flex-wrap items-center justify-between gap-2"
-                            >
-                              <div className="min-w-0">
-                                <div className="font-semibold text-[#202629] dark:text-[#F5F5F2] truncate">
+                        {assignedReps.map((rep) => (
+                          <div
+                            key={rep.userId}
+                            className="px-3 py-2 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-semibold text-[#202629] dark:text-[#F5F5F2] truncate">
                                   {rep.name}
-                                </div>
-                                <div className="text-[11px] text-[#646D72] truncate">
-                                  {rep.designation}
-                                  {rep.mobile ? ` · +91 ${rep.mobile}` : ''}
-                                </div>
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 text-[10px] font-bold">
+                                  {rep.status || 'Active'}
+                                </span>
                               </div>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <button
-                                  type="button"
-                                  disabled={invitingKey === resendKey}
-                                  onClick={() =>
-                                    void handleQuickWhatsAppInvite({
-                                      key: resendKey,
-                                      name: rep.name,
-                                      phone: rep.mobile || '',
-                                      designation: rep.designation,
-                                    })
-                                  }
-                                  className="h-7 px-2.5 rounded border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 text-[11px] font-semibold inline-flex items-center gap-1 hover:bg-emerald-100 disabled:opacity-60"
-                                >
-                                  <WhatsAppIcon className="w-3 h-3" />
-                                  <span>{invitingKey === resendKey ? 'Sending…' : 'Resend WA'}</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleRevokeRep(rep.userId)}
-                                  className="h-7 px-2.5 rounded border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 text-[11px] font-semibold hover:bg-red-50 dark:hover:bg-red-950/40 shrink-0"
-                                >
-                                  ✕ Revoke
-                                </button>
+                              <div className="text-[11px] text-[#646D72] truncate">
+                                {rep.designation}
+                                {rep.mobile ? ` · +91 ${rep.mobile}` : ''}
                               </div>
                             </div>
-                          );
-                        })}
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {rep.mobile && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleOneTapInviteContact({
+                                      name: rep.name,
+                                      role: rep.designation,
+                                      phone: rep.mobile,
+                                    })
+                                  }
+                                  className="h-7 px-2 rounded border border-[#157A3D]/40 text-[#157A3D] dark:text-[#4ADE80] text-[11px] font-semibold hover:bg-[#157A3D]/10"
+                                >
+                                  Resend WA
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => void handleRevokeRep(rep.userId)}
+                                className="h-7 px-2 rounded border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 text-[11px] font-semibold hover:bg-red-50 dark:hover:bg-red-950/40"
+                              >
+                                ✕ Revoke
+                              </button>
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     )}
                   </div>

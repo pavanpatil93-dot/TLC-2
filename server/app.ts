@@ -3218,7 +3218,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       try {
         const id=String(req.params.id);
         if (!db.privateContacts) {res.status(503).json({ok:false});return;}
-        const sheet=id.startsWith('prj-');
+        const sheet=id.startsWith('prj-') && !databaseProjectAuthority;
         if(sheet && (!masterSheet.isConfigured()||!masterSheet.isAuthorizedSheet())){
           res.status(503).json({ok:false});return;
         }
