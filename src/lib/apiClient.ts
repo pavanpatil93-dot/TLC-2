@@ -1668,6 +1668,8 @@ export const tlcApi = {
         company: string;
         locality: string;
         specializations: string[];
+        segments?: string[];
+        zones?: string[];
         reraNumber?: string;
         verified: boolean;
         activeListingsCount?: number;
@@ -2715,6 +2717,166 @@ export const tlcApi = {
         body: JSON.stringify({ status, resolutionNotes }),
       },
     );
+  },
+
+  async searchDeveloperRepDirectory(params: {
+    q?: string;
+    projectId?: string;
+    developerName?: string;
+    limit?: number;
+  }) {
+    const qs = new URLSearchParams();
+    if (params.q?.trim()) qs.set('q', params.q.trim());
+    if (params.projectId?.trim()) qs.set('projectId', params.projectId.trim());
+    if (params.developerName?.trim()) qs.set('developerName', params.developerName.trim());
+    if (params.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{
+      ok: boolean;
+      count: number;
+      totalDirectoryCount: number;
+      items: Array<{
+        id: string;
+        userId?: string;
+        name: string;
+        mobile: string;
+        designation: string;
+        developerName?: string;
+        projectId?: string;
+        projectName?: string;
+        matchedProjectDeveloper: boolean;
+      }>;
+    }>(`/api/admin/developer-reps/directory${suffix}`, { cache: 'no-store' });
+  },
+
+  async createProjectDeveloperRepInvite(
+    projectId: string,
+    payload: {
+      designation: string;
+      repName?: string;
+      repPhone?: string;
+      origin?: string;
+    },
+  ) {
+    return apiRequest<{
+      ok: boolean;
+      invite: {
+        id: string;
+        projectId: string;
+        projectName: string;
+        designation: string;
+        repName?: string;
+        repPhone?: string;
+        expiresAt: string;
+        invitePath: string;
+        inviteUrl: string;
+        whatsappUrl: string;
+      };
+    }>(`/api/admin/projects/${encodeURIComponent(projectId)}/developer-invites`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async listProjectDeveloperReps(projectId: string) {
+    return apiRequest<{
+      ok: boolean;
+      projectId: string;
+      projectName: string;
+      count: number;
+      reps: Array<{
+        userId: string;
+        name: string;
+        mobile: string;
+        designation: string;
+        status: string;
+        assignedAt?: string;
+      }>;
+    }>(`/api/admin/projects/${encodeURIComponent(projectId)}/developer-reps`, {
+      cache: 'no-store',
+    });
+  },
+
+  async revokeProjectDeveloperRep(projectId: string, userId: string) {
+    return apiRequest<{
+      ok: boolean;
+      projectId: string;
+      revokedUserId: string;
+      remainingCount: number;
+    }>(
+      `/api/admin/projects/${encodeURIComponent(projectId)}/developer-reps/${encodeURIComponent(userId)}`,
+      {
+        method: 'DELETE',
+      },
+    );
+  },
+
+  async getPublicDeveloperRepInvite(token: string) {
+    return apiRequest<{
+      ok: boolean;
+      invite: {
+        projectId: string;
+        projectName: string;
+        locality: string;
+        developerName?: string;
+        designation: string;
+        prefillName: string;
+        prefillMobile: string;
+        expiresAt: string;
+      };
+    }>(`/api/public/developer-invites/${encodeURIComponent(token)}`, { cache: 'no-store' });
+  },
+
+  async activateDeveloperRepInvite(
+    token: string,
+    payload: { name: string; mobile: string },
+  ) {
+    return runAuthTransition(async (isCurrent) => {
+      const res = await apiRequest<{
+        ok: boolean;
+        message: string;
+        data?: {
+          accessToken: string;
+          expiresAt: string;
+          principal: ServerPrincipal;
+          projectId: string;
+          projectSlug: string;
+          projectName: string;
+          designation: string;
+        };
+      }>(`/api/public/developer-invites/${encodeURIComponent(token)}/activate`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      const accessToken = res.data?.data?.accessToken;
+      const principal = res.data?.data?.principal;
+      if (res.ok && accessToken && principal && isCurrent()) {
+        acceptSession(accessToken, principal);
+      }
+      return res;
+    });
+  },
+
+  async tagEnquiryDeveloperRep(
+    enquiryId: string,
+    payload: {
+      projectId?: string;
+      developerRepUserId?: string;
+      repName?: string;
+      repPhone: string;
+      designation?: string;
+      requirementSummary?: string;
+    },
+  ) {
+    return apiRequest<{
+      ok: boolean;
+      tag: NonNullable<PropertyEnquiry['developerLeadTag']>;
+      message: string;
+      whatsappUrl: string;
+    }>(`/api/admin/enquiries/${encodeURIComponent(enquiryId)}/tag-developer`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
 };
 

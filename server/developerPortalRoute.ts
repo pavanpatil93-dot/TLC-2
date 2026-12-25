@@ -346,6 +346,8 @@ export interface VerifiedBrokerDirectoryItem {
   company: string;
   locality: string;
   specializations: string[];
+  segments?: string[];
+  zones?: string[];
   reraNumber?: string;
   verified: boolean;
   activeListingsCount?: number;

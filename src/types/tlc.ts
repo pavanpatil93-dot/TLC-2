@@ -732,6 +732,17 @@ export interface PropertyEnquiry {
   status: EnquiryStatus;
   createdAt: string;
   updatedAt: string;
+  developerLeadTag?: {
+    tagId: string;
+    projectId: string;
+    projectName: string;
+    developerRepUserId?: string;
+    repName: string;
+    designation?: string;
+    requirementSummary: string;
+    taggedBy: string;
+    taggedAt: string;
+  };
 }
 
 export interface ReverificationRequest {

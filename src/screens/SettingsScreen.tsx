@@ -384,7 +384,7 @@ export const SettingsScreen: React.FC = () => {
             <span>Looking for project-level reconfirmation, completeness, or POC settings?</span>
             <button
               type="button"
-              onClick={() => setRoute('project-admin')}
+              onClick={() => setRoute('projects')}
               className="min-h-10 px-3 rounded-lg bg-[#E96932] text-[#121619] font-semibold"
             >
               Open My Projects

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Award,
@@ -37,6 +37,7 @@ import { getCanonicalProjectUrl } from '../utils/whatsapp';
 import { buildProjectSeoPath, buildSingleProjectSeoSlug, slugifySeoToken } from '../utils/seoUrls';
 import { useTlcStore } from '../store/useTlcStore';
 import { UserRole } from '../types/tlc';
+import { isInternalStaffRole } from '../utils/permissions';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import { DeveloperInviteModal, type DeveloperInviteProjectRef } from '../components/DeveloperInviteModal';
 import { ArchitecturalMediaShowcase } from '../components/ArchitecturalMediaShowcase';
@@ -45,6 +46,10 @@ import {
   ProjectUnitMatrix,
 } from '../components/ProjectUnitMatrix';
 import { StickyEnquiryBookingRail } from '../components/StickyEnquiryBookingRail';
+
+const LazyProjectFourTabEditDrawer = React.lazy(
+  () => import('../components/ProjectFourTabEditDrawer')
+);
 
 type PublicRoutingMeta = {
   mode?: 'tlc-sold-out' | 'tlc-sourcing-assigned' | 'tlc-desk-fallback';
@@ -65,6 +70,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
   onShareProject,
 }) => {
   const {
+    isAuthenticated,
     activeAccount,
     selectedProjectSlug,
     projects,
@@ -76,6 +82,8 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
     setRoute,
     setFilter,
     openPropertyPage,
+    upsertProject,
+    startUploadProperty,
     notify,
   } = useTlcStore();
 
@@ -87,6 +95,8 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
   const [notFound, setNotFound] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [inviteProject, setInviteProject] = useState<DeveloperInviteProjectRef | null>(null);
+  const [editDrawerOpen, setEditDrawerOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [activeTxTab, setActiveTxTab] = useState<ProjectTransactionTab | undefined>(undefined);
 
   useEffect(() => {
@@ -395,6 +405,29 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
     project.verificationStatus === 'Developer Verified' ||
     project.verificationStatus === 'Portal Listed';
 
+  const isStaffAdmin = Boolean(
+    isAuthenticated &&
+      activeAccount &&
+      isInternalStaffRole(activeAccount.role) &&
+      activeAccount.role !== UserRole.READ_ONLY
+  );
+  const isAssignedDevRep = Boolean(
+    isAuthenticated &&
+      activeAccount?.role === UserRole.DEVELOPER &&
+      Array.isArray(project.authorizedAccountIds) &&
+      project.authorizedAccountIds.includes(activeAccount.id)
+  );
+  const canManageThisProject = isStaffAdmin || isAssignedDevRep;
+
+  const handleAddUnitForProject = () => {
+    try {
+      window.sessionStorage.setItem('tlc_prefill_project_id', project.id);
+    } catch {
+      /* ignore */
+    }
+    startUploadProperty(null);
+  };
+
   return (
     <div className="max-w-6xl mx-auto space-y-4 sm:space-y-5 pb-24 lg:pb-0">
       {/* Branded Print / PDF Brochure Masthead (Q024) */}
@@ -408,6 +441,101 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
           <div className="text-[11px] text-[#525A5F] break-all">{canonicalUrl}</div>
         </div>
       </div>
+
+      {/* Floating Contextual Admin & Scoped Builder Rep Bar */}
+      {canManageThisProject && (
+        <div
+          data-project-contextual-admin-bar="true"
+          className="sticky top-2 z-30 rounded-xl border border-[#202629]/20 dark:border-[#3A444C] bg-[#202629] text-white px-3 py-2 shadow-lg flex flex-wrap items-center justify-between gap-2 text-xs print:hidden"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="px-2 py-0.5 rounded bg-[#E96932] text-white text-[10px] font-bold uppercase tracking-wider shrink-0">
+              {isStaffAdmin ? 'TLC Admin' : 'Builder Rep'}
+            </span>
+            <span className="font-semibold truncate text-white/90">{project.officialName}</span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 relative">
+            <button
+              type="button"
+              onClick={() => setEditDrawerOpen(true)}
+              className="h-9 px-3 rounded-lg bg-white text-[#202629] font-bold hover:bg-[#F4F2EE] whitespace-nowrap"
+            >
+              ✏️ Edit Project
+            </button>
+            {isStaffAdmin && (
+              <button
+                type="button"
+                aria-label="Invite Developer Rep"
+                onClick={() =>
+                  setInviteProject({
+                    id: project.id,
+                    officialName: project.officialName,
+                    locality: project.locality,
+                    developerName: project.developerName,
+                  })
+                }
+                className="h-9 px-3 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white font-bold whitespace-nowrap"
+              >
+                👤 Invite Rep
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleAddUnitForProject}
+              className="h-9 px-3 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-white font-bold whitespace-nowrap"
+            >
+              + Add Unit
+            </button>
+            <button
+              type="button"
+              aria-label="More project actions"
+              onClick={() => setMoreMenuOpen((v) => !v)}
+              className="h-9 px-2.5 rounded-lg border border-white/25 hover:bg-white/10 font-bold"
+            >
+              ⋯ More
+            </button>
+
+            {moreMenuOpen && (
+              <div className="absolute right-0 top-11 z-40 w-48 rounded-xl border border-[#E6E3DD] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-[#202629] dark:text-[#F5F5F2] shadow-xl py-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    void handleCopyCanonicalUrl();
+                  }}
+                  className="w-full px-3 py-2 text-left hover:bg-[#F4F2EE] dark:hover:bg-[#222A30] font-medium"
+                >
+                  Copy Canonical Link
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    window.print();
+                  }}
+                  className="w-full px-3 py-2 text-left hover:bg-[#F4F2EE] dark:hover:bg-[#222A30] font-medium"
+                >
+                  Print / Save PDF Brochure
+                </button>
+                {isStaffAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setEditDrawerOpen(true);
+                    }}
+                    className="w-full px-3 py-2 text-left hover:bg-[#F4F2EE] dark:hover:bg-[#222A30] font-semibold text-[#E96932]"
+                  >
+                    Visibility &amp; Merge Duplicate…
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Top Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 print:hidden">
         <button
@@ -448,28 +576,39 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
             <WhatsAppIcon className="w-3.5 h-3.5" />
             <span>Share on WhatsApp</span>
           </button>
-          {activeAccount &&
-            [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.COMMERCIAL_MANAGER].includes(activeAccount.role) && (
-              <button
-                type="button"
-                onClick={() =>
-                  setInviteProject({
-                    id: project.id,
-                    officialName: project.officialName,
-                    locality: project.locality,
-                    developerName: project.developerName,
-                  })
-                }
-                className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3.5 rounded-lg border border-[#157A3D]/50 text-[#157A3D] dark:text-[#4ADE80] hover:bg-[#157A3D]/10 text-xs font-semibold whitespace-nowrap"
-              >
-                <WhatsAppIcon className="w-3.5 h-3.5" />
-                <span>Invite Developer</span>
-              </button>
-            )}
         </div>
       </div>
 
+      {/* Invite Developer & 4-Tab Project Edit Drawers */}
       <DeveloperInviteModal project={inviteProject} onClose={() => setInviteProject(null)} />
+      {editDrawerOpen && (
+        <Suspense fallback={null}>
+          <LazyProjectFourTabEditDrawer
+            project={project}
+            isCreateMode={false}
+            isStaff={isStaffAdmin}
+            isSuperAdmin={activeAccount?.role === UserRole.SUPER_ADMIN}
+            isDeveloperRep={!isStaffAdmin && isAssignedDevRep}
+            allProjects={projects}
+            existingMedia={effectiveMediaLibrary.filter((m) => m.projectId === project.id)}
+            onClose={() => setEditDrawerOpen(false)}
+            onSaved={(saved) => {
+              upsertProject(saved);
+              setFetchedProject((prev) => (prev ? { ...prev, ...saved } : saved));
+              setEditDrawerOpen(false);
+              notify(`Saved updates for ${saved.officialName}`, 'success');
+            }}
+            onOpenInviteRep={(proj) =>
+              setInviteProject({
+                id: proj.id,
+                officialName: proj.officialName,
+                locality: proj.locality,
+                developerName: proj.developerName,
+              })
+            }
+          />
+        </Suspense>
+      )}
       {/* Verified Partner Attribution Banner */}
       {activeReferral && (
         <div className="rounded-xl border border-[#E96932]/50 bg-[#FFF8F5] dark:bg-[#1E1917] px-4 py-4 flex flex-wrap items-center justify-between gap-3 text-xs">

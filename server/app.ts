@@ -62,6 +62,8 @@ import { createProjectCleanupRouter, type ProjectCleanupRepository } from './pro
 import { isProjectPubliclyVisible } from './projectCleanup.js';
 import { createProjectManagementRouter } from './projectManagementRoute.js';
 import { createDeveloperRouter } from './developerRoute.js';
+import { createDeveloperRepInviteRouter, createDeveloperRepSessionSigner } from './developerRepInviteRoute.js';
+import { classifyBrokerConnectSegments, inferPuneZoneFromLocality } from '../src/utils/developerRepInvite.js';
 import {
   buildCanonicalProjectSlug,
   checkProtectedIdentityMutation,
@@ -475,7 +477,18 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     },
   };
   const app = express();
-  const { attachPrincipal, requireAuth, requirePermission } = createAuthMiddlewares(authService);
+  const devRepSessionSigner = createDeveloperRepSessionSigner(config.supabaseAnonKey || config.databaseUrl);
+  const inMemoryLeadTags = new Map<string, NonNullable<PropertyEnquiry['developerLeadTag']>>();
+  const effectiveAuthService: AuthService = {
+    ...authService,
+    verifyAccessToken: async (token: string) => {
+      if (typeof token === 'string' && token.trim().startsWith('tlc_devrep.')) {
+        return devRepSessionSigner.verifyToken(token, db);
+      }
+      return authService.verifyAccessToken(token);
+    },
+  };
+  const { attachPrincipal, requireAuth, requirePermission } = createAuthMiddlewares(effectiveAuthService);
 
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -3205,7 +3218,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       try {
         const id=String(req.params.id);
         if (!db.privateContacts) {res.status(503).json({ok:false});return;}
-        const sheet=id.startsWith('prj-');
+        const sheet=id.startsWith('prj-') && !databaseProjectAuthority;
         if(sheet && (!masterSheet.isConfigured()||!masterSheet.isAuthorizedSheet())){
           res.status(503).json({ok:false});return;
         }
@@ -3399,7 +3412,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     } catch(err){handleRouteError(res,err);}
   });
   app.patch('/api/admin/projects/:id', requirePermission(
-    p => p.tokenVerified === true && p.status === 'Active' && isStaffRole(p.role) && p.role !== UserRole.READ_ONLY
+    p => p.tokenVerified === true && p.status === 'Active' && ((isStaffRole(p.role) && p.role !== UserRole.READ_ONLY) || p.role === UserRole.DEVELOPER)
   ), async (req, res) => {
     try {
       const stringFields = [
@@ -3426,6 +3439,23 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       const body = req.body;
       if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length === 0 || Object.keys(body).some(field => !allowedAll.has(field))) {
         res.status(400).json({ok:false,message:'Invalid project edit fields.'}); return;
+      }
+      const isActorStaff = Boolean(req.principal && isStaffRole(req.principal.role) && req.principal.role !== UserRole.READ_ONLY);
+      if (!isActorStaff) {
+        const devRepBlockedFields = new Set<string>([
+          'officialName', 'locality', 'reraNumber', 'developerName', 'developerId',
+          'authorizedAccountIds', 'confirmIdentityChange', 'identityOverrideReason',
+        ]);
+        const blocked = Object.keys(body).filter((k) => devRepBlockedFields.has(k));
+        if (blocked.length > 0) {
+          res.status(403).json({
+            ok: false,
+            code: 'FORBIDDEN',
+            message: 'Developer Representatives cannot modify project identity, RERA registration, or developer ownership.',
+            fields: blocked,
+          });
+          return;
+        }
       }
       const confirmIdentityChange = body.confirmIdentityChange === true;
       const identityOverrideReason = typeof body.identityOverrideReason === 'string' ? body.identityOverrideReason.trim() : undefined;
@@ -3511,6 +3541,20 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         : rawProjects;
       const project = projects.find(item => item.id === id && item.division === 'Commercial');
       if (!project) { res.status(404).json({ ok: false, message: 'Commercial project not found.' }); return; }
+      if (!isActorStaff) {
+        const isAssignedRep =
+          req.principal?.role === UserRole.DEVELOPER &&
+          Array.isArray(project.authorizedAccountIds) &&
+          project.authorizedAccountIds.includes(req.principal.id);
+        if (!isAssignedRep) {
+          res.status(403).json({
+            ok: false,
+            code: 'FORBIDDEN',
+            message: 'You can only edit commercial projects explicitly assigned to your Developer Representative account.',
+          });
+          return;
+        }
+      }
       if (project.mergedIntoProjectId?.trim()) {
         res.status(409).json({ ok: false, code: 'PROJECT_MERGED_LOCKED', message: 'Merged duplicate projects cannot be edited directly.' });
         return;
@@ -3879,9 +3923,29 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
 
         const cleanProjectId = body.projectId?.trim() || undefined;
+        let isAssignedDevRepForProject = false;
+        if (!isApprover && principal.role === UserRole.DEVELOPER && principal.status === 'Active' && principal.tokenVerified === true) {
+          if (cleanProjectId) {
+            const allProjects = await loadAllEffectiveCommercialProjectsForPortals().catch(() => []);
+            const targetProj = allProjects.find((p) => p.id === cleanProjectId);
+            isAssignedDevRepForProject = Boolean(
+              targetProj &&
+              Array.isArray(targetProj.authorizedAccountIds) &&
+              targetProj.authorizedAccountIds.includes(principal.id)
+            );
+          }
+          if (!isAssignedDevRepForProject && principal.authProvider === 'otp') {
+            res.status(403).json({
+              ok: false,
+              code: 'FORBIDDEN',
+              message: 'You can only upload media to commercial projects assigned to your Developer Representative account.',
+            });
+            return;
+          }
+        }
         const requestedApproval = Boolean(body.approvedForPublic || body.approvalStatus === 'Approved');
         const projectLockedReason = await checkProjectMediaApprovalLock(cleanProjectId);
-        if (isApprover && requestedApproval && projectLockedReason) {
+        if ((isApprover || isAssignedDevRepForProject) && requestedApproval && projectLockedReason) {
           res.status(409).json({
             ok: false,
             code: projectLockedReason.code,
@@ -3891,7 +3955,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
 
         const today = new Date().toISOString().slice(0, 10);
-        const approveNow = isApprover && !projectLockedReason && requestedApproval;
+        const approveNow = (isApprover || isAssignedDevRepForProject) && !projectLockedReason && requestedApproval;
 
         const record: PropertyMediaItem = {
           id: body.id?.trim() || `cm-${crypto.randomUUID().slice(0, 12)}`,
@@ -5877,8 +5941,19 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     try {
       res.setHeader('Cache-Control', 'private, no-store');
       const principal = req.principal!;
-      const all = await db.listEnquiries();
-      const items = filterEnquiriesForPrincipal(all, principal).map(stripEnquiryInternal);
+      const all = (await db.listEnquiries()).map((enq) => {
+        const memTag = inMemoryLeadTags.get(enq.id);
+        return memTag ? { ...enq, developerLeadTag: memTag } : enq;
+      });
+      const items: PropertyEnquiry[] = filterEnquiriesForPrincipal(all, principal).map((enq) => {
+        const stripped = stripEnquiryInternal(enq);
+        // Never leak developerLeadTag metadata to non-staff / non-assigned requesters
+        if (!isStaffRole(principal.role) && stripped.developerLeadTag?.developerRepUserId !== principal.id) {
+          const { developerLeadTag: _omit, ...rest } = stripped;
+          return rest as PropertyEnquiry;
+        }
+        return stripped;
+      });
       if (principal.tokenVerified === true && principal.status === 'Active' && (principal.role === UserRole.BROKER || principal.role === UserRole.DEVELOPER)) {
         const listings = new Map<string, PropertyItem | null>();
         for (const enq of all) {
@@ -5894,45 +5969,40 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             requesterPhone: enq.requesterPhone, requesterEmail: enq.requesterEmail, message: '',
             status: enq.status, createdAt: enq.createdAt, updatedAt: enq.updatedAt });
         }
-        // Associated project-level enquiries for active Developers (privacy-masked unless consented)
+        // Associated project-level & explicitly TLC-tagged enquiries for active Developers
         if (principal.role === UserRole.DEVELOPER) {
-          const allProjects = await loadAllEffectiveCommercialProjectsForPortals().catch(() => []);
-          const devProjectIds = new Set(
-            allProjects
-              .filter(
-                (p) =>
-                  p.submittedById === principal.id ||
-                  p.developerId === principal.id ||
-                  (Array.isArray(p.authorizedAccountIds) && p.authorizedAccountIds.includes(principal.id)),
-              )
-              .map((p) => p.id),
-          );
+          // 1) Enquiries explicitly tagged to this Developer Rep by TLC Admin (TLC-TAG-XXXX)
           for (const enq of all) {
-            if (!enq.projectId || !devProjectIds.has(enq.projectId)) continue;
-            if (items.some((item) => item.id === enq.id)) continue;
-            items.push({
+            if (!enq.developerLeadTag || enq.developerLeadTag.developerRepUserId !== principal.id) continue;
+            const existingIdx = items.findIndex((item) => item.id === enq.id);
+            const taggedProjection: PropertyEnquiry = {
               id: enq.id,
               kind: enq.kind,
               propertyId: enq.propertyId,
               propertyCode: enq.propertyCode,
-              projectId: enq.projectId,
-              projectName: enq.projectName,
+              projectId: enq.projectId || enq.developerLeadTag.projectId,
+              projectName: enq.projectName || enq.developerLeadTag.projectName,
               location: enq.location,
               requesterId: '',
-              requesterName: 'TLC Protected Client',
+              requesterName: enq.requesterName || 'TLC Verified Client',
               requesterRole: enq.requesterRole,
               ownerAccountId: principal.id,
-              referringBrokerId: enq.referringBrokerId,
-              referringBrokerName: enq.referringBrokerName,
-              referringBrokerCompany: enq.referringBrokerCompany,
               preferredDate: enq.preferredDate,
               preferredTime: enq.preferredTime,
-              message: '',
+              message: enq.developerLeadTag.requirementSummary || '',
               status: enq.status,
               createdAt: enq.createdAt,
               updatedAt: enq.updatedAt,
-            });
+              developerLeadTag: enq.developerLeadTag,
+            };
+            if (existingIdx >= 0) {
+              items[existingIdx] = { ...items[existingIdx], developerLeadTag: enq.developerLeadTag };
+            } else {
+              items.push(taggedProjection);
+            }
           }
+          // Direct Client Routing Guardrail: untagged direct public client enquiries stay strictly
+          // in TLC Admin/Staff Enquiries until explicitly tagged (TLC-TAG-XXXX) or partner-consented.
         }
         // Referral-attributed enquiries for active Brokers (privacy-masked, enables real referral tracking)
         if (principal.role === UserRole.BROKER) {
@@ -6806,6 +6876,22 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       }
     },
   });
+  const crmPgPool = db.getRawPool?.() ?? deps.pgPool;
+  const sharedInMemoryIntakeStore = createInMemorySourcingIntakeStore();
+  const devRepInviteStore = crmPgPool
+    ? createPostgresSourcingIntakeStore(crmPgPool)
+    : sharedInMemoryIntakeStore;
+  app.use(
+    createDeveloperRepInviteRouter({
+      db,
+      pool: crmPgPool,
+      sourcingIntakeStore: devRepInviteStore,
+      sessionSigner: devRepSessionSigner,
+      isStaffRole,
+      loadCommercialProjects: loadAllEffectiveCommercialProjectsForPortals,
+      inMemoryLeadTags,
+    }),
+  );
   app.use('/api/projects', projectManagementRoutes.publicRouter);
   app.use('/api/admin/projects', projectManagementRoutes.adminRouter);
   const developerRoutes = createDeveloperRouter({
@@ -7042,7 +7128,6 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }),
   );
 
-  const crmPgPool = db.getRawPool?.() ?? deps.pgPool;
   const brokerageLedgerStore = crmPgPool
     ? createPostgresBrokerageLedgerStore(crmPgPool)
     : process.env.NODE_ENV === 'production' ? null : createInMemoryBrokerageLedgerStore();
@@ -7100,10 +7185,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   }
 
   const sourcingIntakeStore = crmPgPool
-    ? createPostgresSourcingIntakeStore(crmPgPool)
+    ? devRepInviteStore
     : process.env.NODE_ENV === 'production'
       ? null
-      : createInMemorySourcingIntakeStore();
+      : sharedInMemoryIntakeStore;
 
   if (sourcingIntakeStore) {
     listAllSourcingIntakesRef = () => sourcingIntakeStore.listSubmissions('system', true);
@@ -7397,17 +7482,35 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
         return profiles
           .filter((b) => b.verificationStatus === 'Verified' && b.accessStatus === 'Active')
-          .map((b) => ({
-            id: b.id,
-            userId: b.claimedByAccountId,
-            name: b.name,
-            company: b.company || '',
-            locality: (b.workingLocations || [])[0] || 'Pune',
-            specializations: b.specializations || [],
-            reraNumber: b.reraNumber || undefined,
-            verified: true,
-            activeListingsCount: b.claimedByAccountId ? activeCounts.get(b.claimedByAccountId) || 0 : 0,
-          }));
+          .map((b) => {
+            const segments = classifyBrokerConnectSegments(b.specializations || [], b.segments || []);
+            const zones = Array.from(
+              new Set(
+                (b.workingLocations || [])
+                  .map((loc) => inferPuneZoneFromLocality(loc))
+                  .filter((z): z is Exclude<ReturnType<typeof inferPuneZoneFromLocality>, ''> => Boolean(z))
+              )
+            );
+            // Strictly redact private phone, email, notes, and vault fields for Developer Rep directory view
+            return {
+              id: b.id,
+              userId: b.claimedByAccountId,
+              name: b.name,
+              company: b.company || '',
+              locality: (b.workingLocations || [])[0] || 'Pune',
+              specializations: b.specializations || [],
+              segments,
+              zones,
+              reraNumber: b.reraNumber || undefined,
+              verified: true,
+              activeListingsCount: b.claimedByAccountId ? activeCounts.get(b.claimedByAccountId) || 0 : 0,
+            };
+          })
+          .sort((a, b) => {
+            const segCmp = (a.segments[0] || '').localeCompare(b.segments[0] || '');
+            if (segCmp !== 0) return segCmp;
+            return (a.zones[0] || a.locality).localeCompare(b.zones[0] || b.locality);
+          });
       },
       computeCpPerformance: async (_principal, associatedProjectIds, empanelments) => {
         const [allEnquiries, allDeals, allVisits] = await Promise.all([

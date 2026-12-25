@@ -19,11 +19,7 @@ import { useTlcStore } from '../store/useTlcStore';
 import { tlcApi } from '../lib/apiClient';
 import { buildWhatsAppUrl, formatShortlistForWhatsApp } from '../utils/whatsapp';
 import { redactWhatsAppShareText } from '../components/WhatsAppShareModal';
-import { AdminProjectManagementWorkspace } from '../components/AdminProjectManagementWorkspace';
-import { ProjectQuickViewModal } from '../components/ProjectQuickViewModal';
 import { getProjectWorkspaceCapabilities } from '../utils/projectManagementWorkspace';
-import { computeProjectPublicTelemetry, matchPublicProjectProperties } from '../utils/projectDirectoryClassifier';
-import { DirectoryProject } from '../types/tlc';
 
 interface CrmWorkspaceScreenProps {
   onOpenProperty: (p: PropertyItem) => void;
@@ -81,8 +77,6 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
     () => getProjectWorkspaceCapabilities(activeAccount.role, activeAccount.status, portalView),
     [activeAccount.role, activeAccount.status, portalView]
   );
-  const [crmSubTab, setCrmSubTab] = useState<'leads' | 'project-management'>('leads');
-  const [adminPreviewProject, setAdminPreviewProject] = useState<DirectoryProject | null>(null);
 
   const [segmentFilter, setSegmentFilter] = useState<'All' | 'Commercial' | 'Residential'>('All');
   const [stageFilter, setStageFilter] = useState<CrmStage | 'All'>('All');
@@ -243,89 +237,18 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
 
   const crmSectionBar = workspaceCapabilities.canViewWorkspace ? (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] px-4 py-2.5">
-      <div className="inline-flex items-center p-1 rounded-lg bg-[#F4F2EE] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34]">
-        <button
-          type="button"
-          onClick={() => setCrmSubTab('leads')}
-          aria-pressed={crmSubTab === 'leads'}
-          className={`min-h-11 px-3 rounded-md text-xs font-semibold transition-colors ${
-            crmSubTab === 'leads'
-              ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
-              : 'text-[#646D72] dark:text-[#9AA3A8]'
-          }`}
-        >
-          CRM Leads &amp; Site Visits
-        </button>
-        <button
-          type="button"
-          onClick={() => setCrmSubTab('project-management')}
-          aria-pressed={crmSubTab === 'project-management'}
-          className={`min-h-11 px-3 rounded-md text-xs font-semibold transition-colors ${
-            crmSubTab === 'project-management'
-              ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
-              : 'text-[#646D72] dark:text-[#9AA3A8]'
-          }`}
-        >
-          Project Management Workspace
-        </button>
+      <div className="text-xs font-bold text-[#202629] dark:text-[#F5F5F2]">
+        CRM Leads &amp; Site Visits
       </div>
       <button
         type="button"
         onClick={() => setRoute('projects')}
-        className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+        className="min-h-10 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
       >
-        Open Public Projects Directory
+        Explore &amp; Manage Projects →
       </button>
     </div>
   ) : null;
-
-  if (workspaceCapabilities.canViewWorkspace && crmSubTab === 'project-management') {
-    const commercialProjects = projects.filter((p) => p.division === 'Commercial');
-    return (
-      <div className="space-y-4">
-        {crmSectionBar}
-        <AdminProjectManagementWorkspace
-          onOpenPublicPreview={(prj) => setAdminPreviewProject(prj)}
-          onSwitchToPublicView={() => setRoute('projects')}
-          onOpenDevelopersTab={() => setRoute('projects')}
-        />
-        {adminPreviewProject &&
-          (() => {
-            const allUnits = matchPublicProjectProperties(
-              adminPreviewProject,
-              properties,
-              commercialProjects,
-              isStaffSession && portalView === 'admin'
-            );
-            const telemetry = computeProjectPublicTelemetry(adminPreviewProject, allUnits);
-            return (
-              <ProjectQuickViewModal
-                project={adminPreviewProject}
-                units={allUnits}
-                stats={{
-                  totalUnits: telemetry.totalUnits,
-                  leaseCount: telemetry.leaseCount,
-                  saleCount: telemetry.saleCount + telemetry.preLeasedCount,
-                  verifiedCount: telemetry.verifiedCount,
-                  carpetRangeText: telemetry.carpetRangeText,
-                  leaseRentRangeText: telemetry.leaseRentRangeText,
-                  leaseCarpetRateRangeText: telemetry.leaseCarpetRateRangeText,
-                  salePriceRangeText: telemetry.salePriceRangeText,
-                }}
-                onClose={() => setAdminPreviewProject(null)}
-                onOpenFullPage={(prj) => openProjectPage(prj)}
-                onOpenUnitQuickView={(unit) => onOpenProperty(unit)}
-                onOpenUnitFullPage={(unit) => openPropertyPage(unit)}
-                onOpenInExplorer={(prj) => {
-                  setFilter((f) => ({ ...f, query: prj.officialName }));
-                  setRoute('explore');
-                }}
-              />
-            );
-          })()}
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-4">

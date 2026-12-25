@@ -23,7 +23,11 @@ test('TLC-DEVELOPER-INVITE-FIX-P001: invite URL & WhatsApp message include proje
   assert.match(msg, /Hi Rajesh Kulkarni,/);
   assert.match(msg, /Gera Imperium Alpha/);
   assert.match(msg, /Kharadi/);
-  assert.match(msg, /subject to TLC approval/i);
+  assert.match(msg, /TLC Connect/i);
+  assert.match(msg, /TLC Shorts/i);
+  assert.match(msg, /Market Intelligence & Project Compare/i);
+  assert.match(msg, /free-for-everyone/i);
+  assert.doesNotMatch(msg, /subject to TLC approval/i);
   assert.ok(msg.includes(url));
 });
 

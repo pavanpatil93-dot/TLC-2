@@ -91,14 +91,20 @@ const PropertyDetailPage = lazy(() =>
 const ProjectDetailPage = lazy(() =>
   import('./screens/ProjectDetailPage').then((m) => ({ default: m.ProjectDetailPage }))
 );
-const AdminProjectManagementWorkspace = lazy(() =>
-  import('./components/AdminProjectManagementWorkspace').then((m) => ({ default: m.AdminProjectManagementWorkspace }))
+import { parseDeveloperRepInvitePath } from './utils/developerRepInvite';
+
+const DeveloperInviteClaimModal = lazy(() =>
+  import('./components/DeveloperInviteModal').then((m) => ({ default: m.DeveloperInviteClaimModal }))
 );
 
 export const TlcWorkspaceRouter: React.FC = () => {
-  const { route, filter, properties, startUploadProperty, openAuthModal, authModalOpen } = useTlcStore();
+  const { route, filter, properties, startUploadProperty, openAuthModal, authModalOpen, claimDeveloperRepInvite } = useTlcStore();
 
   const [detailPropertyId, setDetailPropertyId] = useState<string | null>(null);
+  const [devRepInviteToken, setDevRepInviteToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return parseDeveloperRepInvitePath(window.location.pathname)?.token ?? null;
+  });
   const [shareProperties, setShareProperties] = useState<PropertyItem[]>([]);
   const [shareProject, setShareProject] = useState<{
     project: DirectoryProject;
@@ -106,7 +112,7 @@ export const TlcWorkspaceRouter: React.FC = () => {
   } | null>(null);
 
   const detailProperty = properties.find((p) => p.id === detailPropertyId) ?? null;
-  const {isStaffSession, isAuthenticated, selectedProjectSlug, selectedPropertySlug, portalView, activeAccount, inventoryLoadError, shortlistIds, openPropertyPage, openProjectPage, toggleShortlist, setRoute}=useTlcStore();
+  const {isStaffSession, isAuthenticated, selectedProjectSlug, selectedPropertySlug, portalView, activeAccount, inventoryLoadError, shortlistIds, openPropertyPage, toggleShortlist, setRoute}=useTlcStore();
   const canViewPropertyDetails = isAuthenticated && activeAccount.status !== 'Suspended';
 
   const openDetailDrawer = (p: PropertyItem) => {
@@ -217,19 +223,10 @@ export const TlcWorkspaceRouter: React.FC = () => {
           />
         );
       case 'project-admin':
-        if (!isAuthenticated || !canAccessRoute(activeAccount.role, 'project-admin')) {
-          return (
-            <ProjectDirectoryScreen
-              onOpenProperty={openDetailDrawer}
-              onShareProject={openShareProjectModal}
-            />
-          );
-        }
         return (
-          <AdminProjectManagementWorkspace
-            key={JSON.stringify([activeAccount.id, activeAccount.role, activeAccount.status, portalView])}
-            onOpenPublicPreview={(prj) => openProjectPage(prj)}
-            onSwitchToPublicView={() => setRoute('projects')}
+          <ProjectDirectoryScreen
+            onOpenProperty={openDetailDrawer}
+            onShareProject={openShareProjectModal}
           />
         );
       case 'project-detail':
@@ -349,6 +346,22 @@ export const TlcWorkspaceRouter: React.FC = () => {
         ) : null}
 
         {authModalOpen ? <AuthModal /> : null}
+
+        {devRepInviteToken ? (
+          <DeveloperInviteClaimModal
+            token={devRepInviteToken}
+            onActivate={claimDeveloperRepInvite}
+            onDismiss={() => {
+              setDevRepInviteToken(null);
+              if (
+                typeof window !== 'undefined' &&
+                window.location.pathname.startsWith('/invite/developer/')
+              ) {
+                setRoute('projects');
+              }
+            }}
+          />
+        ) : null}
       </Suspense>
     </AppShell>
   );

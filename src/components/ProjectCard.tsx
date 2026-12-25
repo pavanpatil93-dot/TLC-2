@@ -4,6 +4,7 @@ import {
   Building2,
   CheckCircle2,
   MapPin,
+  Scale,
 } from 'lucide-react';
 import { DirectoryProject } from '../types/tlc';
 import { buildProjectSeoPath } from '../utils/seoUrls';
@@ -24,6 +25,12 @@ export interface ProjectMarketTelemetry {
   yieldRangeText?: string | null;
 }
 
+export interface ProjectCardAdminOverlay {
+  onEdit: () => void;
+  onAddUnit: () => void;
+  statusBadge?: string | null;
+}
+
 export interface ProjectCardProps {
   project: DirectoryProject;
   cardMedia: ResolvedPublicProjectCardMedia;
@@ -32,6 +39,10 @@ export interface ProjectCardProps {
   safeReraNumber: string | null;
   isVerified: boolean;
   layout?: 'grid' | 'list';
+  adminOverlay?: ProjectCardAdminOverlay | null;
+  compareSelected?: boolean;
+  compareDisabled?: boolean;
+  onToggleCompare?: () => void;
   onViewProperties: () => void;
   onRequestInventory: () => void;
   onOpenFullPage: () => void;
@@ -45,6 +56,10 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   safeReraNumber,
   isVerified,
   layout = 'grid',
+  adminOverlay = null,
+  compareSelected = false,
+  compareDisabled = false,
+  onToggleCompare,
   onViewProperties,
   onRequestInventory,
   onOpenFullPage,
@@ -167,6 +182,44 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
           </div>
         )}
       </button>
+      {adminOverlay && (
+        <div
+          data-admin-card-overlay="true"
+          className="absolute top-2 left-2 right-2 z-10 flex items-center justify-between gap-1.5 pointer-events-none"
+        >
+          <div>
+            {adminOverlay.statusBadge ? (
+              <span className="pointer-events-auto inline-flex items-center px-2 py-0.5 rounded-md bg-black/75 text-white text-[10px] font-bold backdrop-blur-xs">
+                {adminOverlay.statusBadge}
+              </span>
+            ) : null}
+          </div>
+          <div className="flex items-center gap-1 pointer-events-auto">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                adminOverlay.onEdit();
+              }}
+              aria-label={`Edit ${project.officialName}`}
+              className="h-7 px-2.5 rounded-md bg-white/95 dark:bg-[#14191D]/95 border border-[#DCD8D0] dark:border-[#2F373D] text-[#202629] dark:text-[#F5F5F2] text-[11px] font-bold shadow-xs hover:bg-[#FFF5F0]"
+            >
+              ✏️ Edit
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                adminOverlay.onAddUnit();
+              }}
+              aria-label={`Add unit to ${project.officialName}`}
+              className="h-7 px-2.5 rounded-md bg-[#E96932] hover:bg-[#D85A24] text-white text-[11px] font-bold shadow-xs"
+            >
+              + Unit
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 
@@ -291,6 +344,23 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
                 <span>Project Details</span>
                 <ArrowUpRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               </button>
+              {onToggleCompare && (
+                <button
+                  type="button"
+                  aria-pressed={compareSelected}
+                  disabled={!compareSelected && compareDisabled}
+                  onClick={onToggleCompare}
+                  aria-label={`${compareSelected ? 'Remove' : 'Add'} ${project.officialName} ${compareSelected ? 'from' : 'to'} comparison`}
+                  className={`inline-flex items-center justify-center gap-1.5 min-h-9 px-3 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap disabled:opacity-45 ${
+                    compareSelected
+                      ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                      : 'border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-[#525A5F] dark:text-[#B4BDC2] hover:border-[#B84514]'
+                  }`}
+                >
+                  <Scale className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>{compareSelected ? 'Added' : 'Compare'}</span>
+                </button>
+              )}
             </div>
           </div>
         </>
@@ -415,7 +485,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
           {/* Primary & Secondary Card Actions */}
           <div
             data-card-footer="true"
-            className="px-3.5 sm:px-4 py-3 border-t border-[#F0EDE7] dark:border-[#232A30] bg-[#FAF9F6] dark:bg-[#14191D]"
+            className="px-3.5 sm:px-4 py-3 border-t border-[#F0EDE7] dark:border-[#232A30] bg-[#FAF9F6] dark:bg-[#14191D] space-y-2"
           >
             <div className="flex items-stretch gap-2 w-full">
               <button
@@ -433,6 +503,23 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
                 Project Details
               </button>
             </div>
+            {onToggleCompare && (
+              <button
+                type="button"
+                aria-pressed={compareSelected}
+                disabled={!compareSelected && compareDisabled}
+                onClick={onToggleCompare}
+                aria-label={`${compareSelected ? 'Remove' : 'Add'} ${project.officialName} ${compareSelected ? 'from' : 'to'} comparison`}
+                className={`w-full inline-flex items-center justify-center gap-1.5 min-h-9 px-3 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap disabled:opacity-45 ${
+                  compareSelected
+                    ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                    : 'border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-[#525A5F] dark:text-[#B4BDC2] hover:border-[#B84514]'
+                }`}
+              >
+                <Scale className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{compareSelected ? 'Added to Compare' : 'Compare'}</span>
+              </button>
+            )}
           </div>
         </>
       )}
