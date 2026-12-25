@@ -46,6 +46,7 @@ import {
   ProjectUnitMatrix,
 } from '../components/ProjectUnitMatrix';
 import { StickyEnquiryBookingRail } from '../components/StickyEnquiryBookingRail';
+import { BrochurePreviewCarousel } from '../components/BrochurePreviewCarousel';
 
 const LazyProjectFourTabEditDrawer = React.lazy(
   () => import('../components/ProjectFourTabEditDrawer')
@@ -898,6 +899,13 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
               }}
             />
           </div>
+
+          <BrochurePreviewCarousel
+            projectId={project.id}
+            projectSlug={project.canonicalSlug || project.id}
+            projectName={project.officialName}
+            microMarket={project.locality || ''}
+          />
 
           {/* Overview, Technical Specifications & Towers */}
           <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:p-5 space-y-4">

@@ -2991,5 +2991,54 @@ export const tlcApi = {
       body: JSON.stringify(payload),
     });
   },
+
+  async getPublicProjectBrochurePages(slugOrId: string) {
+    return apiRequest<{
+      ok: boolean;
+      pages: Array<{ pageNumber: number; imageUrl: string }>;
+      pageCount: number;
+      hasPrivatePdf: boolean;
+    }>(`/api/public/projects/${encodeURIComponent(slugOrId)}/brochure-pages`);
+  },
+
+  async uploadAdminProjectBrochure(
+    projectId: string,
+    payload: {
+      pdfDataUrl?: string;
+      pages?: Array<{ pageNumber: number; dataUrl: string }>;
+    }
+  ) {
+    return apiRequest<{
+      ok: boolean;
+      projectId: string;
+      pages: Array<{ pageNumber: number; imageUrl: string }>;
+      pageCount: number;
+      hasPrivatePdf: boolean;
+      conversionWarning?: string;
+    }>(`/api/admin/projects/${encodeURIComponent(projectId)}/brochure`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async requestGatedBrochureDownload(
+    slugOrId: string,
+    payload?: {
+      name?: string;
+      phone?: string;
+      company?: string;
+      tlcTag?: string;
+    }
+  ) {
+    return apiRequest<{
+      ok: boolean;
+      signedUrl: string;
+      expiresInSeconds: number;
+      tlcTag?: string;
+    }>(`/api/projects/${encodeURIComponent(slugOrId)}/brochure-download`, {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    });
+  },
 };
 
