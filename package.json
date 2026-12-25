@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "NODE_ENV=production tsx server.ts",
-    "build": "NODE_ENV=test npm run test:auth && NODE_ENV=test npm run test:projects && NODE_ENV=test npm run test:ai && NODE_ENV=test npm run test:dev-handoff && tsc --noEmit && vite build",
+    "build": "env -u SUPABASE_URL -u SUPABASE_ANON_KEY -u SUPABASE_SERVICE_ROLE_KEY -u DATABASE_URL -u TLC_DATABASE_POOLER_URL -u GOOGLE_SHEETS_ID -u GOOGLE_SERVICE_ACCOUNT_JSON -u GOOGLE_APPLICATION_CREDENTIALS NODE_ENV=test npm run test:auth && env -u SUPABASE_URL -u SUPABASE_ANON_KEY -u SUPABASE_SERVICE_ROLE_KEY -u DATABASE_URL -u TLC_DATABASE_POOLER_URL -u GOOGLE_SHEETS_ID -u GOOGLE_SERVICE_ACCOUNT_JSON -u GOOGLE_APPLICATION_CREDENTIALS NODE_ENV=test npm run test:projects && env -u SUPABASE_URL -u SUPABASE_ANON_KEY -u SUPABASE_SERVICE_ROLE_KEY -u DATABASE_URL -u TLC_DATABASE_POOLER_URL -u GOOGLE_SHEETS_ID -u GOOGLE_SERVICE_ACCOUNT_JSON -u GOOGLE_APPLICATION_CREDENTIALS NODE_ENV=test npm run test:ai && env -u SUPABASE_URL -u SUPABASE_ANON_KEY -u SUPABASE_SERVICE_ROLE_KEY -u DATABASE_URL -u TLC_DATABASE_POOLER_URL -u GOOGLE_SHEETS_ID -u GOOGLE_SERVICE_ACCOUNT_JSON -u GOOGLE_APPLICATION_CREDENTIALS NODE_ENV=test npm run test:dev-handoff && tsc --noEmit && vite build",
     "test:auth": "tsx --test tests/auth-session.test.ts tests/developer-login-recovery.test.ts tests/auth-redesign-cycle002.test.ts tests/project-claim-requests.test.ts tests/tlc-developer-critical-fix-p001.test.ts",
     "lint": "tsc --noEmit",
     "preview": "NODE_ENV=production tsx server.ts",
