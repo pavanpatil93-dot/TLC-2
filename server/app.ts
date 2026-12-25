@@ -3561,7 +3561,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         req.principal.status === 'Active' &&
         isStaffRole(req.principal.role)
       );
-      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader(
+        'Cache-Control',
+        staffViewer ? 'private, no-store' : 'public, max-age=60, stale-while-revalidate=300'
+      );
       const forceRefresh = staffViewer && req.query.refresh === 'true';
       if (forceRefresh) {
         db.invalidateEgressCache?.('projects');
