@@ -10,6 +10,7 @@ import { buildWhatsAppUrl, getCanonicalPropertyUrl } from '../utils/whatsapp';
 import { buildPartnerOpportunityMessage, matchPropertyPartners } from '../utils/brokerPartnerMatch';
 import { canAccessRoute, canManageBrokerNetwork } from '../utils/permissions';
 import { WhatsAppIcon } from './WhatsAppIcon';
+import { LeadCaptureModal } from './LeadCaptureModal';
 
 const TLC_DESK_WHATSAPP = '919766880099';
 
@@ -115,6 +116,7 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
   const [confirmedId, setConfirmedId] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState('');
   const [showPartners, setShowPartners] = useState(false);
+  const [leadModalIntent, setLeadModalIntent] = useState<'whatsapp_enquiry' | 'site_visit' | null>(null);
 
   const pendingRequest = useRef<symbol | null>(null);
   const receivedRequest = useRef(false);
@@ -574,6 +576,61 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
           </div>}
         </section>
       )}
+
+      {/* Quick 15-second corporate lead intake triggers (desktop & tablet) */}
+      <div className="hidden md:grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => setLeadModalIntent('whatsapp_enquiry')}
+          className="h-11 px-3 rounded-xl bg-[#157A3D] hover:bg-[#116631] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+        >
+          <WhatsAppIcon className="w-4 h-4 shrink-0" />
+          <span>WhatsApp Enquiry</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setLeadModalIntent('site_visit')}
+          className="h-11 px-3 rounded-xl bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-bold inline-flex items-center justify-center gap-1.5"
+        >
+          <Calendar className="w-4 h-4 shrink-0" />
+          <span>Request Site Visit</span>
+        </button>
+      </div>
+
+      {/* Sticky mobile bottom bar (360px–412px thumb-friendly) */}
+      <div
+        data-sticky-mobile-lead-bar="true"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[#E6E3DD] dark:border-[#272E34] bg-white/95 dark:bg-[#14191D]/95 backdrop-blur px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] shadow-[0_-6px_20px_rgba(0,0,0,0.08)]"
+      >
+        <div className="grid grid-cols-2 gap-2 max-w-lg mx-auto">
+          <button
+            type="button"
+            onClick={() => setLeadModalIntent('whatsapp_enquiry')}
+            className="h-11 px-3 rounded-xl bg-[#157A3D] hover:bg-[#116631] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+          >
+            <WhatsAppIcon className="w-4 h-4 shrink-0" />
+            <span>WhatsApp Enquiry</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setLeadModalIntent('site_visit')}
+            className="h-11 px-3 rounded-xl bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+          >
+            <Calendar className="w-4 h-4 shrink-0" />
+            <span>Request Site Visit</span>
+          </button>
+        </div>
+      </div>
+
+      <LeadCaptureModal
+        open={leadModalIntent !== null}
+        onClose={() => setLeadModalIntent(null)}
+        intent={leadModalIntent || 'whatsapp_enquiry'}
+        projectId={project?.id ?? property?.projectId ?? null}
+        projectName={project?.officialName || property?.projectName || ''}
+        microMarket={project?.locality || property?.location || ''}
+        pageUrl={canonicalUrl}
+      />
     </aside>
   );
 };
