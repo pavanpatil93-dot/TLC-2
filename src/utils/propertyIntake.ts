@@ -494,10 +494,22 @@ async function computeDataChecksum(input: string): Promise<string> {
   return `fnv-${(hash >>> 0).toString(16)}-${input.length}`;
 }
 
+export function normalizeTenDigitMobile(raw: string): string {
+  let digits = String(raw ?? '').replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) {
+    digits = digits.slice(2);
+  } else if (digits.length === 11 && digits.startsWith('0')) {
+    digits = digits.slice(1);
+  } else if (digits.length > 10 && digits.startsWith('91')) {
+    digits = digits.slice(2, 12);
+  }
+  return digits.slice(0, 10);
+}
+
 export async function compressImageFileToDataUrl(
   file: File,
-  maxDimension = 1280,
-  quality = 0.78
+  maxDimension = 1920,
+  quality = 0.82
 ): Promise<{
   url: string;
   sizeBytes: number;
@@ -534,7 +546,23 @@ export async function compressImageFileToDataUrl(
 
   let width = img.width;
   let height = img.height;
-  if (width > maxDimension || height > maxDimension) {
+  const needsResize = width > maxDimension || height > maxDimension;
+  const needsCompression = file.size > 1024 * 1024 || needsResize;
+
+  if (!needsCompression) {
+    const checksum = await computeDataChecksum(rawDataUrl);
+    return {
+      url: rawDataUrl,
+      sizeBytes: file.size,
+      originalSizeBytes: file.size,
+      width,
+      height,
+      checksum,
+      format: file.type === 'image/webp' ? 'webp' : 'jpeg',
+    };
+  }
+
+  if (needsResize) {
     if (width >= height) {
       height = Math.round((height * maxDimension) / width);
       width = maxDimension;
