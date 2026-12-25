@@ -564,6 +564,21 @@ export const DeveloperInviteClaimModal: React.FC<DeveloperInviteClaimModalProps>
       });
       if (inv.prefillName) setName(inv.prefillName);
       if (inv.prefillMobile) setMobile(inv.prefillMobile);
+
+      const cleanPrefillMobile = String(inv.prefillMobile || '').replace(/\D/g, '').slice(-10);
+      const cleanPrefillName = String(inv.prefillName || '').trim();
+      if (cleanPrefillName.length >= 2 && /^[6-9]\d{9}$/.test(cleanPrefillMobile)) {
+        setSubmitting(true);
+        const autoRes = await onActivate(token, cleanPrefillName, cleanPrefillMobile);
+        if (!active) return;
+        setSubmitting(false);
+        if (autoRes.ok) {
+          setLoading(false);
+          onDismiss();
+          return;
+        }
+        setError(autoRes.message);
+      }
       setLoading(false);
     };
     void load();
