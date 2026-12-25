@@ -3913,12 +3913,16 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.patch(
     '/api/admin/central-media/:id',
     requirePermission(
-      (p) => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role),
-      'Only active authorized TLC Admins and Managers can moderate or update Centralized Project Media.'
+      (p) =>
+        p.tokenVerified === true &&
+        p.status === 'Active' &&
+        (isApprovalRole(p.role) || canSubmitProperty(p.role, p.status)),
+      'Authentication required to update media metadata.'
     ),
     async (req, res) => {
       try {
         const principal = req.principal!;
+        const isApprover = isApprovalRole(principal.role);
         const id = String(req.params.id || '').trim();
         const existing =
           typeof db.getCentralMediaById === 'function'
@@ -3929,12 +3933,31 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           return;
         }
 
+        if (!isApprover) {
+          const uploadedByMatch =
+            Boolean(existing.uploadedBy) && existing.uploadedBy === principal.id;
+          let propertyOwnerMatch = false;
+          if (!uploadedByMatch && existing.propertyId && typeof db.getPropertyByIdOrCode === 'function') {
+            const linkedProp = await db.getPropertyByIdOrCode(existing.propertyId).catch(() => null);
+            propertyOwnerMatch = Boolean(linkedProp && linkedProp.submittedById === principal.id);
+          }
+          if (!uploadedByMatch && !propertyOwnerMatch) {
+            res.status(403).json({
+              ok: false,
+              code: 'MEDIA_OWNERSHIP_REQUIRED',
+              message: 'You can only edit metadata on media linked to your own listings.',
+            });
+            return;
+          }
+        }
+
         const patch = (req.body ?? {}) as Partial<PropertyMediaItem> & {
           decision?: ReviewDecisionAction;
           reason?: string;
           requestedDocuments?: string[];
         };
         if (
+          isApprover &&
           patch.approvalStatus !== undefined &&
           !['Approved', 'Rejected', 'Pending Review'].includes(patch.approvalStatus)
         ) {
@@ -3948,19 +3971,23 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         const today = new Date().toISOString().slice(0, 10);
         const nextCategory = (patch.category ?? existing.category) as MediaCategory;
         const nextScope = (patch.scope ?? existing.scope ?? suggestScopeForCategory(nextCategory)) as MediaScope;
-        const derivedApproval =
-          patch.decision === 'Approved'
+        const derivedApproval = isApprover
+          ? patch.decision === 'Approved'
             ? 'Approved'
             : patch.decision === 'Rejected'
               ? 'Rejected'
               : patch.decision === 'Documents Requested'
                 ? 'Pending Review'
-                : patch.approvalStatus;
-        const nextApproval = derivedApproval ?? existing.approvalStatus ?? 'Pending Review';
-        const nextApprovedForPublic =
-          patch.approvedForPublic !== undefined
+                : patch.approvalStatus
+          : undefined;
+        const nextApproval = isApprover
+          ? derivedApproval ?? existing.approvalStatus ?? 'Pending Review'
+          : existing.approvalStatus ?? 'Pending Review';
+        const nextApprovedForPublic = isApprover
+          ? patch.approvedForPublic !== undefined
             ? Boolean(patch.approvedForPublic) && nextApproval === 'Approved'
-            : nextApproval === 'Approved';
+            : nextApproval === 'Approved'
+          : Boolean(existing.approvedForPublic);
         const nextProjectId =
           patch.projectId !== undefined ? patch.projectId.trim() || undefined : existing.projectId;
         if (nextApprovedForPublic) {
