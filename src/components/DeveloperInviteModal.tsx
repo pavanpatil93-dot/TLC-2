@@ -9,6 +9,10 @@ import {
   buildDeveloperRepInviteWhatsAppUrl,
   type DeveloperRepDesignation,
 } from '../utils/developerRepInvite';
+import {
+  isContactPickerSupported,
+  pickSinglePhoneContact,
+} from '../utils/contactPicker';
 
 export interface DeveloperInviteProjectRef {
   id: string;
@@ -379,35 +383,56 @@ export const DeveloperInviteModal: React.FC<DeveloperInviteModalProps> = ({
 
         {/* Manual / Selected Rep Confirmation Inputs (1-row h-11) */}
         {(showManualNew || selectedRepId || contactName || phone) && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-            <label className="space-y-1">
-              <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">Rep Name</span>
-              <input
-                type="text"
-                value={contactName}
-                onChange={(e) => {
-                  setContactName(e.target.value);
+          <div className="space-y-2.5 pt-1">
+            {isContactPickerSupported() && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const picked = await pickSinglePhoneContact();
+                  if (!picked) return;
+                  if (picked.name) setContactName(picked.name);
+                  if (picked.phone) setPhone(picked.phone);
+                  setSelectedRepId(null);
+                  setShowManualNew(true);
                   setInviteUrl(null);
+                  setWaUrl(null);
                 }}
-                placeholder="e.g. Rajesh Kulkarni"
-                className="w-full h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-xs text-[#202629] dark:text-[#F5F5F2]"
-              />
-            </label>
-            <label className="space-y-1">
-              <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">10-Digit WhatsApp</span>
-              <input
-                type="tel"
-                inputMode="numeric"
-                maxLength={10}
-                value={phone}
-                onChange={(e) => {
-                  setPhone(e.target.value.replace(/\D/g, '').slice(0, 10));
-                  setInviteUrl(null);
-                }}
-                placeholder="98XXXXXXXX"
-                className="w-full h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-xs text-[#202629] dark:text-[#F5F5F2]"
-              />
-            </label>
+                className="h-10 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+              >
+                <span aria-hidden="true">📱</span>
+                <span>Pick from Contacts</span>
+              </button>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label className="space-y-1">
+                <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">Rep Name</span>
+                <input
+                  type="text"
+                  value={contactName}
+                  onChange={(e) => {
+                    setContactName(e.target.value);
+                    setInviteUrl(null);
+                  }}
+                  placeholder="e.g. Rajesh Kulkarni"
+                  className="w-full h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-xs text-[#202629] dark:text-[#F5F5F2]"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">10-Digit WhatsApp</span>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  value={phone}
+                  onChange={(e) => {
+                    setPhone(e.target.value.replace(/\D/g, '').slice(0, 10));
+                    setInviteUrl(null);
+                  }}
+                  placeholder="98XXXXXXXX"
+                  className="w-full h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-xs text-[#202629] dark:text-[#F5F5F2]"
+                />
+              </label>
+            </div>
           </div>
         )}
 

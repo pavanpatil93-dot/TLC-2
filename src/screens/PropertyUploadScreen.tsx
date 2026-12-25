@@ -74,6 +74,10 @@ import {
 import { deriveProjectInheritance } from '../utils/projectInheritance';
 import { buildProjectUnitPrefill } from '../utils/developerRepInvite';
 import {
+  isContactPickerSupported,
+  pickSinglePhoneContact,
+} from '../utils/contactPicker';
+import {
   ALL_CANONICAL_MEDIA_CATEGORIES,
   PROJECT_MEDIA_CATEGORIES,
   TOWER_MEDIA_CATEGORIES,
@@ -3980,13 +3984,48 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 id="tlc-upload-source"
                 className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-4 text-xs"
               >
-                <div className="pb-2 border-b border-[#F0EDE7] dark:border-[#232A30]">
-                  <h3 className="text-sm font-bold">
-                    🔒 Internal Source Contact (Excluded from Public &amp; WhatsApp Shares)
-                  </h3>
-                  <p className="text-[#646D72] dark:text-[#9AA3A8]">
-                    Stored in TLC private vault only — never shown on public pages or shared links
-                  </p>
+                <div className="pb-2 border-b border-[#F0EDE7] dark:border-[#232A30] flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-bold">
+                      🔒 Internal Source Contact (Excluded from Public &amp; WhatsApp Shares)
+                    </h3>
+                    <p className="text-[#646D72] dark:text-[#9AA3A8]">
+                      Stored in TLC private vault only — never shown on public pages or shared links
+                    </p>
+                  </div>
+                  {isContactPickerSupported() && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const picked = await pickSinglePhoneContact();
+                        if (!picked) return;
+                        if (picked.name) {
+                          setOwnerName(picked.name);
+                          if (canApprove && /broker|cp/i.test(source)) {
+                            setBrokerName(picked.name);
+                          }
+                        }
+                        if (picked.phone) {
+                          setOwnerPhone(picked.phone);
+                          if (canApprove && /broker|cp/i.test(source)) {
+                            setBrokerPhone(picked.phone);
+                          }
+                        }
+                        if (picked.email) {
+                          setRemarks((prev) => {
+                            const emailLine = `Email: ${picked.email}`;
+                            if (!prev.trim()) return emailLine;
+                            if (prev.toLowerCase().includes(picked.email!.toLowerCase())) return prev;
+                            return `${prev.trim()}\n${emailLine}`;
+                          });
+                        }
+                      }}
+                      className="h-10 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                    >
+                      <span aria-hidden="true">📱</span>
+                      <span>Pick from Contacts</span>
+                    </button>
+                  )}
                 </div>
 
                 <div>
