@@ -71,6 +71,14 @@ export async function sitemap(db: TlcDataRepository) {
       eligibleLocalities.push({ path: route.canonicalPath, lastmod: null });
     }
   }
+  const { buildDynamicLocalitySeoUrls } = await import('../src/utils/localitySeoPages.js');
+  const dynamicLocalityUrls = buildDynamicLocalitySeoUrls(
+    allProjects.filter(isProjectSeoEligible),
+    allProperties.filter(isVerifiedPublicAvailable)
+  );
+  for (const item of dynamicLocalityUrls) {
+    eligibleLocalities.push({ path: item.path, lastmod: null });
+  }
 
   const staticPaths = [
     '/',

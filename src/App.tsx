@@ -6,6 +6,7 @@ import { AppShell } from './components/AppShell';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { DashboardScreen } from './screens/DashboardScreen';
 import { canAccessRoute } from './utils/permissions';
+import { parseLocalityCommercialPath } from './utils/localitySeoPages';
 
 const PropertyDetailDrawer = lazy(() =>
   import('./components/PropertyDetailDrawer').then((m) => ({ default: m.PropertyDetailDrawer }))
@@ -88,6 +89,9 @@ const SettingsScreen = lazy(() =>
 const ShareIntakeScreen = lazy(() =>
   import('./screens/ShareIntakeScreen').then((m) => ({ default: m.ShareIntakeScreen }))
 );
+const LocalitySeoLandingScreen = lazy(() =>
+  import('./screens/LocalitySeoLandingScreen').then((m) => ({ default: m.LocalitySeoLandingScreen }))
+);
 const PropertyDetailPage = lazy(() =>
   import('./screens/PropertyDetailPage').then((m) => ({ default: m.PropertyDetailPage }))
 );
@@ -156,6 +160,12 @@ export const TlcWorkspaceRouter: React.FC = () => {
       window.location.pathname.startsWith('/intake/share')
     ) {
       return <ShareIntakeScreen />;
+    }
+    if (
+      typeof window !== 'undefined' &&
+      parseLocalityCommercialPath(window.location.pathname)
+    ) {
+      return <LocalitySeoLandingScreen />;
     }
     switch (route) {
       case 'role-dashboard':

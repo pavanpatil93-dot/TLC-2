@@ -19,6 +19,10 @@ import { useTlcStore } from '../store/useTlcStore';
 import { ProjectCard, type ProjectCardAdminOverlay } from '../components/ProjectCard';
 import { isInternalStaffRole } from '../utils/permissions';
 import {
+  buildDynamicLocalitySeoUrls,
+  LOCALITY_SEGMENT_META,
+} from '../utils/localitySeoPages';
+import {
   buildPublicDirectoryEntries,
   computeVerifiedDeveloperDirectorySummaries,
   matchesLocalityFilter,
@@ -1176,6 +1180,35 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
           />
         </Suspense>
       )}
+
+      {(() => {
+        const localityLinks = buildDynamicLocalitySeoUrls(projects, properties).slice(0, 36);
+        if (localityLinks.length === 0) return null;
+        return (
+          <section
+            aria-label="Explore Pune Commercial Localities"
+            className="mt-6 rounded-2xl border border-[#E6E3DD] bg-white dark:bg-[#171C20] dark:border-[#272E34] p-4 space-y-2.5"
+          >
+            <h2 className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+              Explore Pune Commercial Localities
+            </h2>
+            <div className="flex flex-wrap gap-2">
+              {localityLinks.map((item) => (
+                <a
+                  key={item.path}
+                  href={item.path}
+                  className="min-h-10 px-3 rounded-xl border border-[#E6E3DD] dark:border-[#272E34] text-xs font-semibold inline-flex items-center gap-1.5 hover:border-[#E96932]"
+                >
+                  <span>{item.localityName}</span>
+                  <span className="text-[#646D72]">
+                    · {LOCALITY_SEGMENT_META[item.segment].shortLabel}
+                  </span>
+                </a>
+              ))}
+            </div>
+          </section>
+        );
+      })()}
     </div>
   );
 };

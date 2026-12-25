@@ -26,6 +26,10 @@ import {
   buildCommercialSeoMeta,
   parseCommercialPath,
 } from '../src/utils/globalCommercialSeo.js';
+import {
+  parseLocalityCommercialPath,
+  resolveDynamicLocalitySeoPage,
+} from '../src/utils/localitySeoPages.js';
 
 export interface OgPageMetadata {
   title: string;
@@ -37,6 +41,8 @@ export interface OgPageMetadata {
   type: 'website' | 'article';
   noIndex?: boolean;
   robots?: string;
+  httpStatus?: number;
+  rootHtml?: string;
   structuredData?: Record<string, unknown> | Record<string, unknown>[];
 }
 
@@ -269,7 +275,11 @@ export function injectOgMetaIntoHtml(html: string, meta: OgPageMetadata): string
     safeJsonLd,
   ].filter(Boolean).join('\n    ');
 
-  return out.replace(/<\/head>/i, () => `    ${extraTags}\n  </head>`);
+  out = out.replace(/<\/head>/i, () => `    ${extraTags}\n  </head>`);
+  if (meta.rootHtml) {
+    out = out.replace(/<div\s+id=["']root["']\s*>[\s\S]*?<\/div>/i, () => `<div id="root">${meta.rootHtml}</div>`);
+  }
+  return out;
 }
 
 export function decodeDataImageUrl(dataUrl: string): { buffer: Buffer; contentType: string } | null {
@@ -413,6 +423,112 @@ export async function buildOgMetadataForRoutePath(
   masterSheet: MasterSheetService
 ): Promise<OgPageMetadata | null> {
   const origin = 'https://www.theleasingcompany.in';
+  const localityParsed = parseLocalityCommercialPath(pathname);
+  if (localityParsed) {
+    try {
+      const [allProps, rawProjects] = await Promise.all([
+        db.isConfigured() ? db.listProperties().catch(() => [] as PropertyItem[]) : Promise.resolve([] as PropertyItem[]),
+        db.isConfigured() ? db.listProjects().catch(() => [] as DirectoryProject[]) : Promise.resolve([] as DirectoryProject[]),
+      ]);
+      const editedProjects =
+        db.isConfigured() && typeof (db as Partial<TlcDataRepository>).applyProjectEdits === 'function'
+          ? await db.applyProjectEdits(rawProjects).catch(() => rawProjects)
+          : rawProjects;
+      const publicProjects = editedProjects.filter(
+        (p) =>
+          p.division === 'Commercial' &&
+          !isPrivateProjectDraft(p) &&
+          isProjectPubliclyVisible(p as Parameters<typeof isProjectPubliclyVisible>[0])
+      );
+      const liveProps = allProps.filter(isVerifiedPublicAvailable);
+      const pageData = resolveDynamicLocalitySeoPage(pathname, publicProjects, liveProps, origin);
+      if (pageData) {
+        if (!pageData.found) {
+          return {
+            title: pageData.title,
+            description: pageData.description,
+            imageUrl: `${origin}/assets/aistudio/6959.png_f92cc478.png`,
+            canonicalUrl: pageData.canonicalUrl,
+            httpStatus: 404,
+            noIndex: true,
+            robots: 'noindex, nofollow',
+            rootHtml:
+              '<main><h1>Commercial Locality Not Found</h1><p>The requested commercial locality page could not be found.</p><nav><a href="/projects">Explore Commercial Projects</a> · <a href="/properties">Browse Commercial Properties</a></nav></main>',
+            type: 'website',
+          };
+        }
+
+        const snapshotItems = [
+          pageData.activeProjectCount > 0
+            ? `<div><dt>Verified Projects</dt><dd>${pageData.activeProjectCount}</dd></div>`
+            : '',
+          pageData.activePropertyCount > 0
+            ? `<div><dt>Active Listings</dt><dd>${pageData.activePropertyCount}</dd></div>`
+            : '',
+          pageData.verifiedPsfRangeText
+            ? `<div><dt>Verified Rate Range</dt><dd>${escapeHtmlAttr(pageData.verifiedPsfRangeText)}</dd></div>`
+            : '',
+        ]
+          .filter(Boolean)
+          .join('');
+
+        const projectLinksHtml =
+          pageData.projects.length > 0
+            ? `<section><h2>Commercial Projects in ${escapeHtmlAttr(pageData.localityName)}</h2><ul>${pageData.projects
+                .map(
+                  (prj) =>
+                    `<li><a href="${escapeHtmlAttr(prj.href)}">${escapeHtmlAttr(prj.officialName)}</a>${prj.developerName ? ` — ${escapeHtmlAttr(prj.developerName)}` : ''}${prj.areaRange ? ` · ${escapeHtmlAttr(prj.areaRange)}` : ''}</li>`
+                )
+                .join('')}</ul></section>`
+            : '';
+
+        const faqsHtml =
+          pageData.faqs.length > 0
+            ? `<section><h2>Frequently Asked Questions</h2>${pageData.faqs
+                .map(
+                  (f) =>
+                    `<details open><summary>${escapeHtmlAttr(f.question)}</summary><p>${escapeHtmlAttr(f.answer)}</p></details>`
+                )
+                .join('')}</section>`
+            : '';
+
+        const nearbyHtml =
+          pageData.nearbyLocalities.length > 0
+            ? `<nav aria-label="Nearby Pune commercial localities">${pageData.nearbyLocalities
+                .map((n) => `<a href="${escapeHtmlAttr(n.href)}">${escapeHtmlAttr(n.name)}</a>`)
+                .join(' · ')}</nav>`
+            : '';
+
+        const rootHtml = [
+          '<main><article>',
+          `<h1>${escapeHtmlAttr(pageData.h1)}</h1>`,
+          `<p>${escapeHtmlAttr(pageData.description)}</p>`,
+          snapshotItems ? `<section><h2>Market Snapshot</h2><dl>${snapshotItems}</dl></section>` : '',
+          projectLinksHtml,
+          faqsHtml,
+          nearbyHtml,
+          '</article></main>',
+        ]
+          .filter(Boolean)
+          .join('');
+
+        return {
+          title: pageData.title,
+          description: pageData.description,
+          imageUrl: `${origin}/assets/aistudio/6959.png_f92cc478.png`,
+          canonicalUrl: pageData.canonicalUrl,
+          httpStatus: 200,
+          noIndex: !pageData.indexable,
+          robots: pageData.robots,
+          rootHtml,
+          type: 'website',
+          structuredData: pageData.jsonLd,
+        };
+      }
+    } catch {
+      // Fall through cleanly
+    }
+  }
   const commercialParsed = parseCommercialPath(pathname);
   if (commercialParsed) {
     try {
