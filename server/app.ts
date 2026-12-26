@@ -7276,8 +7276,20 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         if (!db.isConfigured()) {
           res.status(503).json({ok:false,code:'DATABASE_NOT_CONFIGURED'});return;
         }
-        const [existingProperties, existingBrokers] = await Promise.all([db.listProperties(), db.listBrokerProfiles()]);
+        const [existingProperties, existingBrokers, existingProjects, sheetProjectsPayload] =
+          await Promise.all([
+            db.listProperties(),
+            db.listBrokerProfiles(),
+            db.listProjects(),
+            masterSheet.fetchActiveProjects().catch(() => null),
+          ]);
         const preview = await masterSheet.previewInventorySync(existingProperties, existingBrokers);
+        const { diffProjectsMissingFromSheet } = await import(
+          '../src/utils/projectDuplicateAudit.js'
+        );
+        const missingFromSheetProjects = sheetProjectsPayload
+          ? diffProjectsMissingFromSheet(existingProjects, sheetProjectsPayload.projects)
+          : [];
 
         await db.recordAuditLog({
           actorId: principal.id,
@@ -7290,6 +7302,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             sheetIdSuffix: preview.sheetIdSuffix,
             summary: preview.summary,
             projectsSummary: preview.projectsSummary,
+            missingFromSheetProjectsCount: missingFromSheetProjects.length,
             brokersCount: preview.brokersCount,
             brokersRawCount: preview.brokersRawCount,
             brokersDeduplicatedCount: preview.brokersDeduplicatedCount,
@@ -7299,7 +7312,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         res.json({
           ok: true,
           dryRun: true,
-          preview,
+          preview: {
+            ...preview,
+            missingFromSheetProjects,
+          },
         });
       } catch (err) {
         handleRouteError(res, err);

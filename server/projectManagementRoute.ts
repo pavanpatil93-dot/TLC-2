@@ -24,6 +24,10 @@ import {
   PROJECT_CLASSIFICATION_LABELS,
   type ProjectClassificationLabel,
 } from '../src/utils/projectDirectoryClassifier.js';
+import {
+  buildDuplicateProjectAudit,
+  type ProjectLinkCounts,
+} from '../src/utils/projectDuplicateAudit.js';
 import { isVerifiedPublicAvailable, projectPublicProperty } from './projections.js';
 import {
   buildCanonicalProjectSlug,
@@ -522,6 +526,160 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
   // =========================================================================
   // 2. DUPLICATE COMPARISON & CONTROLLED MERGE PREPARATION
   // =========================================================================
+  adminRouter.get('/duplicates-audit', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!requireApprovalStaff(req, res, deps.isApprovalRole)) return;
+    try {
+      const { projects, properties, centralMedia } = await loadInventoryContext();
+      const linkCounts: Record<string, Partial<ProjectLinkCounts>> = {};
+      for (const prop of properties) {
+        const pid = (prop as { projectId?: string }).projectId;
+        if (!pid) continue;
+        if (!linkCounts[pid]) linkCounts[pid] = {};
+        linkCounts[pid].properties = (linkCounts[pid].properties || 0) + 1;
+      }
+      for (const m of centralMedia) {
+        const pid = m.projectId;
+        if (!pid) continue;
+        if (!linkCounts[pid]) linkCounts[pid] = {};
+        linkCounts[pid].media = (linkCounts[pid].media || 0) + 1;
+      }
+      const report = buildDuplicateProjectAudit(projects, linkCounts);
+      res.json({ ok: true, report });
+    } catch {
+      res.status(503).json({
+        ok: false,
+        code: 'DUPLICATES_AUDIT_UNAVAILABLE',
+        message: 'Could not run duplicate project audit right now.',
+      });
+    }
+  });
+
+  adminRouter.post('/merge-execute', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const principal = requireVerifiedSuperAdmin(req, res);
+    if (!principal) return;
+    const duplicateId = typeof req.body?.duplicateId === 'string' ? req.body.duplicateId.trim() : '';
+    const masterId = typeof req.body?.masterId === 'string' ? req.body.masterId.trim() : '';
+    const reason =
+      typeof req.body?.reason === 'string' && req.body.reason.trim()
+        ? req.body.reason.trim()
+        : `Admin merged duplicate ${duplicateId} into ${masterId}`;
+    if (!duplicateId || !masterId || duplicateId === masterId) {
+      res.status(400).json({
+        ok: false,
+        code: 'INVALID_MERGE_EXECUTE',
+        message: 'Distinct duplicateId and masterId are required.',
+      });
+      return;
+    }
+    try {
+      const { projects, properties, centralMedia } = await loadInventoryContext();
+      const source = findProjectByIdentifier(projects, duplicateId);
+      const target = findProjectByIdentifier(projects, masterId);
+      if (!source || !target) {
+        res.status(404).json({ ok: false, code: 'NOT_FOUND', message: 'Duplicate or master project not found.' });
+        return;
+      }
+      const now = new Date().toISOString();
+      const sourceAliases = Array.isArray((source as { aliases?: unknown }).aliases)
+        ? ((source as { aliases?: string[] }).aliases ?? [])
+        : [];
+      const targetAliases = Array.isArray((target as { aliases?: unknown }).aliases)
+        ? ((target as { aliases?: string[] }).aliases ?? [])
+        : [];
+      const mergedAliases = Array.from(
+        new Set(
+          [...targetAliases, ...sourceAliases, source.officialName, source.alternateName]
+            .filter((v): v is string => typeof v === 'string' && v.trim().length > 0 && v.trim() !== target.officialName.trim())
+        )
+      );
+
+      const updatedMaster = {
+        ...target,
+        aliases: mergedAliases,
+        reraNumber: target.reraNumber?.trim() || source.reraNumber || '',
+        developerName: target.developerName?.trim() || source.developerName || '',
+        locality: target.locality?.trim() || source.locality || '',
+        lastUpdated: now,
+      } as DirectoryProject;
+
+      const archivedDup = {
+        ...source,
+        publicationState: 'Archived' as const,
+        mergedIntoProjectId: target.id,
+        archiveReason: reason.slice(0, 240),
+        archivedAt: now,
+        archivedBy: principal.id,
+        lastUpdated: now,
+      } as DirectoryProject;
+
+      await deps.db.bulkUpsertProjects([updatedMaster, archivedDup]);
+
+      // Re-point linked properties matching duplicate projectId or exact name
+      let propertiesRepointed = 0;
+      const srcNormName = source.officialName.trim().toLowerCase();
+      for (const prop of properties) {
+        const pProjectId = (prop as { projectId?: string }).projectId;
+        const pName = (prop.projectName || '').trim().toLowerCase();
+        if (pProjectId === source.id || (!pProjectId && srcNormName && pName === srcNormName)) {
+          await deps.db.upsertProperty({
+            ...prop,
+            projectId: target.id,
+            projectName: target.officialName,
+            lastUpdated: now,
+          } as PropertyItem);
+          propertiesRepointed += 1;
+        }
+      }
+
+      // Re-point linked central media items
+      let mediaRepointed = 0;
+      for (const media of centralMedia) {
+        if (media.projectId === source.id) {
+          await deps.db.upsertCentralMedia({
+            ...media,
+            projectId: target.id,
+          } as PropertyMediaItem);
+          mediaRepointed += 1;
+        }
+      }
+
+      // Invalidate in-memory egress caches so /projects and ShareIntakeScreen update immediately
+      deps.db.invalidateEgressCache?.('all');
+
+      await recordAudit({
+        projectId: source.id,
+        action: 'archive',
+        actorId: principal.id,
+        actorRole: principal.role,
+        reason,
+        previousState: resolveProjectPublicationState(source),
+        nextState: 'Archived',
+        changedFields: [
+          { field: 'mergedIntoProjectId', before: null, after: target.id },
+          { field: 'propertiesRepointed', before: 0, after: propertiesRepointed },
+          { field: 'mediaRepointed', before: 0, after: mediaRepointed },
+        ],
+        createdAt: now,
+      });
+
+      res.json({
+        ok: true,
+        duplicateId: source.id,
+        masterId: target.id,
+        propertiesRepointed,
+        mediaRepointed,
+      });
+    } catch {
+      res.status(503).json({
+        ok: false,
+        code: 'MERGE_EXECUTE_UNAVAILABLE',
+        message: 'Could not complete merge right now.',
+      });
+    }
+  });
+
   adminRouter.get('/merge-preparations', async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     if (!requireVerifiedSuperAdmin(req, res)) return;
