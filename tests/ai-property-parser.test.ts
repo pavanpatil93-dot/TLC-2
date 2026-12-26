@@ -4,11 +4,17 @@ import path from 'node:path';
 import test from 'node:test';
 import express from 'express';
 import {
+  FLOOR_OPTIONS,
   SQM_TO_SQFT,
   calculateCadAreaFromDimensions,
   calculateGrossYieldPct,
+  computeFileDedupeKey,
   computeParserMissingFields,
+  computePublishGateChecklist,
+  computeUnitLiveMetrics,
   deterministicParsePropertyUpload,
+  emptyUnit,
+  normalizeUnitNumberPreservingFormat,
   parseIndianMoney,
   parseTransposedCostSheetText,
   stripBase64FromResponse,
@@ -378,4 +384,71 @@ test('ShareIntakeScreen wires dynamic missing-field rendering, multi-unit checkl
     'unit.area_basis',
     'contacts_vault',
   ]);
+});
+
+test('UX & data-quality helpers preserve unit number format, include floor options, detect GST/package discrepancies, dedupe files, and compute publish-gate checklist', () => {
+  assert.equal(normalizeUnitNumberPreservingFormat(' 01 '), '01');
+  assert.equal(normalizeUnitNumberPreservingFormat('702-A'), '702-A');
+  assert.ok(FLOOR_OPTIONS.includes('LG'));
+  assert.ok(FLOOR_OPTIONS.includes('UG'));
+  assert.ok(FLOOR_OPTIONS.includes('GF'));
+  assert.ok(FLOOR_OPTIONS.includes('35'));
+  assert.ok(FLOOR_OPTIONS.includes('Whole Building'));
+
+  const unit = emptyUnit();
+  unit.area_sqft = 1000;
+  unit.area_basis = 'carpet';
+  unit.rent_monthly = 100_000;
+  unit.asking_price = 15_000_000;
+  unit.parking_note = 'Inclusive of GST and 1 covered parking';
+  unit.cost_breakdown = {
+    psf: 12_000,
+    agreement_value: 12_000_000,
+    stamp_duty: 840_000,
+    gst: 1_440_000,
+    gst_rate_pct: 12,
+    gst_segment_cue: 'commercial',
+    registration: 30_000,
+    parking_cost: null,
+    parking_note: null,
+    other_charges: null,
+    total_all_inclusive: 15_000_000,
+  };
+  const metrics = computeUnitLiveMetrics(unit);
+  assert.equal(metrics.effectiveAreaSqft, 1000);
+  assert.equal(metrics.equivalentPsf, 15_000);
+  assert.equal(metrics.grossYieldPct, 8);
+  assert.ok(metrics.areaSqmSubtle && metrics.areaSqmSubtle > 90 && metrics.areaSqmSubtle < 95);
+  assert.ok(metrics.discrepancyWarnings.some((w) => /GST cue mismatch/i.test(w)));
+  assert.ok(metrics.discrepancyWarnings.some((w) => /differs from itemized total/i.test(w)));
+
+  const k1 = computeFileDedupeKey({ name: 'Shot_1.PNG', size: 1024, type: 'image/png' });
+  const k2 = computeFileDedupeKey({ name: 'shot_1.png', size: 1024, type: 'image/png' });
+  assert.equal(k1, k2);
+
+  const gate = computePublishGateChecklist({
+    draftMode: 'unit',
+    projectName: 'Omicron Commerz',
+    microMarket: 'Baner',
+    constructionStatus: 'Ready to Move',
+    areaSqft: 1000,
+    areaBasis: 'unknown',
+    priceOrRent: 100_000,
+    hasSource: true,
+  });
+  const basisItem = gate.find((g) => g.key === 'area_basis');
+  assert.equal(basisItem?.ok, false);
+
+  const src = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/screens/ShareIntakeScreen.tsx'),
+    'utf8'
+  );
+  assert.match(src, /data-preleased-grid="true"/);
+  assert.match(src, /data-unit-inline-editor="true"/);
+  assert.match(src, /data-publish-gate-checklist="true"/);
+  assert.match(src, /data-demand-mandate-card="true"/);
+  assert.match(src, /Save to Enquiries \/ Mandates/);
+  assert.match(src, /inputMode="decimal"/);
+  assert.match(src, /type="tel"/);
+  assert.match(src, /data-file-dedupe-notice="true"/);
 });
