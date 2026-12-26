@@ -884,7 +884,7 @@ export async function processQueuedWhatsAppMessage(
     );
     const normalizedParsed: AiPropertyParsePayload = {
       ...extraction.parsed,
-      brand: 'tlc',
+      brand: 'TLC',
       contacts_vault: contactsVault,
     };
 
