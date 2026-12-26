@@ -246,15 +246,163 @@ function sanitizeJsonObject<T>(value: T): T {
   return value;
 }
 
+function stripMarkdownFences(text: string): string {
+  return text
+    .replace(/```(?:json)?\s*/gi, '')
+    .replace(/```/g, '')
+    .trim();
+}
+
+export function extractJsonObjectSlice(rawText: string): string {
+  const cleaned = stripMarkdownFences(rawText);
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start !== -1 && end > start) {
+    return cleaned.slice(start, end + 1);
+  }
+  return cleaned;
+}
+
+/**
+ * Best-effort salvage for JSON truncated mid-array/mid-object (e.g., MAX_TOKENS on 35-unit PDFs).
+ * Recovers complete scalar top-level fields and every complete object inside `"units": [...]`.
+ */
+export function salvageTruncatedJsonObject(rawText: string): Record<string, unknown> | null {
+  if (typeof rawText !== 'string' || !rawText.trim()) return null;
+  const cleaned = stripMarkdownFences(rawText);
+  const rootStart = cleaned.indexOf('{');
+  if (rootStart === -1) return null;
+  const body = cleaned.slice(rootStart);
+
+  // First try direct slice parse in case only trailing prose was cut off
+  const lastBrace = body.lastIndexOf('}');
+  if (lastBrace > 0) {
+    try {
+      const direct = JSON.parse(body.slice(0, lastBrace + 1));
+      if (direct && typeof direct === 'object' && !Array.isArray(direct)) {
+        return sanitizeJsonObject(direct as Record<string, unknown>);
+      }
+    } catch {
+      // Proceed to field-level salvage below
+    }
+  }
+
+  const out: Record<string, unknown> = {};
+  const scalarFields = [
+    'kind',
+    'brand',
+    'phaseOrTower',
+    'projectName',
+    'developerName',
+    'mahareraNumber',
+    'microMarket',
+    'address',
+    'possessionStatus',
+    'possessionDate',
+    'unitSizes',
+    'typicalFloorPlate',
+    'parkingRatio',
+    'powerBackup',
+    'floorHeight',
+    'description',
+  ];
+  for (const field of scalarFields) {
+    const strRe = new RegExp(`"${field}"\\s*:\\s*("(?:\\\\.|[^"\\\\])*")`);
+    const m = body.match(strRe);
+    if (m?.[1]) {
+      try {
+        out[field] = JSON.parse(m[1]);
+      } catch {
+        // skip malformed string
+      }
+      continue;
+    }
+    const nullRe = new RegExp(`"${field}"\\s*:\\s*null\\b`);
+    if (nullRe.test(body)) out[field] = null;
+  }
+
+  const numFields = [
+    'totalTowers',
+    'totalFloors',
+    'totalUnits',
+    'carpetAreaSqft',
+    'loadingPercent',
+    'askingPsf',
+    'askingRent',
+  ];
+  for (const field of numFields) {
+    const m = body.match(new RegExp(`"${field}"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)\\b`));
+    if (m?.[1]) {
+      const num = Number(m[1]);
+      if (Number.isFinite(num)) out[field] = num;
+    } else if (new RegExp(`"${field}"\\s*:\\s*null\\b`).test(body)) {
+      out[field] = null;
+    }
+  }
+
+  // Salvage complete objects inside "units": [ {...}, {...}, <truncated>
+  const unitsKeyMatch = body.match(/"units"\s*:\s*\[/);
+  if (unitsKeyMatch && unitsKeyMatch.index !== undefined) {
+    const unitsStart = unitsKeyMatch.index + unitsKeyMatch[0].length;
+    const salvagedUnits: Record<string, unknown>[] = [];
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let objStart = -1;
+
+    for (let i = unitsStart; i < body.length; i += 1) {
+      const ch = body[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === '\\') {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+        continue;
+      }
+      if (ch === '{') {
+        if (depth === 0) objStart = i;
+        depth += 1;
+      } else if (ch === '}') {
+        if (depth > 0) {
+          depth -= 1;
+          if (depth === 0 && objStart !== -1) {
+            const slice = body.slice(objStart, i + 1);
+            try {
+              const parsedUnit = JSON.parse(slice);
+              if (parsedUnit && typeof parsedUnit === 'object' && !Array.isArray(parsedUnit)) {
+                salvagedUnits.push(sanitizeJsonObject(parsedUnit as Record<string, unknown>));
+              }
+            } catch {
+              // skip incomplete object
+            }
+            objStart = -1;
+          }
+        }
+      } else if (ch === ']' && depth === 0) {
+        break;
+      }
+    }
+
+    if (salvagedUnits.length > 0) {
+      out.units = salvagedUnits;
+    }
+  }
+
+  return Object.keys(out).length > 0 ? sanitizeJsonObject(out) : null;
+}
+
 export function parseStrictJsonObject(rawText: string): Record<string, unknown> {
   if (typeof rawText !== 'string' || !rawText.trim()) {
     throw new AiModuleError('MODEL_OUTPUT_INVALID', 'Model returned an empty response.', 502, false);
   }
-  let candidate = rawText.trim();
-  const fenced = candidate.match(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i);
-  if (fenced?.[1]) {
-    candidate = fenced[1].trim();
-  }
+  const candidate = extractJsonObjectSlice(rawText);
   let parsed: unknown;
   try {
     parsed = JSON.parse(candidate);
