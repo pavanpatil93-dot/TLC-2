@@ -20,6 +20,7 @@ import type { ServerRuntimeConfig } from '../config.js';
 export const DEFAULT_PUBLIC_SITE_URL = 'https://www.theleasingcompany.in';
 export const DEFAULT_GRAPH_API_VERSION = 'v21.0';
 export const DEFAULT_STORAGE_BUCKET = 'tlc-media';
+export const DEFAULT_INTERNAL_TEAM_PHONES: readonly string[] = ['9766880099', '9766080099'];
 
 export type WhatsAppIntakeMessageType = 'text' | 'image' | 'document' | 'unsupported';
 export type WhatsAppIntakeStatus = 'queued' | 'processing' | 'published' | 'needs_review' | 'failed';
@@ -144,6 +145,7 @@ export interface WhatsAppIntakeDeps {
   ) => Promise<PublicAutoPublishResult>;
   verifyToken?: string;
   appSecret?: string;
+  internalTeamPhones?: readonly string[];
   siteUrl?: string;
   logger?: Pick<Console, 'info' | 'warn' | 'error'>;
 }
@@ -155,6 +157,34 @@ export function timingSafeStringEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+export type WhatsAppSignatureFailureReason =
+  | 'app_secret_missing'
+  | 'missing_signature_header'
+  | 'invalid_signature_prefix'
+  | 'invalid_signature_format'
+  | 'signature_mismatch';
+
+export function diagnoseWhatsAppWebhookSignature(
+  rawBody: Buffer,
+  signatureHeader: string | undefined,
+  appSecret: string | undefined
+): { valid: true } | { valid: false; reason: WhatsAppSignatureFailureReason } {
+  const secret = String(appSecret || '').trim();
+  if (!secret) return { valid: false, reason: 'app_secret_missing' };
+  const header = String(signatureHeader || '').trim();
+  if (!header) return { valid: false, reason: 'missing_signature_header' };
+  if (!header.startsWith('sha256=')) return { valid: false, reason: 'invalid_signature_prefix' };
+  const providedHex = header.slice('sha256='.length).trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(providedHex)) {
+    return { valid: false, reason: 'invalid_signature_format' };
+  }
+  const expectedHex = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  if (!timingSafeStringEqual(providedHex, expectedHex)) {
+    return { valid: false, reason: 'signature_mismatch' };
+  }
+  return { valid: true };
+}
+
 /**
  * Verifies Meta Cloud API `X-Hub-Signature-256` HMAC-SHA256 digest against the raw request body.
  */
@@ -163,13 +193,7 @@ export function verifyWhatsAppWebhookSignature(
   signatureHeader: string | undefined,
   appSecret: string | undefined
 ): boolean {
-  const secret = String(appSecret || '').trim();
-  const header = String(signatureHeader || '').trim();
-  if (!secret || !header.startsWith('sha256=')) return false;
-  const providedHex = header.slice('sha256='.length).trim().toLowerCase();
-  if (!/^[0-9a-f]{64}$/.test(providedHex)) return false;
-  const expectedHex = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
-  return timingSafeStringEqual(providedHex, expectedHex);
+  return diagnoseWhatsAppWebhookSignature(rawBody, signatureHeader, appSecret).valid;
 }
 
 /**
@@ -291,6 +315,15 @@ function normalizePhoneDigits(raw: string | null | undefined): string {
   if (digits.length > 10 && digits.startsWith('91')) return digits.slice(-10);
   if (digits.length > 10 && digits.startsWith('0')) return digits.slice(-10);
   return digits;
+}
+
+export function isInternalTeamSender(
+  senderPhone: string | null | undefined,
+  internalTeamPhones: readonly string[] = DEFAULT_INTERNAL_TEAM_PHONES
+): boolean {
+  const normalized = normalizePhoneDigits(senderPhone);
+  if (!normalized || normalized.length < 8) return false;
+  return internalTeamPhones.some((phone) => normalizePhoneDigits(phone) === normalized);
 }
 
 export function mergeSenderPhoneIntoVault(
@@ -695,6 +728,13 @@ export function formatNeedsReviewWhatsAppReply(params: {
   return lines.join('\n');
 }
 
+export function formatInternalTeamConfirmationReply(params?: {
+  queueId?: string;
+}): string {
+  const ref = params?.queueId ? ` Ref: ${params.queueId.slice(0, 8)}` : '';
+  return `Logged to TLC Intake Queue (needs review).${ref}`;
+}
+
 export function evaluateAutoPublishGate(params: {
   parsed: AiPropertyParsePayload;
   extracted: ShareIntakeExtractionResult['extracted'];
@@ -779,6 +819,62 @@ export async function processQueuedWhatsAppMessage(
   );
   const logger = deps.logger ?? console;
   const extractFn = deps.extract ?? extractShareIntakePackage;
+
+  if (isInternalTeamSender(row.sender_phone, deps.internalTeamPhones)) {
+    let mediaSha256: string | null = row.media_sha256;
+    let mediaMime: string | null = row.media_mime;
+    let storagePath: string | null = row.storage_path;
+    const warningNotes: string[] = [];
+
+    if ((row.message_type === 'image' || row.message_type === 'document') && row.media_id) {
+      try {
+        const downloaded = await deps.mediaAdapter.downloadMedia(row.media_id);
+        mediaMime = downloaded.mimeType || mediaMime;
+        mediaSha256 = computeSha256Hex(downloaded.buffer);
+        storagePath = await deps.mediaAdapter.uploadToStorage({
+          sha256: mediaSha256,
+          mimeType: mediaMime || 'application/octet-stream',
+          buffer: downloaded.buffer,
+          waMessageId: row.wa_message_id,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Media archival failed';
+        logger.warn('[wa-intake] internal sender media archival skipped:', msg);
+        warningNotes.push('Attachment could not be archived automatically.');
+      }
+    }
+
+    const contactsVault = mergeSenderPhoneIntoVault([], row.sender_phone);
+    const updated = await deps.queueStore.updateRow(row.id, {
+      status: 'needs_review',
+      media_sha256: mediaSha256,
+      media_mime: mediaMime,
+      storage_path: storagePath,
+      missing_fields: [],
+      discrepancy_notes: warningNotes,
+      contacts_vault: contactsVault,
+      parsed_payload: stripVaultFromPayload({
+        brand: 'TLC',
+        internalTeamSender: true,
+        messageType: row.message_type,
+      }) as Record<string, unknown>,
+      error_reason: null,
+    });
+
+    if (row.sender_phone) {
+      await deps.mediaAdapter
+        .sendWhatsAppReply(
+          row.sender_phone,
+          formatInternalTeamConfirmationReply({ queueId: row.id })
+        )
+        .catch((e) => logger.warn('[wa-intake] internal confirmation reply failed:', e));
+    }
+
+    logger.info(
+      `[wa-intake] worker internal_team status=needs_review type=${row.message_type} mediaStored=${Boolean(storagePath)}`
+    );
+    return updated;
+  }
 
   await deps.queueStore.updateRow(row.id, { status: 'processing', error_reason: null });
 
@@ -1048,13 +1144,18 @@ export function createWhatsAppIntakeRouter(deps: WhatsAppIntakeDeps): Router {
     const challenge = String(req.query['hub.challenge'] ?? '');
 
     if (!verifyToken) {
+      logger.warn('[wa-intake] GET webhook status=503 reason=verify_token_unconfigured');
       res.status(503).json({ error: 'TLC_WHATSAPP_VERIFY_TOKEN is not configured.' });
       return;
     }
     if (mode === 'subscribe' && timingSafeStringEqual(token, verifyToken)) {
+      logger.info('[wa-intake] GET webhook status=200 result=verified');
       res.status(200).type('text/plain').send(challenge);
       return;
     }
+    logger.warn(
+      `[wa-intake] GET webhook status=403 reason=${mode === 'subscribe' ? 'verify_token_mismatch' : 'invalid_mode'}`
+    );
     res.status(403).send('Forbidden');
   });
 
@@ -1065,6 +1166,7 @@ export function createWhatsAppIntakeRouter(deps: WhatsAppIntakeDeps): Router {
     async (req: Request, res: Response) => {
       const appSecret = (deps.appSecret ?? process.env.TLC_WHATSAPP_APP_SECRET ?? '').trim();
       if (!appSecret) {
+        logger.warn('[wa-intake] POST webhook status=503 reason=app_secret_unconfigured');
         res.status(503).json({ error: 'TLC_WHATSAPP_APP_SECRET is not configured.' });
         return;
       }
@@ -1074,7 +1176,11 @@ export function createWhatsAppIntakeRouter(deps: WhatsAppIntakeDeps): Router {
         : Buffer.from(typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {}));
 
       const signature = req.header('X-Hub-Signature-256') || req.header('x-hub-signature-256');
-      if (!verifyWhatsAppWebhookSignature(rawBody, signature, appSecret)) {
+      const sigCheck = diagnoseWhatsAppWebhookSignature(rawBody, signature, appSecret);
+      if (!sigCheck.valid) {
+        logger.warn(
+          `[wa-intake] POST webhook status=401 reason=${sigCheck.reason} bodyBytes=${rawBody.length}`
+        );
         res.status(401).json({ error: 'Invalid X-Hub-Signature-256 signature.' });
         return;
       }
@@ -1083,6 +1189,9 @@ export function createWhatsAppIntakeRouter(deps: WhatsAppIntakeDeps): Router {
       try {
         payload = JSON.parse(rawBody.toString('utf8'));
       } catch {
+        logger.warn(
+          `[wa-intake] POST webhook status=400 reason=malformed_json bodyBytes=${rawBody.length}`
+        );
         res.status(400).json({ error: 'Malformed JSON webhook body.' });
         return;
       }
@@ -1092,16 +1201,28 @@ export function createWhatsAppIntakeRouter(deps: WhatsAppIntakeDeps): Router {
       let ignored = 0;
       const toProcess: WhatsAppIntakeQueueRow[] = [];
 
-      for (const msg of incoming) {
-        const result = await deps.queueStore.enqueueIfAbsent(msg);
-        if (result.inserted) {
-          queued += 1;
-          toProcess.push(result.row);
-        } else {
-          ignored += 1;
+      try {
+        for (const msg of incoming) {
+          const result = await deps.queueStore.enqueueIfAbsent(msg);
+          if (result.inserted) {
+            queued += 1;
+            toProcess.push(result.row);
+          } else {
+            ignored += 1;
+          }
         }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Queue insert failed';
+        logger.error(
+          `[wa-intake] POST webhook status=500 reason=enqueue_error messageCount=${incoming.length} error=${message.slice(0, 200)}`
+        );
+        res.status(500).json({ error: 'Failed to enqueue webhook message.' });
+        return;
       }
 
+      logger.info(
+        `[wa-intake] POST webhook status=200 messageCount=${incoming.length} queued=${queued} ignored=${ignored} bodyBytes=${rawBody.length}`
+      );
       res.setHeader('Cache-Control', 'private, no-store');
       res.status(200).json({ ok: true, queued, ignored });
 

@@ -12,7 +12,10 @@ import {
   type WhatsAppMediaAndMessagingAdapter,
   createInMemoryWhatsAppIntakeQueueStore,
   createWhatsAppIntakeRouter,
+  diagnoseWhatsAppWebhookSignature,
   extractIncomingWhatsAppMessages,
+  formatInternalTeamConfirmationReply,
+  isInternalTeamSender,
   processQueuedWhatsAppMessage,
   stripVaultFromPayload,
   verifyWhatsAppWebhookSignature,
@@ -432,4 +435,185 @@ test('stripVaultFromPayload removes nested vault fields and base64 strings recur
   assert.equal('broker_phone' in cleaned.nested, false);
   assert.equal(cleaned.nested.area, 1200);
   assert.doesNotMatch(JSON.stringify(cleaned), /iVBORw0KGgo|9822044112|9822000111|9822000222/);
+});
+
+test('webhook router logs concise non-sensitive status, counts, and signature failure reasons', async () => {
+  const queueStore = createInMemoryWhatsAppIntakeQueueStore();
+  const { adapter } = makeFakeMediaAdapter();
+  const logs: string[] = [];
+  const logger = {
+    info: (...args: unknown[]) => logs.push(args.join(' ')),
+    warn: (...args: unknown[]) => logs.push(args.join(' ')),
+    error: (...args: unknown[]) => logs.push(args.join(' ')),
+  };
+  const verifyToken = 'tlc-verify-log-secret';
+  const appSecret = 'tlc-app-log-secret';
+
+  const app = express();
+  app.use(
+    createWhatsAppIntakeRouter({
+      queueStore,
+      mediaAdapter: adapter,
+      verifyToken,
+      appSecret,
+      logger,
+      extract: async () => makeCompleteExtraction(),
+    })
+  );
+
+  assert.equal(
+    diagnoseWhatsAppWebhookSignature(Buffer.from('{}'), undefined, appSecret).valid
+      ? 'ok'
+      : (diagnoseWhatsAppWebhookSignature(Buffer.from('{}'), undefined, appSecret) as { reason: string }).reason,
+    'missing_signature_header'
+  );
+  assert.equal(
+    (diagnoseWhatsAppWebhookSignature(Buffer.from('{}'), 'md5=abc', appSecret) as { reason: string }).reason,
+    'invalid_signature_prefix'
+  );
+  assert.equal(
+    (diagnoseWhatsAppWebhookSignature(Buffer.from('{}'), 'sha256=not-hex', appSecret) as { reason: string }).reason,
+    'invalid_signature_format'
+  );
+
+  await withServer(app, async (baseUrl) => {
+    await fetch(
+      `${baseUrl}/api/webhooks/whatsapp-intake?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=1`
+    );
+
+    const payload = JSON.stringify({
+      object: 'whatsapp_business_account',
+      entry: [
+        {
+          changes: [
+            {
+              field: 'messages',
+              value: {
+                messages: [
+                  {
+                    id: 'wamid.log1',
+                    from: '919766080099',
+                    type: 'text',
+                    text: { body: 'Sensitive internal note 9763460613' },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    await fetch(`${baseUrl}/api/webhooks/whatsapp-intake`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': 'sha256=' + 'a'.repeat(64) },
+      body: payload,
+    });
+
+    const sig = signBody(payload, appSecret);
+    await fetch(`${baseUrl}/api/webhooks/whatsapp-intake`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': sig },
+      body: payload,
+    });
+    await fetch(`${baseUrl}/api/webhooks/whatsapp-intake`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': sig },
+      body: payload,
+    });
+  });
+
+  const joined = logs.join('\n');
+  assert.match(joined, /GET webhook status=403 reason=verify_token_mismatch/);
+  assert.match(joined, /POST webhook status=401 reason=signature_mismatch/);
+  assert.match(joined, /POST webhook status=200 messageCount=1 queued=1 ignored=0/);
+  assert.match(joined, /POST webhook status=200 messageCount=1 queued=0 ignored=1/);
+  // Never log secrets, phones, or message content
+  assert.doesNotMatch(joined, /tlc-verify-log-secret|tlc-app-log-secret|9766080099|9763460613|Sensitive internal/);
+});
+
+test('internal team senders (9766880099, 9766080099) log to needs_review with short confirmation reply only', async () => {
+  assert.equal(isInternalTeamSender('9766880099'), true);
+  assert.equal(isInternalTeamSender('+91 97660 80099'), true);
+  assert.equal(isInternalTeamSender('919766080099'), true);
+  assert.equal(isInternalTeamSender('09766880099'), true);
+  assert.equal(isInternalTeamSender('919822000111'), false);
+
+  const queueStore = createInMemoryWhatsAppIntakeQueueStore();
+  const { adapter, replies, uploads } = makeFakeMediaAdapter();
+  let extractCalled = false;
+  let publishCalled = false;
+
+  const textMsg = await queueStore.enqueueIfAbsent({
+    wa_message_id: 'wamid.team1',
+    sender_phone: '919766080099',
+    message_type: 'text',
+    raw_text: 'Gera Imperium Alpha, Kharadi, 1200 sq ft office, rent 1.1L/mo',
+    media_id: null,
+    media_mime: null,
+  });
+
+  const docMsg = await queueStore.enqueueIfAbsent({
+    wa_message_id: 'wamid.team2',
+    sender_phone: '9766880099',
+    message_type: 'document',
+    raw_text: 'SBH3 Baner Showroom Print.pdf',
+    media_id: 'media-team-pdf',
+    media_mime: 'application/pdf',
+  });
+
+  const deps = {
+    queueStore,
+    mediaAdapter: adapter,
+    extract: async () => {
+      extractCalled = true;
+      return makeCompleteExtraction();
+    },
+    publishListing: async () => {
+      publishCalled = true;
+      return { projectId: 'p', unitId: 'u', slug: 's' };
+    },
+  };
+
+  const resText = await processQueuedWhatsAppMessage(textMsg.row, deps);
+  const resDoc = await processQueuedWhatsAppMessage(docMsg.row, deps);
+
+  assert.equal(extractCalled, false);
+  assert.equal(publishCalled, false);
+  assert.equal(resText?.status, 'needs_review');
+  assert.equal(resDoc?.status, 'needs_review');
+  assert.equal(uploads.length, 1, 'Expected internal document attachment to be archived');
+  assert.equal(resText?.parsed_payload?.internalTeamSender, true);
+  assert.equal('sender_phone' in (resText?.parsed_payload ?? {}), false);
+  assert.equal(resText?.contacts_vault[0]?.phone, '9766080099');
+  assert.equal(resDoc?.contacts_vault[0]?.phone, '9766880099');
+
+  assert.equal(replies.length, 2);
+  for (const r of replies) {
+    assert.equal(r.body, formatInternalTeamConfirmationReply({ queueId: r.to === '919766080099' ? textMsg.row.id : docMsg.row.id }));
+    assert.doesNotMatch(r.body, /\?|Missing:|Flagged:|Review Link:/i);
+  }
+
+  // Also ensure media download failure still logs internal message cleanly as needs_review
+  const failingMediaAdapter: WhatsAppMediaAndMessagingAdapter = {
+    ...adapter,
+    async downloadMedia() {
+      throw new Error('Missing token');
+    },
+  };
+  const failDocMsg = await queueStore.enqueueIfAbsent({
+    wa_message_id: 'wamid.team3',
+    sender_phone: '919766080099',
+    message_type: 'document',
+    raw_text: 'Flyer',
+    media_id: 'media-missing',
+    media_mime: 'application/pdf',
+  });
+  const resFailDoc = await processQueuedWhatsAppMessage(failDocMsg.row, {
+    ...deps,
+    mediaAdapter: failingMediaAdapter,
+  });
+  assert.equal(resFailDoc?.status, 'needs_review');
+  assert.equal(resFailDoc?.error_reason, null);
+  assert.ok(resFailDoc?.discrepancy_notes.length === 1);
 });
