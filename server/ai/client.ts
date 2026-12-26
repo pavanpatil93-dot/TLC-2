@@ -3,7 +3,7 @@ import {
   type GeminiRuntimeConfig,
   loadGeminiConfig,
 } from './config.js';
-import { parseStrictJsonObject } from './security.js';
+import { parseStrictJsonObject, salvageTruncatedJsonObject } from './security.js';
 import { AiModuleError } from './types.js';
 
 export type GeminiContentPart =
@@ -25,6 +25,7 @@ export interface GeminiInteractionRequest {
   generation_config?: {
     thinking_level?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
     max_output_tokens?: number;
+    response_mime_type?: 'application/json';
   };
   store?: boolean;
 }
@@ -32,6 +33,8 @@ export interface GeminiInteractionRequest {
 export interface GeminiInteractionResponse {
   id?: string;
   output_text?: string;
+  finish_reason?: string;
+  finishReason?: string;
 }
 
 export interface GeminiInteractionsClient {
@@ -136,12 +139,15 @@ export interface InvokeGeminiJsonOptions {
   config?: GeminiRuntimeConfig;
   clientOverride?: GeminiInteractionsClient;
   timeoutMs?: number;
+  allowTruncatedRecovery?: boolean;
 }
 
 export interface InvokeGeminiJsonResult<T extends Record<string, unknown> = Record<string, unknown>> {
   data: T;
   model: string;
   interactionId?: string;
+  finishReason?: string;
+  truncated?: boolean;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -187,14 +193,11 @@ export async function invokeGeminiStructuredJson<
           mime_type: 'application/json',
           schema: options.schema,
         },
-        ...(thinkingLevel || options.maxOutputTokens
-          ? {
-              generation_config: {
-                ...(thinkingLevel ? { thinking_level: thinkingLevel } : {}),
-                ...(options.maxOutputTokens ? { max_output_tokens: options.maxOutputTokens } : {}),
-              },
-            }
-          : {}),
+        generation_config: {
+          response_mime_type: 'application/json',
+          ...(thinkingLevel ? { thinking_level: thinkingLevel } : {}),
+          ...(options.maxOutputTokens ? { max_output_tokens: options.maxOutputTokens } : {}),
+        },
         store: false,
       };
 
@@ -210,12 +213,56 @@ export async function invokeGeminiStructuredJson<
       });
 
       const response = await Promise.race([callPromise, timeoutPromise]);
-      const parsed = parseStrictJsonObject(response?.output_text ?? '');
-      return {
-        data: parsed as T,
-        model: config.model,
-        interactionId: response?.id,
-      };
+      const rawText = response?.output_text ?? '';
+      const finishReason = response?.finish_reason ?? response?.finishReason;
+      const hitMaxTokens = finishReason === 'MAX_TOKENS';
+
+      if (!hitMaxTokens) {
+        try {
+          const parsed = parseStrictJsonObject(rawText);
+          return {
+            data: parsed as T,
+            model: config.model,
+            interactionId: response?.id,
+            finishReason,
+            truncated: false,
+          };
+        } catch (parseErr) {
+          if (options.allowTruncatedRecovery) {
+            const salvaged = salvageTruncatedJsonObject(rawText);
+            if (salvaged) {
+              return {
+                data: salvaged as T,
+                model: config.model,
+                interactionId: response?.id,
+                finishReason,
+                truncated: true,
+              };
+            }
+          }
+          throw parseErr;
+        }
+      }
+
+      // Response hit MAX_TOKENS: attempt clean salvage if recovery is enabled
+      if (options.allowTruncatedRecovery) {
+        const salvaged = salvageTruncatedJsonObject(rawText);
+        if (salvaged) {
+          return {
+            data: salvaged as T,
+            model: config.model,
+            interactionId: response?.id,
+            finishReason,
+            truncated: true,
+          };
+        }
+      }
+      throw new AiModuleError(
+        'MODEL_OUTPUT_INVALID',
+        'Model output was truncated at MAX_TOKENS before JSON completed.',
+        502,
+        false
+      );
     } catch (err) {
       const classified = classifyUpstreamError(err);
       lastError = classified;

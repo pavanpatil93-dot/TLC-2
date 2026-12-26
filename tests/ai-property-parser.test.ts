@@ -452,3 +452,124 @@ test('UX & data-quality helpers preserve unit number format, include floor optio
   assert.match(src, /type="tel"/);
   assert.match(src, /data-file-dedupe-notice="true"/);
 });
+
+test('extractShareIntakePackage handles markdown-fenced JSON with stray prose and sends max_output_tokens=8192 + response_mime_type=application/json', async () => {
+  let capturedMaxTokens: number | undefined;
+  let capturedMime: string | undefined;
+  const fencedClient: GeminiInteractionsClient = {
+    interactions: {
+      create: async (req) => {
+        capturedMaxTokens = req.generation_config?.max_output_tokens;
+        capturedMime = req.generation_config?.response_mime_type;
+        return {
+          output_text:
+            'Here is the extracted listing:\n```json\n{"kind":"floor_plan","brand":"tlc","projectName":"PKC Shops","developerName":"PKC Group","mahareraNumber":null,"microMarket":"Viman Nagar","address":null,"totalTowers":1,"totalFloors":3,"totalUnits":35,"possessionStatus":null,"possessionDate":null,"unitSizes":"300 - 1,200 sq.ft.","typicalFloorPlate":null,"carpetAreaSqft":null,"loadingPercent":null,"parkingRatio":null,"powerBackup":null,"floorHeight":null,"askingPsf":null,"askingRent":null,"amenities":[],"highlights":[],"description":"35 shops listed on ground floor plan.","units":[]}\n```\nHope this helps!',
+        };
+      },
+    },
+  };
+
+  const result = await extractShareIntakePackage({
+    text: 'PKC SHOPS FLOOR PLAN Viman Nagar',
+    clientOverride: fencedClient,
+  });
+
+  assert.equal(capturedMaxTokens, 8192);
+  assert.equal(capturedMime, 'application/json');
+  assert.equal(result.usedAi, true);
+  assert.equal(result.extracted.projectName, 'PKC Shops');
+  assert.equal(result.extracted.totalUnits, 35);
+  assert.equal(result.parsed.kind, 'floor_plan');
+});
+
+test('extractShareIntakePackage salvages complete project metadata and units when Gemini hits MAX_TOKENS mid-array', async () => {
+  const truncatedUnits = Array.from({ length: 4 }, (_, i) => ({
+    unit_number: `S-${i + 1}`,
+    floor: 'Ground Floor',
+    label: `Shop ${i + 1}`,
+    asset_type: 'Retail / Shop',
+    transaction_type: 'sale',
+    area_sqft: 450 + i * 25,
+    area_basis: 'carpet',
+    carpet_sqft: 450 + i * 25,
+  }))
+    .map((u) => JSON.stringify(u))
+    .join(',');
+
+  // Simulate MAX_TOKENS cutting off mid-way through Shop 5 of 35
+  const truncatedJson = `{"kind":"floor_plan","brand":"tlc","projectName":"PKC SHOPS FLOOR PLAN","microMarket":"Viman Nagar","totalUnits":35,"units":[${truncatedUnits},{"unit_number":"S-5","floor":"Gro`;
+
+  const truncatedClient: GeminiInteractionsClient = {
+    interactions: {
+      create: async () => ({
+        finish_reason: 'MAX_TOKENS',
+        output_text: truncatedJson,
+      }),
+    },
+  };
+
+  const result = await extractShareIntakePackage({
+    text: 'PKC SHOPS FLOOR PLAN Viman Nagar',
+    clientOverride: truncatedClient,
+  });
+
+  assert.equal(result.usedAi, true);
+  assert.equal(result.extracted.projectName, 'PKC SHOPS FLOOR PLAN');
+  assert.equal(result.extracted.microMarket, 'Viman Nagar');
+  assert.equal(result.extracted.totalUnits, 35);
+  assert.equal(result.parsed.units.length, 4);
+  assert.equal(result.parsed.units[0].unit_number, 'S-1');
+  assert.ok(
+    result.warnings.some((w) => /partial\/summary extraction shown/i.test(w)),
+    'Expected partial/summary extraction warning'
+  );
+});
+
+test('extractShareIntakePackage retries once in summary mode and falls back cleanly without throwing on unparseable output', async () => {
+  let calls = 0;
+  const retrySuccessClient: GeminiInteractionsClient = {
+    interactions: {
+      create: async () => {
+        calls += 1;
+        if (calls === 1) {
+          return { output_text: 'NOT JSON AT ALL — SORRY!' };
+        }
+        return {
+          output_text: JSON.stringify({
+            kind: 'floor_plan',
+            brand: 'tlc',
+            projectName: 'PKC Plaza',
+            microMarket: 'Viman Nagar',
+            totalUnits: 35,
+            unitSizes: '350 - 900 sq.ft.',
+            description: '35 shops across ground and first floor.',
+          }),
+        };
+      },
+    },
+  };
+
+  const retried = await extractShareIntakePackage({
+    text: 'PKC Plaza Viman Nagar',
+    clientOverride: retrySuccessClient,
+  });
+  assert.equal(calls, 2);
+  assert.equal(retried.usedAi, true);
+  assert.equal(retried.extracted.projectName, 'PKC Plaza');
+  assert.equal(retried.extracted.totalUnits, 35);
+  assert.ok(retried.warnings.some((w) => /partial\/summary extraction shown/i.test(w)));
+
+  // Even when both calls return garbage, never throw "Model output was not valid JSON."
+  const alwaysBrokenClient: GeminiInteractionsClient = {
+    interactions: {
+      create: async () => ({ output_text: '<<<invalid>>>' }),
+    },
+  };
+  const fallback = await extractShareIntakePackage({
+    text: 'PKC Shops\nViman Nagar\n35 shops',
+    clientOverride: alwaysBrokenClient,
+  });
+  assert.equal(fallback.usedAi, false);
+  assert.equal(fallback.extracted.microMarket, 'Viman Nagar');
+  assert.ok(fallback.warnings.some((w) => /partial\/summary extraction shown/i.test(w)));
+});
