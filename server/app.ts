@@ -889,14 +889,22 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   );
 
+  let adminDashboardSummaryCache: { expiresAt: number; payload: Record<string, unknown> } | null = null;
+
   app.get(
     '/api/admin/dashboard-summary',
     requirePermission(
       (p) => p.tokenVerified === true && p.status === 'Active' && isStaffRole(p.role),
       'Admin operations dashboard summary is restricted to authorized active TLC staff.'
     ),
-    async (_req, res) => {
+    async (req, res) => {
       try {
+        const bypassCache = req.query.fresh === '1' || process.env.NODE_ENV === 'test';
+        if (!bypassCache && adminDashboardSummaryCache && adminDashboardSummaryCache.expiresAt > Date.now()) {
+          res.setHeader('Cache-Control', 'private, max-age=30, stale-while-revalidate=60');
+          res.json(adminDashboardSummaryCache.payload);
+          return;
+        }
         const [stats, syncMeta] = await Promise.all([
           db.getAdminDashboardStats(),
           db.getLatestMasterSheetSync(),
@@ -932,6 +940,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           allDevClaimsForPending,
           allNewProjReqsForPending,
           allSourcingIntakesForPending,
+          waQueueRows,
         ] = await Promise.all([
           typeof publicDb.listProperties === 'function'
             ? publicDb.listProperties()
@@ -945,6 +954,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           listAllDeveloperClaimsRef ? listAllDeveloperClaimsRef().catch(() => []) : Promise.resolve([]),
           portalGovernance.listNewProjectRequests().catch(() => []),
           listAllSourcingIntakesRef ? listAllSourcingIntakesRef().catch(() => []) : Promise.resolve([]),
+          waIntakeQueueStore.listRecent(50).catch(() => []),
         ]);
 
         const pendingBrokerVerifications = allBrokersForPending.filter(
@@ -981,6 +991,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           allCentralMediaForPending.filter(
             (m) => m.approvalStatus === 'Pending Review' || (!m.approvedForPublic && m.approvalStatus !== 'Rejected'),
           ).length + pendingUnitMedia;
+        const pendingWhatsappIntake = waQueueRows.filter(
+          (row) => row.status === 'needs_review' || row.status === 'queued' || row.status === 'processing',
+        ).length;
         const totalPendingApprovals =
           (stats.accountsPendingApproval || 0) +
           pendingBrokerVerifications +
@@ -988,9 +1001,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           pendingDeveloperProposals +
           pendingNewProjectRequests +
           pendingPropertyApprovals +
-          pendingMediaApprovals;
+          pendingMediaApprovals +
+          pendingWhatsappIntake;
 
-        res.json({
+        const payload = {
           ok: true,
           stats: {
             ...stats,
@@ -1004,11 +1018,15 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             pendingNewProjectRequests,
             pendingPropertyApprovals,
             pendingMediaApprovals,
+            pendingWhatsappIntake,
             totalPendingApprovals,
           },
           projectsSource: liveProjects.source,
           masterSheetSync: syncMeta,
-        });
+        };
+        adminDashboardSummaryCache = { expiresAt: Date.now() + 30_000, payload };
+        res.setHeader('Cache-Control', 'private, max-age=30, stale-while-revalidate=60');
+        res.json(payload);
       } catch (err) {
         handleRouteError(res, err);
       }

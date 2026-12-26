@@ -934,6 +934,7 @@ export type AppRoute =
   | 'pune-intel'
   | 'brokerage-calc'
   | 'daily-ops'
+  | 'share-intake'
   | 'settings';
 
 export type CpCommissionType = 'SALE_PERCENT' | 'LEASE_MONTHS' | 'HYBRID';

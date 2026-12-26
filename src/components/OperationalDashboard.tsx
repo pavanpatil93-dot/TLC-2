@@ -38,7 +38,7 @@ function Metric({label,value}:{label:string;value:number|null}){
   </div>;
 }
 function ActionList({actions,onOpenAction}:{actions:Action[];onOpenAction?:OpenAction}){
-  const [limit,setLimit]=useState(20);
+  const [limit,setLimit]=useState(10);
   const focusIndex=useRef<number|null>(null);
   const list=useRef<HTMLOListElement>(null);
   useLayoutEffect(()=>{
@@ -65,7 +65,7 @@ function ActionList({actions,onOpenAction}:{actions:Action[];onOpenAction?:OpenA
           onClick={()=>onOpenAction(a.category,a.recordId)}>Open action<span className="sr-only">: {reasonLabels[a.reason]}</span></button>}
       </li>)}
     </ol>
-    {limit<actions.length&&<button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium dark:border-slate-600" onClick={()=>{focusIndex.current=limit;setLimit(n=>n+20);}}>Show more actions</button>}
+    {limit<actions.length&&<button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium dark:border-slate-600" onClick={()=>{focusIndex.current=limit;setLimit(n=>n+10);}}>Load more ({formatCount(actions.length - limit)} remaining)</button>}
   </div>;
 }
 function ReportView({report,onOpenAction}:{report:OperationalReport;onOpenAction?:OpenAction}){
@@ -116,7 +116,16 @@ export function OperationalDashboardView({load,onRefresh,onOpenAction}:{load:Vie
       {onRefresh&&<button type="button" disabled={load.state==='loading'} onClick={onRefresh}
         className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium disabled:opacity-50 focus-visible:outline focus-visible:outline-2 dark:border-slate-600">Refresh</button>}
     </div>
-    {load.state==='loading'?<p role="status" className="mt-5 text-sm">Loading operational data…</p>:
+    {load.state==='loading'?(
+      <div role="status" aria-label="Loading operational data" className="mt-5 space-y-3">
+        <div className="grid grid-cols-1 gap-2 min-[380px]:grid-cols-2 lg:grid-cols-3">
+          {[0,1,2].map(i=><div key={i} className="h-20 rounded-xl bg-slate-100 dark:bg-slate-800 animate-pulse"/>)}
+        </div>
+        <div className="space-y-2">
+          {[0,1,2].map(i=><div key={i} className="h-14 rounded-xl bg-slate-100 dark:bg-slate-800 animate-pulse"/>)}
+        </div>
+      </div>
+    ):
       load.state==='ready'?<ReportView report={load.report} onOpenAction={onOpenAction}/>:
       <p role="alert" className="mt-5 text-sm">{load.state==='denied'?'Operational access unavailable for this session. Sign in with an authorized account.':
         load.state==='unavailable'?'Operational sources unavailable. Refresh after source connectivity is restored.':

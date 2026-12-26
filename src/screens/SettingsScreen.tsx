@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, CheckCircle2, Download, FileQuestion, LogOut, RefreshCw, ShieldCheck, UserCheck } from 'lucide-react';
-import { AccountStatus, UserRole } from '../types/tlc';
+import { Bell, CheckCircle2, Database, Download, Eye, FileQuestion, LogOut, RefreshCw, ShieldCheck, UserCheck } from 'lucide-react';
+import { AccountStatus, AvailabilityStatus, UserRole } from '../types/tlc';
 import { AdminManagedUserRecord, apiRequest, tlcApi } from '../lib/apiClient';
 import { AdminDeveloperSalesApprovalsPanel } from '../components/AdminDeveloperSalesApprovalsPanel';
+import { SuperAdminReconciliationCard } from '../components/SuperAdminReconciliationCard';
 import { useTlcStore } from '../store/useTlcStore';
 import { canApprovePublish, canRevealConfidentialPhones, canSubmitUpload, isInternalStaffRole } from '../utils/permissions';
 
@@ -24,6 +25,9 @@ export const SettingsScreen: React.FC = () => {
     settings, updateSettings, activeAccount, isAuthenticated, isStaffSession, canRevealPhones,
     updateAccountStatus, updateAccountRole, exportInventoryCsv, properties, leads,
     inventoryLoadError, adminSummary, refreshLiveWorkspace, signOut, notify, setRoute, updateOwnProfile,
+    dryRunPreview, runMasterSheetDryRun,
+    sourceMissingProperties, loadSourceMissingProperties, reconfirmSourceMissingProperty,
+    incompleteInventory, loadIncompleteInventory, dismissIncompleteProperty,
   } = useTlcStore();
 
   const isStaff = isInternalStaffRole(activeAccount.role);
@@ -31,6 +35,17 @@ export const SettingsScreen: React.FC = () => {
   const canManage = canChangeAccess(activeAccount.role, activeAccount.status, isAuthenticated);
   const canReadDirectory = isAuthenticated && isStaffSession && activeAccount.status === 'Active' && canApprovePublish(activeAccount.role);
   const canSetPhonePreference = isAuthenticated && activeAccount.status === 'Active' && canRevealConfidentialPhones(activeAccount.role, true);
+  const [adminTab, setAdminTab] = useState<'access' | 'workspace' | 'data-sync'>(() => {
+    if (typeof window === 'undefined') return 'access';
+    const hint = window.sessionStorage.getItem('tlc_settings_tab');
+    if (hint === 'data-sync' || hint === 'workspace' || hint === 'access') {
+      window.sessionStorage.removeItem('tlc_settings_tab');
+      return hint;
+    }
+    return 'access';
+  });
+  const [dryRunLoading, setDryRunLoading] = useState(false);
+  const [syncBusyId, setSyncBusyId] = useState<string | null>(null);
 
   // Self-profile editing (Broker, Developer, Owner, Client, Staff)
   const [profileName, setProfileName] = useState(activeAccount.name || '');
@@ -138,7 +153,7 @@ export const SettingsScreen: React.FC = () => {
     let active = true;
     setDirectory(null);
     setDirectoryError(null);
-    if (canReadDirectory) {
+    if (canReadDirectory && adminTab === 'access') {
       void apiRequest<{ ok: boolean; count: number; users: AdminManagedUserRecord[] }>('/api/admin/users', { cache: 'no-store' }).then(res => {
         if (!active) return;
         if (res.ok && Array.isArray(res.data?.users)) {
@@ -151,7 +166,13 @@ export const SettingsScreen: React.FC = () => {
       });
     }
     return () => { active = false; };
-  }, [activeAccount.id, canReadDirectory, reload]);
+  }, [activeAccount.id, canReadDirectory, adminTab, reload]);
+
+  useEffect(() => {
+    if (!showStaffControls || adminTab !== 'data-sync' || !canManage) return;
+    void loadSourceMissingProperties();
+    void loadIncompleteInventory();
+  }, [showStaffControls, adminTab, canManage]);
 
   const rows = canReadDirectory && directory?.accountId === activeAccount.id ? directory.rows : null;
   const error = directoryError?.accountId === activeAccount.id ? directoryError.message : null;
@@ -396,103 +417,268 @@ export const SettingsScreen: React.FC = () => {
   }
 
   // Staff / Super Admin Workspace Controls & User Verification Directory
+  const lastSyncMeta = adminSummary?.masterSheetSync;
+  const lastSyncSummary = (lastSyncMeta?.lastSyncSummary || null) as Record<string, unknown> | null;
+  const handleRunDryRun = async () => {
+    setDryRunLoading(true);
+    try {
+      await runMasterSheetDryRun();
+    } finally {
+      setDryRunLoading(false);
+    }
+  };
+  const handleReconfirm = async (id: string, action: 'publish' | 'reverification' | 'closed' | 'archive', availabilityStatus?: AvailabilityStatus) => {
+    setSyncBusyId(id);
+    try {
+      await reconfirmSourceMissingProperty(id, { action, availabilityStatus });
+    } finally {
+      setSyncBusyId(null);
+    }
+  };
+
   return (
-    <div className="space-y-5 max-w-5xl">
-      <div><h2 className="text-xl font-bold">Workspace controls</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Current access, account verification &amp; administration, and operational readiness</p></div>
-      <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3 text-xs">
-        <h3 className="flex items-center gap-2 text-base font-semibold"><ShieldCheck className="w-4 h-4" /> Current session permissions</h3>
-        <p>{activeAccount.name} · {activeAccount.role} · {activeAccount.status}</p>
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          {([
-            ['Staff workspace', isAuthenticated && isStaffSession && activeAccount.status === 'Active'],
-            ['Account access updates', Boolean(canEdit)],
-            ['Listing approval controls', isAuthenticated && activeAccount.status === 'Active' && canApprovePublish(activeAccount.role)],
-            ['Property submission controls', isAuthenticated && canSubmitUpload(activeAccount.role, activeAccount.status)],
-            ['Confidential phone display', isAuthenticated && activeAccount.status === 'Active' && canRevealPhones],
-            ['Internal staff role', isInternalStaffRole(activeAccount.role)],
-          ] as const).map(([label, allowed]) => <div key={label} className="rounded-lg bg-[#F4F2EE] dark:bg-[#20272C] p-3"><p>{label}</p><p className="mt-1 font-semibold">{allowed ? 'Available' : 'Not available'}</p></div>)}
-        </div>
-      </section>
-      <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3 text-xs">
-        <h3 className="text-base font-semibold">Workspace preferences</h3>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <label className="space-y-1"><span>Commercial division name</span><input type="text" disabled={!canManage} value={settings.companyNameCommercial} onChange={e => updateSettings({ companyNameCommercial: e.target.value })} className={inputClass} /></label>
-          <label className="space-y-1"><span>Verification validity window (days)</span><div className="flex gap-2"><input type="number" inputMode="numeric" min="15" max="180" step="1" disabled={!canManage} value={verificationDays} onChange={e => setVerificationDays(e.target.value)} className={inputClass} /><button type="button" disabled={!canManage || !daysValid} onClick={() => updateSettings({ verificationValidityDays: Number(verificationDays) })} className={actionClass}>Apply</button></div></label>
-          <label className="flex min-h-11 items-center gap-2"><input type="checkbox" disabled={!canSetPhonePreference} checked={canSetPhonePreference && settings.revealConfidentialPhones} onChange={e => updateSettings({ revealConfidentialPhones: e.target.checked })} className="accent-[#E96932]" /> Show full contacts where already permitted</label>
-        </div>
-      </section>
-      {canManage && (
-        <AdminDeveloperSalesApprovalsPanel
-          onApprovalsUpdated={() => {
-            setDirectory(null);
-            setReload((n) => n + 1);
-          }}
-        />
+    <div className="space-y-4 max-w-5xl">
+      <div>
+        <h2 className="text-xl font-bold">Administration</h2>
+        <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+          Access &amp; user approvals, workspace preferences, and Master Sheet data sync
+        </p>
+      </div>
+
+      <nav aria-label="Administration sections" className="flex flex-wrap gap-1.5 border-b border-[#E6E3DD] dark:border-[#272E34] pb-2">
+        {(
+          [
+            ['access', 'Access & Users'],
+            ['workspace', 'Workspace'],
+            ...(canManage ? ([['data-sync', 'Data Sync']] as const) : []),
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={adminTab === id}
+            onClick={() => setAdminTab(id)}
+            className={
+              'min-h-10 rounded-lg px-3.5 text-xs font-semibold transition-colors ' +
+              (adminTab === id
+                ? 'bg-[#202629] text-white dark:bg-[#F5F5F2] dark:text-[#121619]'
+                : 'text-[#646D72] dark:text-[#B4BDC2] hover:bg-[#F4F2EE] dark:hover:bg-[#252C32]')
+            }
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+
+      {adminTab === 'workspace' && (
+        <>
+          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3 text-xs">
+            <h3 className="flex items-center gap-2 text-base font-semibold"><ShieldCheck className="w-4 h-4" /> Current session permissions</h3>
+            <p>{activeAccount.name} · {activeAccount.role} · {activeAccount.status}</p>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {([
+                ['Staff workspace', isAuthenticated && isStaffSession && activeAccount.status === 'Active'],
+                ['Account access updates', Boolean(canEdit)],
+                ['Listing approval controls', isAuthenticated && activeAccount.status === 'Active' && canApprovePublish(activeAccount.role)],
+                ['Property submission controls', isAuthenticated && canSubmitUpload(activeAccount.role, activeAccount.status)],
+                ['Confidential phone display', isAuthenticated && activeAccount.status === 'Active' && canRevealPhones],
+                ['Internal staff role', isInternalStaffRole(activeAccount.role)],
+              ] as const).map(([label, allowed]) => <div key={label} className="rounded-lg bg-[#F4F2EE] dark:bg-[#20272C] p-3"><p>{label}</p><p className="mt-1 font-semibold">{allowed ? 'Available' : 'Not available'}</p></div>)}
+            </div>
+          </section>
+          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3 text-xs">
+            <h3 className="text-base font-semibold">Workspace preferences</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="space-y-1"><span>Commercial division name</span><input type="text" disabled={!canManage} value={settings.companyNameCommercial} onChange={e => updateSettings({ companyNameCommercial: e.target.value })} className={inputClass} /></label>
+              <label className="space-y-1"><span>Verification validity window (days)</span><div className="flex gap-2"><input type="number" inputMode="numeric" min="15" max="180" step="1" disabled={!canManage} value={verificationDays} onChange={e => setVerificationDays(e.target.value)} className={inputClass} /><button type="button" disabled={!canManage || !daysValid} onClick={() => updateSettings({ verificationValidityDays: Number(verificationDays) })} className={actionClass}>Apply</button></div></label>
+              <label className="flex min-h-11 items-center gap-2"><input type="checkbox" disabled={!canSetPhonePreference} checked={canSetPhonePreference && settings.revealConfidentialPhones} onChange={e => updateSettings({ revealConfidentialPhones: e.target.checked })} className="accent-[#E96932]" /> Show full contacts where already permitted</label>
+            </div>
+          </section>
+          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-base font-semibold">Operational readiness</h3><button type="button" disabled={refreshing || busy} onClick={() => void refreshWorkspace()} className={actionClass}><RefreshCw className="w-4 h-4" />{refreshing ? 'Refreshing…' : 'Refresh workspace'}</button></div>
+            <p>Inventory refresh: {inventoryLoadError ? 'Unavailable; displayed counts may be stale' : 'No inventory error reported'}</p>
+            <p>Loaded commercial properties: {properties.length} · Loaded workspace leads: {leads.length}</p>
+            <p>Server summary: {adminSummary ? 'Loaded' : 'Not available'} · Last reported sync: {adminSummary?.masterSheetSync?.lastSyncAt || 'Not recorded'} · Sync status: {adminSummary?.masterSheetSync?.lastSyncStatus || 'Not recorded'}</p>
+            {canEdit && <button type="button" disabled={!!inventoryLoadError || busy} onClick={() => { if (window.confirm('Export the loaded inventory? This file may contain confidential unit identifiers. Keep it private.')) exportInventoryCsv(); }} className={actionClass}><Download className="w-4 h-4" /> Export loaded inventory CSV</button>}
+          </section>
+        </>
       )}
-      <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="text-base font-semibold">User accounts &amp; verification approvals</h3><p className="text-[#646D72] dark:text-[#9AA3A8]">Approve, reject, or request documents from Broker and Developer accounts.</p></div>{canReadDirectory && <button type="button" disabled={busy} onClick={() => { setDirectory(null); setReload(n => n + 1); }} className={actionClass}><RefreshCw className="w-4 h-4" /> Refresh accounts</button>}</div>
-        {!canReadDirectory ? <p>Account directory unavailable for this role or session.</p> : error ? <p role="alert" className="text-[#B84514] dark:text-[#F48A5D]">{error}</p> : !rows ? <p role="status">Loading account directory…</p> : <>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">{(['All', 'Active', 'Pending Approval', 'Suspended'] as const).map(status => <button type="button" key={status} aria-pressed={statusFilter === status} onClick={() => setStatusFilter(status)} className={actionClass + ' flex-col items-start py-2 ' + (statusFilter === status ? 'border-[#E96932]' : '')}><span>{status}</span><strong className="text-lg tabular-nums">{status === 'All' ? rows.length : rows.filter(a => a.status === status).length}</strong></button>)}</div>
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter account role">
-            {(['All', UserRole.BROKER, UserRole.DEVELOPER, UserRole.OWNER, UserRole.CLIENT, UserRole.SUPER_ADMIN, UserRole.ADMIN] as const).map((r) => (
-              <button
-                key={r}
-                type="button"
-                aria-pressed={roleFilter === r}
-                onClick={() => setRoleFilter(r)}
-                className={`min-h-9 px-2.5 rounded-md border text-[11px] font-semibold ${
-                  roleFilter === r
-                    ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514]'
-                    : 'border-[#DCD8D0] dark:border-[#2F373D]'
-                }`}
-              >
-                {r}
-              </button>
-            ))}
-          </div>
-          <input type="search" aria-label="Search accounts" placeholder="Name, email, company or role" value={query} onChange={e => setQuery(e.target.value)} className={inputClass} />
-          <p role="status">{filtered.length} of {rows.length} server-loaded accounts</p>
-          <div className="divide-y divide-[#E6E3DD] dark:divide-[#272E34]">{filtered.length === 0 ? <p className="py-4">No accounts match the filters.</p> : filtered.map(acc => <div key={acc.id} className="py-3 flex flex-wrap items-center justify-between gap-3"><div className="min-w-0"><p className="font-semibold text-sm break-words">{acc.name} · {acc.status}{acc.id === activeAccount.id ? ' · Current session' : ''}</p><p className="text-[#646D72] dark:text-[#9AA3A8] break-all">{acc.role} · {acc.company || acc.division} · {acc.email}{acc.reraNumber ? ` · RERA: ${acc.reraNumber}` : ''}</p></div>
-            {canEdit && acc.id !== activeAccount.id && (
-              <div className="flex flex-wrap gap-1.5">
-                {acc.status === 'Pending Approval' ? (
-                  <>
-                    <button type="button" disabled={busy || !!pending} onClick={() => setPending({ id: acc.id, name: acc.name, previous: acc.status, status: 'Active', decision: 'Approved' })} className="min-h-10 inline-flex items-center gap-1 rounded-lg bg-[#16A34A] text-white px-3 text-xs font-semibold"><CheckCircle2 className="w-3.5 h-3.5" />Approve</button>
-                    <button type="button" disabled={busy || !!pending} onClick={() => setPending({ id: acc.id, name: acc.name, previous: acc.status, status: 'Pending Approval', decision: 'Documents Requested' })} className="min-h-10 inline-flex items-center gap-1 rounded-lg border border-amber-400 text-amber-800 dark:text-amber-300 px-3 text-xs font-semibold"><FileQuestion className="w-3.5 h-3.5" />Request Documents</button>
-                    <button type="button" disabled={busy || !!pending} onClick={() => setPending({ id: acc.id, name: acc.name, previous: acc.status, status: 'Suspended', decision: 'Rejected' })} className="min-h-10 rounded-lg border border-red-300 text-red-700 px-3 text-xs font-semibold">Reject</button>
-                  </>
-                ) : (
-                  <button type="button" disabled={busy || !!pending} onClick={() => setPending({ id: acc.id, name: acc.name, previous: acc.status, status: acc.status === 'Active' ? 'Suspended' : 'Active', decision: acc.status === 'Active' ? 'Rejected' : 'Approved' })} className={actionClass}>{acc.status === 'Active' ? 'Suspend' : 'Reactivate'}</button>
+
+      {adminTab === 'access' && (
+        <>
+          {canManage && (
+            <AdminDeveloperSalesApprovalsPanel
+              onApprovalsUpdated={() => {
+                setDirectory(null);
+                setReload((n) => n + 1);
+              }}
+            />
+          )}
+          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="text-base font-semibold">User accounts &amp; verification approvals</h3><p className="text-[#646D72] dark:text-[#9AA3A8]">Approve, reject, or request documents from Broker and Developer accounts.</p></div>{canReadDirectory && <button type="button" disabled={busy} onClick={() => { setDirectory(null); setReload(n => n + 1); }} className={actionClass}><RefreshCw className="w-4 h-4" /> Refresh accounts</button>}</div>
+            {!canReadDirectory ? <p>Account directory unavailable for this role or session.</p> : error ? <p role="alert" className="text-[#B84514] dark:text-[#F48A5D]">{error}</p> : !rows ? <p role="status">Loading account directory…</p> : <>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">{(['All', 'Active', 'Pending Approval', 'Suspended'] as const).map(status => <button type="button" key={status} aria-pressed={statusFilter === status} onClick={() => setStatusFilter(status)} className={actionClass + ' flex-col items-start py-2 ' + (statusFilter === status ? 'border-[#E96932]' : '')}><span>{status}</span><strong className="text-lg tabular-nums">{status === 'All' ? rows.length : rows.filter(a => a.status === status).length}</strong></button>)}</div>
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter account role">
+                {(['All', UserRole.BROKER, UserRole.DEVELOPER, UserRole.OWNER, UserRole.CLIENT, UserRole.SUPER_ADMIN, UserRole.ADMIN] as const).map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    aria-pressed={roleFilter === r}
+                    onClick={() => setRoleFilter(r)}
+                    className={`min-h-9 px-2.5 rounded-md border text-[11px] font-semibold ${
+                      roleFilter === r
+                        ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514]'
+                        : 'border-[#DCD8D0] dark:border-[#2F373D]'
+                    }`}
+                  >
+                    {r}
+                  </button>
+                ))}
+              </div>
+              <input type="search" aria-label="Search accounts" placeholder="Name, email, company or role" value={query} onChange={e => setQuery(e.target.value)} className={inputClass} />
+              <p role="status">{filtered.length} of {rows.length} server-loaded accounts</p>
+              <div className="divide-y divide-[#E6E3DD] dark:divide-[#272E34]">{filtered.length === 0 ? <p className="py-4">No accounts match the filters.</p> : filtered.map(acc => <div key={acc.id} className="py-3 flex flex-wrap items-center justify-between gap-3"><div className="min-w-0"><p className="font-semibold text-sm break-words">{acc.name} · {acc.status}{acc.id === activeAccount.id ? ' · Current session' : ''}</p><p className="text-[#646D72] dark:text-[#9AA3A8] break-all">{acc.role} · {acc.company || acc.division} · {acc.email}{acc.reraNumber ? ` · RERA: ${acc.reraNumber}` : ''}</p></div>
+                {canEdit && acc.id !== activeAccount.id && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {acc.status === 'Pending Approval' ? (
+                      <>
+                        <button type="button" disabled={busy || !!pending} onClick={() => setPending({ id: acc.id, name: acc.name, previous: acc.status, status: 'Active', decision: 'Approved' })} className="min-h-10 inline-flex items-center gap-1 rounded-lg bg-[#16A34A] text-white px-3 text-xs font-semibold"><CheckCircle2 className="w-3.5 h-3.5" />Approve</button>
+                        <button type="button" disabled={busy || !!pending} onClick={() => setPending({ id: acc.id, name: acc.name, previous: acc.status, status: 'Pending Approval', decision: 'Documents Requested' })} className="min-h-10 inline-flex items-center gap-1 rounded-lg border border-amber-400 text-amber-800 dark:text-amber-300 px-3 text-xs font-semibold"><FileQuestion className="w-3.5 h-3.5" />Request Documents</button>
+                        <button type="button" disabled={busy || !!pending} onClick={() => setPending({ id: acc.id, name: acc.name, previous: acc.status, status: 'Suspended', decision: 'Rejected' })} className="min-h-10 rounded-lg border border-red-300 text-red-700 px-3 text-xs font-semibold">Reject</button>
+                      </>
+                    ) : (
+                      <button type="button" disabled={busy || !!pending} onClick={() => setPending({ id: acc.id, name: acc.name, previous: acc.status, status: acc.status === 'Active' ? 'Suspended' : 'Active', decision: acc.status === 'Active' ? 'Rejected' : 'Approved' })} className={actionClass}>{acc.status === 'Active' ? 'Suspend' : 'Reactivate'}</button>
+                    )}
+                  </div>
                 )}
+              </div>)}</div>
+            </>}
+            {pending && canEdit && (
+              <div role="dialog" aria-label="Confirm account access change" className="rounded-lg border border-[#E96932] bg-[#FFF8F5] dark:bg-[#211A17] p-3.5 space-y-2.5">
+                <p className="font-semibold">Confirm {('decision' in pending && pending.decision) || 'access change'} for {pending.name}</p>
+                <p className="text-[#646D72] dark:text-[#9AA3A8]">{pending.previous} → {'role' in pending ? pending.role : pending.status}</p>
+                <input
+                  type="text"
+                  value={decisionNote}
+                  onChange={(e) => setDecisionNote(e.target.value)}
+                  placeholder={'decision' in pending && pending.decision === 'Documents Requested' ? 'Specify required documents (e.g. MahaRERA, GST, Authorization letter)' : 'Optional note sent to user'}
+                  className={inputClass}
+                />
+                <div className="flex gap-2">
+                  <button type="button" disabled={busy} onClick={() => void applyChange()} className="min-h-11 px-4 rounded-lg bg-[#E96932] text-[#121619] font-semibold disabled:opacity-50">{busy ? 'Submitting…' : 'Confirm'}</button>
+                  <button type="button" disabled={busy} onClick={() => { setPending(null); setDecisionNote(''); }} className={actionClass}>Cancel</button>
+                </div>
               </div>
             )}
-          </div>)}</div>
-        </>}
-        {pending && canEdit && (
-          <div role="dialog" aria-label="Confirm account access change" className="rounded-lg border border-[#E96932] bg-[#FFF8F5] dark:bg-[#211A17] p-3.5 space-y-2.5">
-            <p className="font-semibold">Confirm {('decision' in pending && pending.decision) || 'access change'} for {pending.name}</p>
-            <p className="text-[#646D72] dark:text-[#9AA3A8]">{pending.previous} → {'role' in pending ? pending.role : pending.status}</p>
-            <input
-              type="text"
-              value={decisionNote}
-              onChange={(e) => setDecisionNote(e.target.value)}
-              placeholder={'decision' in pending && pending.decision === 'Documents Requested' ? 'Specify required documents (e.g. MahaRERA, GST, Authorization letter)' : 'Optional note sent to user'}
-              className={inputClass}
-            />
-            <div className="flex gap-2">
-              <button type="button" disabled={busy} onClick={() => void applyChange()} className="min-h-11 px-4 rounded-lg bg-[#E96932] text-[#121619] font-semibold disabled:opacity-50">{busy ? 'Submitting…' : 'Confirm'}</button>
-              <button type="button" disabled={busy} onClick={() => { setPending(null); setDecisionNote(''); }} className={actionClass}>Cancel</button>
+          </section>
+        </>
+      )}
+
+      {canManage && adminTab === 'data-sync' && (
+        <div className="space-y-4">
+          <section id="admin-sync" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3 text-xs">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <Database className="w-4 h-4 text-[#E96932]" />
+                  <h3 className="text-sm font-semibold">Master Sheet Synchronization &amp; Dry-Run Preview</h3>
+                </div>
+                <p className="text-[#646D72] dark:text-[#9AA3A8]">
+                  Last Sync:{' '}
+                  <strong className="text-[#202629] dark:text-[#F5F5F2]">
+                    {lastSyncMeta?.lastSyncAt
+                      ? new Date(lastSyncMeta.lastSyncAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
+                      : 'Inventory not yet committed'}
+                  </strong>{' '}
+                  · Status: <strong>{lastSyncMeta?.lastSyncStatus || 'Ready for Dry-Run'}</strong>
+                </p>
+                {lastSyncSummary && (
+                  <p className="text-[11px] font-mono-num text-[#646D72] dark:text-[#9AA3A8]">
+                    {String(lastSyncSummary.propertiesUpserted ?? 0)} properties ·{' '}
+                    {String(lastSyncSummary.verifiedProperties ?? 0)} verified ·{' '}
+                    {String(lastSyncSummary.reverificationProperties ?? 0)} reverification ·{' '}
+                    {String(lastSyncSummary.incompleteCount ?? 0)} incomplete ·{' '}
+                    {String(lastSyncSummary.duplicateCount ?? 0)} duplicates
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={dryRunLoading}
+                onClick={() => void handleRunDryRun()}
+                className={actionClass}
+              >
+                <Eye className="w-3.5 h-3.5 text-[#E96932]" />
+                <span>{dryRunLoading ? 'Scanning Sheet…' : 'Dry-Run Preview'}</span>
+              </button>
             </div>
-          </div>
-        )}
-      </section>
-      <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-base font-semibold">Operational readiness</h3><button type="button" disabled={refreshing || busy} onClick={() => void refreshWorkspace()} className={actionClass}><RefreshCw className="w-4 h-4" />{refreshing ? 'Refreshing…' : 'Refresh workspace'}</button></div>
-        <p>Inventory refresh: {inventoryLoadError ? 'Unavailable; displayed counts may be stale' : 'No inventory error reported'}</p>
-        <p>Loaded commercial properties: {properties.length} · Loaded workspace leads: {leads.length}</p>
-        <p>Server summary: {adminSummary ? 'Loaded' : 'Not available'} · Last reported sync: {adminSummary?.masterSheetSync?.lastSyncAt || 'Not recorded'} · Sync status: {adminSummary?.masterSheetSync?.lastSyncStatus || 'Not recorded'}</p>
-        {canEdit && <button type="button" disabled={!!inventoryLoadError || busy} onClick={() => { if (window.confirm('Export the loaded inventory? This file may contain confidential unit identifiers. Keep it private.')) exportInventoryCsv(); }} className={actionClass}><Download className="w-4 h-4" /> Export loaded inventory CSV</button>}
-      </section>
+            {dryRunPreview && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-2 border-t border-[#ECE9E3] dark:border-[#252C32]">
+                {[
+                  ['Eligible', dryRunPreview.summary.eligibleCount],
+                  ['Verified', dryRunPreview.summary.verifiedEligibleCount],
+                  ['Reverification', dryRunPreview.summary.reverificationRequiredCount],
+                  ['Duplicates', dryRunPreview.summary.duplicateCount],
+                  ['Incomplete', dryRunPreview.summary.incompleteCount],
+                  ['Closed', dryRunPreview.summary.closedExcludedCount],
+                ].map(([label, val]) => (
+                  <div key={String(label)} className="rounded-lg bg-[#FAF9F6] dark:bg-[#121619] p-2.5">
+                    <div className="text-[11px] text-[#646D72]">{label}</div>
+                    <div className="text-base font-bold font-mono-num">{val}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <SuperAdminReconciliationCard
+            enabled={activeAccount.role === UserRole.SUPER_ADMIN}
+            accountKey={`${activeAccount.id}:${activeAccount.role}`}
+          />
+
+          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3 text-xs">
+            <h3 className="text-sm font-semibold">Absent from Master Sheet — Reconciliation ({sourceMissingProperties.length})</h3>
+            {sourceMissingProperties.length === 0 ? (
+              <p className="text-[#15803D] dark:text-[#4ADE80]">All historical listings match the latest Master Sheet lifecycle state.</p>
+            ) : (
+              <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
+                {sourceMissingProperties.slice(0, 15).map((prop) => (
+                  <div key={prop.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold"><span className="font-mono-num">{prop.propertyCode}</span> · {prop.projectName}</div>
+                      <div className="text-[11px] text-[#646D72]">{prop.location} · {prop.availabilityStatus}</div>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button type="button" disabled={syncBusyId === prop.id} onClick={() => void handleReconfirm(prop.id, 'publish', AvailabilityStatus.AVAILABLE)} className="min-h-9 px-2.5 rounded-lg bg-[#16A34A] text-white font-semibold disabled:opacity-50">Reconfirm</button>
+                      <button type="button" disabled={syncBusyId === prop.id} onClick={() => void handleReconfirm(prop.id, 'reverification', AvailabilityStatus.NOT_CONFIRMED)} className="min-h-9 px-2.5 rounded-lg border border-[#DCD8D0] font-medium disabled:opacity-50">Reverify</button>
+                      <button type="button" disabled={syncBusyId === prop.id} onClick={() => void handleReconfirm(prop.id, 'archive')} className="min-h-9 px-2.5 rounded-lg border border-red-200 text-red-700 font-medium disabled:opacity-50">Archive</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3 text-xs">
+            <h3 className="text-sm font-semibold">Incomplete Inventory Queue ({incompleteInventory.length})</h3>
+            {incompleteInventory.length === 0 ? (
+              <p className="text-[#15803D] dark:text-[#4ADE80]">No incomplete Master Sheet rows pending recovery.</p>
+            ) : (
+              <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
+                {incompleteInventory.slice(0, 15).map((rec) => (
+                  <div key={rec.tempId} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold"><span className="font-mono-num">{rec.propertyCode}</span> · {rec.projectName || '— Missing Project —'}</div>
+                      <div className="text-[11px] text-[#B91C1C]">Missing: {rec.missingFields.join(', ')}</div>
+                    </div>
+                    <button type="button" onClick={() => void dismissIncompleteProperty(rec.tempId)} className="min-h-9 px-2.5 rounded-lg border border-[#DCD8D0] font-medium hover:text-[#DC2626]">Dismiss</button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
     </div>
   );
 };

@@ -153,11 +153,13 @@ export const TlcWorkspaceRouter: React.FC = () => {
   const renderScreen = () => {
     if (
       typeof window !== 'undefined' &&
-      window.location.pathname.startsWith('/intake/share')
+      /^\/(intake\/share|share-intake|intake)(?:\/|$)/i.test(window.location.pathname)
     ) {
       return <ShareIntakeScreen />;
     }
     switch (route) {
+      case 'share-intake':
+        return <ShareIntakeScreen />;
       case 'role-dashboard':
         return (
           <RoleDashboardScreen

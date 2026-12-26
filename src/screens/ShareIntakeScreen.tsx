@@ -17,6 +17,10 @@ import {
 import { useTlcStore } from '../store/useTlcStore';
 import { tlcApi } from '../lib/apiClient';
 import {
+  WhatsappIntakeQueuePanel,
+  type WhatsappIntakeRow,
+} from '../components/WhatsappIntakeQueuePanel';
+import {
   ArchiveStatus,
   AvailabilityStatus,
   InventoryTab,
@@ -193,6 +197,7 @@ export const ShareIntakeScreen: React.FC = () => {
     isStaffSession,
     openAuthModal,
     setRoute,
+    startUploadProperty,
     projects,
     properties,
   } = useTlcStore();
@@ -201,6 +206,14 @@ export const ShareIntakeScreen: React.FC = () => {
     activeAccount.status === 'Active' &&
     isStaffSession &&
     activeAccount.role !== UserRole.READ_ONLY;
+
+  const [activeIntakeView, setActiveIntakeView] = useState<'intake' | 'wa-queue'>(() => {
+    if (typeof window === 'undefined') return 'intake';
+    const params = new URLSearchParams(window.location.search);
+    return params.get('tab') === 'whatsapp' ? 'wa-queue' : 'intake';
+  });
+  const [waReviewNotice, setWaReviewNotice] = useState<string | null>(null);
+  const [waNeedsReviewCount, setWaNeedsReviewCount] = useState<number | null>(null);
 
   // Step 1: Shared files & notes
   const [items, setItems] = useState<ShareIntakeItem[]>([]);
@@ -286,6 +299,59 @@ export const ShareIntakeScreen: React.FC = () => {
       active = false;
     };
   }, []);
+
+  const applyWhatsappQueueRow = (row: WhatsappIntakeRow) => {
+    setActiveIntakeView('intake');
+    if (row.raw_text) setSharedText(row.raw_text);
+    const payload = row.parsed_payload as AiPropertyParsePayload | null;
+    if (payload && typeof payload === 'object' && payload.project) {
+      setParsed(payload);
+      setHasRunAiExtract(true);
+      setExtracted((prev) => ({
+        ...prev,
+        projectName: payload.project?.name || prev.projectName,
+        microMarket: payload.project?.micro_market || prev.microMarket,
+        mahareraNumber: payload.project?.maharera || prev.mahareraNumber,
+        description: row.raw_text || prev.description,
+      }));
+      if (Array.isArray(payload.units)) {
+        setSelectedUnitIndices(payload.units.map((_, idx) => idx));
+      }
+    }
+    const missingLabel = row.missing_fields?.length
+      ? ` Missing: ${row.missing_fields.join(', ')}.`
+      : '';
+    setWaReviewNotice(
+      `Loaded WhatsApp intake (${row.status.replace('_', ' ')})${missingLabel}`
+    );
+  };
+
+  useEffect(() => {
+    if (!isAuthorizedTeam || typeof window === 'undefined') return;
+    const reviewId = new URLSearchParams(window.location.search).get('reviewId');
+    if (!reviewId) return;
+    let active = true;
+    void tlcApi
+      .listWhatsappIntakeQueue(100)
+      .then((res) => {
+        if (!active || !res.ok || !Array.isArray(res.data?.items)) return;
+        const match = res.data.items.find(
+          (item) => item.id === reviewId || item.wa_message_id === reviewId
+        );
+        if (match) {
+          applyWhatsappQueueRow(match);
+        } else {
+          setWaReviewNotice('Requested WhatsApp intake record was not found in the recent queue.');
+          setActiveIntakeView('wa-queue');
+        }
+      })
+      .catch(() => {
+        if (active) setActiveIntakeView('wa-queue');
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAuthorizedTeam]);
 
   // Reset explicit duplicate override confirmation whenever project name or MahaRERA changes
   useEffect(() => {
@@ -1025,25 +1091,85 @@ export const ShareIntakeScreen: React.FC = () => {
   return (
     <div className="max-w-3xl mx-auto w-full min-w-0 overflow-x-hidden px-3.5 sm:px-4 pt-4 pb-[calc(6rem+env(safe-area-inset-bottom))] space-y-3.5">
       {/* Compact Header */}
-      <header className="flex items-center justify-between gap-2.5">
+      <header className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="min-w-0">
           <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#FFF1EB] text-[#C84E1D] dark:bg-[#2B201B] dark:text-[#F48A5D]">
             <UploadCloud className="w-3.5 h-3.5 shrink-0" />
             <span>Share to TLC</span>
           </span>
           <h1 className="text-lg sm:text-xl font-bold text-[#202629] dark:text-[#F5F5F2] mt-1 truncate">
-            Mobile Brochure &amp; Photo Intake
+            Share Intake &amp; Queue
           </h1>
         </div>
         <button
           type="button"
-          onClick={() => setRoute('projects')}
-          className="min-h-10 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] whitespace-nowrap shrink-0"
+          onClick={() => startUploadProperty(null)}
+          className="min-h-10 inline-flex items-center gap-1.5 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] whitespace-nowrap shrink-0 hover:border-[#E96932]"
         >
-          Projects
+          <Plus className="w-3.5 h-3.5 text-[#E96932]" />
+          <span>Manual Unit Entry</span>
         </button>
       </header>
 
+      {/* Unified Intake Entry Switcher */}
+      <div
+        role="tablist"
+        aria-label="Intake source modes"
+        className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#F4F2EE] dark:bg-[#20272C]"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeIntakeView === 'intake'}
+          onClick={() => setActiveIntakeView('intake')}
+          className={`min-h-10 rounded-lg px-3 text-xs font-semibold transition-colors ${
+            activeIntakeView === 'intake'
+              ? 'bg-white dark:bg-[#171C20] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
+              : 'text-[#646D72] dark:text-[#9AA3A8]'
+          }`}
+        >
+          Text / PDF / Image
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeIntakeView === 'wa-queue'}
+          onClick={() => setActiveIntakeView('wa-queue')}
+          className={`min-h-10 inline-flex items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors ${
+            activeIntakeView === 'wa-queue'
+              ? 'bg-white dark:bg-[#171C20] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
+              : 'text-[#646D72] dark:text-[#9AA3A8]'
+          }`}
+        >
+          <span>WhatsApp Queue</span>
+          {waNeedsReviewCount !== null && waNeedsReviewCount > 0 && (
+            <span className="rounded-full bg-[#E96932] px-1.5 py-0.5 text-[10px] font-bold text-[#121619] tabular-nums">
+              {waNeedsReviewCount}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {waReviewNotice && (
+        <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 dark:bg-[#2D2412] px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
+          <span>{waReviewNotice}</span>
+          <button
+            type="button"
+            onClick={() => setWaReviewNotice(null)}
+            className="text-[11px] font-semibold underline shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {activeIntakeView === 'wa-queue' ? (
+        <WhatsappIntakeQueuePanel
+          onOpenInShareIntake={applyWhatsappQueueRow}
+          onNeedsReviewCount={setWaNeedsReviewCount}
+        />
+      ) : (
+      <>
       {/* STEP 1 — Shared Files & Notes */}
       <section
         aria-label="Step 1: Shared Files and Notes"
@@ -2606,6 +2732,8 @@ export const ShareIntakeScreen: React.FC = () => {
             ))}
           </div>
         </section>
+      )}
+      </>
       )}
     </div>
   );

@@ -288,6 +288,7 @@ export interface AdminDashboardSummaryPayload {
     pendingNewProjectRequests?: number;
     pendingPropertyApprovals?: number;
     pendingMediaApprovals?: number;
+    pendingWhatsappIntake?: number;
     totalPendingApprovals?: number;
   };
   projectsSource: 'supabase-postgres' | 'tlc-master-sheet-live';
@@ -2991,6 +2992,36 @@ export const tlcApi = {
     }>('/api/ai/assistant/extract-share-intake', {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+  },
+
+  async listWhatsappIntakeQueue(limit = 50) {
+    return apiRequest<{
+      ok: boolean;
+      items: Array<{
+        id: string;
+        wa_message_id: string;
+        sender_phone: string | null;
+        message_type: 'text' | 'image' | 'document' | 'unsupported';
+        raw_text: string | null;
+        media_id: string | null;
+        media_mime: string | null;
+        media_sha256: string | null;
+        storage_path: string | null;
+        status: 'queued' | 'processing' | 'published' | 'needs_review' | 'failed';
+        linked_project_id: string | null;
+        linked_unit_id: string | null;
+        missing_fields: string[];
+        discrepancy_notes: string[];
+        contacts_vault: Array<Record<string, unknown>>;
+        parsed_payload: Record<string, unknown> | null;
+        error_reason: string | null;
+        created_at: string;
+        updated_at: string;
+      }>;
+      migrationPending?: boolean;
+    }>(`/api/admin/whatsapp-intake/queue?limit=${encodeURIComponent(String(limit))}`, {
+      cache: 'no-store',
     });
   },
 

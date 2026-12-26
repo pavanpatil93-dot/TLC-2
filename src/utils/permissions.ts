@@ -99,6 +99,10 @@ export function canAccessRoute(role: UserRole, route: AppRoute): boolean {
     return INTERNAL_STAFF_ROLES.has(role) || role === UserRole.DEVELOPER;
   }
 
+  if (route === 'share-intake') {
+    return INTERNAL_STAFF_ROLES.has(role) && role !== UserRole.READ_ONLY;
+  }
+
   return INTERNAL_STAFF_ROLES.has(role);
 }
 

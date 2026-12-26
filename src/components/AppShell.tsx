@@ -96,6 +96,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
     openAuthModal,
     signOut,
     startUploadProperty,
+    adminSummary,
     toasts,
     dismissToast,
   } = useTlcStore();
@@ -332,30 +333,33 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
         ];
 
       case 'admin': {
+        const intakeQueueBadge =
+          (adminSummary?.stats.pendingWhatsappIntake ?? 0) +
+          (adminSummary?.stats.pendingPropertyApprovals ?? pendingVerificationCount);
         const primaryAdminItems: NavItem[] = [
           { id: 'role-dashboard', label: 'Overview', icon: LayoutDashboard },
-          { id: 'explore', label: 'Inventory', icon: Compass },
-          { id: 'projects', label: 'Projects', icon: Building2 },
+          {
+            id: 'share-intake',
+            label: 'Intake Queue',
+            icon: Upload,
+            badge: intakeQueueBadge || undefined,
+          },
+          { id: 'explore', label: 'Inventory & Projects', icon: Compass },
           {
             id: 'enquiries',
-            label: 'CRM & Operations',
+            label: 'CRM & Enquiries',
             icon: MessageSquare,
             badge: roleEnquiryCount || undefined,
           },
-          { id: 'settings', label: 'Administration', icon: Settings },
+          { id: 'settings', label: 'Settings', icon: Settings },
         ];
         const secondaryAdminItems: NavItem[] = [
+          { id: 'projects', label: 'Projects Directory', icon: Building2 },
           {
             id: 'reverification',
             label: 'Reverification Required',
             icon: ShieldAlert,
             badge: reverificationRequiredCount || undefined,
-          },
-          {
-            id: 'upload',
-            label: 'Listing Review & Media',
-            icon: ShieldCheck,
-            badge: pendingVerificationCount || undefined,
           },
           { id: 'tlc-connect', label: 'TLC Connect', icon: Users },
           { id: 'matcher' as AppRoute, label: 'Client Matcher', icon: Sparkles },
@@ -407,6 +411,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
     myListings.length,
     pendingVerificationCount,
     reverificationRequiredCount,
+    adminSummary,
   ]);
 
   const rolePortalLabel: Record<PrimaryRoleCategory, string> = {
@@ -431,7 +436,8 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
     dashboard: 'Pune Commercial Inventory',
     explore: effectiveRole === 'broker' || isAdminView ? 'Confirmed Inventory' : 'Explore Properties',
     reverification: 'Reverification Required Inventory',
-    upload: isAdminView ? 'Verification & Publication' : 'Post Property',
+    upload: isAdminView ? 'Manual Unit Entry' : 'Post Property',
+    'share-intake': 'Share Intake & Queue',
     'my-listings': activeAccount.role === UserRole.DEVELOPER ? 'Unit Stock' : 'My Property Listings',
     'tlc-connect': 'TLC Connect',
     enquiries:
@@ -459,7 +465,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
     'daily-ops': 'Daily Operations',
     settings:
       isAdminView
-        ? 'Users & Access Management'
+        ? 'Settings & Administration'
         : 'Account Settings',
   };
 
@@ -538,6 +544,10 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
       handleNav('enquiries');
       return;
     }
+    if (isAdminView && canAccessRoute(activeAccount.role, 'share-intake')) {
+      handleNav('share-intake');
+      return;
+    }
     if (canAccessRoute(activeAccount.role, 'upload')) {
       closeMobileDrawer();
       startUploadProperty(null);
@@ -551,7 +561,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
     effectiveRole === 'client'
       ? 'Schedule Visit'
       : isAdminView
-        ? 'Add Listing'
+        ? 'Add / Intake'
         : activeAccount.role === UserRole.DEVELOPER
           ? 'Post Unit Stock'
           : effectiveRole === 'broker'
@@ -576,9 +586,13 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
       case 'owner': slots = activeAccount.role === UserRole.DEVELOPER
         ? [home, item('projects', 'Projects', Building2), shorts, item('my-listings', 'Listings', ListChecks), enquiries]
         : [home, explore, shorts, item('my-listings', 'My Properties', ListChecks), enquiries]; break;
-      case 'admin': slots = [home, item('explore', 'Inventory', Compass), enquiries,
-        ...(canApprovePublish(activeAccount.role) ? [item('reverification', 'Review', ShieldCheck)] : []),
-        item('role-dashboard', 'Dashboard', LayoutDashboard)]; break;
+      case 'admin': slots = [
+        item('role-dashboard', 'Overview', LayoutDashboard),
+        ...(canAccessRoute(activeAccount.role, 'share-intake') ? [item('share-intake', 'Intake', Upload)] : []),
+        item('explore', 'Inventory', Compass),
+        enquiries,
+        item('settings', 'Settings', Settings),
+      ]; break;
       default: slots = [home, explore, shorts, item('saved', 'Saved', Bookmark), account];
     }
     return slots.filter(slot => slot.id === 'auth' || canAccessRoute(activeAccount.role, slot.id));
@@ -598,39 +612,6 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               {rolePortalLabel[effectiveRole]}
             </div>
           </button>
-
-          {isStaffSession && (
-            <div className="mt-3 grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#F4F2EE] dark:bg-[#121619] text-[11px] font-semibold">
-              <button
-                type="button"
-                onClick={() => {
-                  setPortalView('public');
-                  closeMobileDrawer();
-                }}
-                className={`py-1.5 rounded-md transition-colors ${
-                  !isAdminView
-                    ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
-                    : 'text-[#646D72] dark:text-[#9AA3A8]'
-                }`}
-              >
-                Public Site
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPortalView('admin');
-                  closeMobileDrawer();
-                }}
-                className={`py-1.5 rounded-md transition-colors ${
-                  isAdminView
-                    ? 'bg-[#E96932] text-[#121619]'
-                    : 'text-[#646D72] dark:text-[#9AA3A8]'
-                }`}
-              >
-                Admin Console
-              </button>
-            </div>
-          )}
         </div>
 
         <nav className="mt-4 space-y-5" aria-label="Role Navigation">
@@ -693,6 +674,38 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
       </div>
 
       <div className="p-4 border-t border-[#ECE9E3] dark:border-[#252C32] space-y-2.5">
+        {isStaffSession && (
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#F4F2EE] dark:bg-[#121619] text-[11px] font-semibold" aria-label="Portal view toggle">
+            <button
+              type="button"
+              onClick={() => {
+                setPortalView('public');
+                closeMobileDrawer();
+              }}
+              className={`py-1.5 rounded-md transition-colors ${
+                !isAdminView
+                  ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
+                  : 'text-[#646D72] dark:text-[#9AA3A8]'
+              }`}
+            >
+              Public Site
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPortalView('admin');
+                closeMobileDrawer();
+              }}
+              className={`py-1.5 rounded-md transition-colors ${
+                isAdminView
+                  ? 'bg-[#E96932] text-[#121619]'
+                  : 'text-[#646D72] dark:text-[#9AA3A8]'
+              }`}
+            >
+              Admin Console
+            </button>
+          </div>
+        )}
         <InstallAppButton />
         {isAuthenticated ? (
           <>

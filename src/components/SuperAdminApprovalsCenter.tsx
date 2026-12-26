@@ -5,6 +5,7 @@ import {
   FileCheck2,
   FileQuestion,
   Image as ImageIcon,
+  MessageSquare,
   RefreshCw,
   ShieldCheck,
   UserCheck,
@@ -13,13 +14,15 @@ import {
 import { tlcApi, type AdminManagedUserRecord } from '../lib/apiClient';
 import { useTlcStore } from '../store/useTlcStore';
 import { ArchiveStatus, UserRole } from '../types/tlc';
+import { WhatsappIntakeQueuePanel } from './WhatsappIntakeQueuePanel';
 
 type ApprovalTab =
   | 'developer-claims'
   | 'new-projects'
   | 'project-updates'
   | 'verifications'
-  | 'properties-media';
+  | 'properties-media'
+  | 'whatsapp-intake';
 
 interface DeveloperClaimRow {
   id: string;
@@ -66,10 +69,12 @@ export const SuperAdminApprovalsCenter: React.FC = () => {
     centralMediaLibrary,
     brokerProfiles,
     activeAccount,
+    adminSummary,
     reviewPropertySubmission,
     approveOrRejectMedia,
     refreshLiveWorkspace,
     refreshAdminSummary,
+    setRoute,
     notify,
   } = useTlcStore();
 
@@ -77,38 +82,54 @@ export const SuperAdminApprovalsCenter: React.FC = () => {
   const [devClaims, setDevClaims] = useState<DeveloperClaimRow[]>([]);
   const [newProjReqs, setNewProjReqs] = useState<NewProjectReqRow[]>([]);
   const [pendingUsers, setPendingUsers] = useState<AdminManagedUserRecord[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [waNeedsReviewCount, setWaNeedsReviewCount] = useState<number | null>(null);
+  const [loadedTabs, setLoadedTabs] = useState<Partial<Record<ApprovalTab, boolean>>>({});
+  const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notesById, setNotesById] = useState<Record<string, string>>({});
   const [statusFilter, setStatusFilter] = useState<'pending' | 'all'>('pending');
 
   const isSuperAdmin = activeAccount.role === UserRole.SUPER_ADMIN;
 
-  const loadQueues = useCallback(async () => {
+  const loadTabQueue = useCallback(async (targetTab: ApprovalTab, force = false) => {
+    if (targetTab === 'project-updates' || targetTab === 'whatsapp-intake') return;
+    if (!force && loadedTabs[targetTab]) return;
     setLoading(true);
     try {
-      const [claimsRes, reqsRes, usersRes] = await Promise.all([
-        tlcApi.listAdminDeveloperClaims().catch(() => ({ ok: false as const })),
-        tlcApi.listNewProjectRequests().catch(() => ({ ok: false as const })),
-        tlcApi.getAdminUsers().catch(() => ({ ok: false as const })),
-      ]);
-      if (claimsRes.ok && 'data' in claimsRes && claimsRes.data?.claims) {
-        setDevClaims(claimsRes.data.claims);
-      }
-      if (reqsRes.ok && 'data' in reqsRes && reqsRes.data?.requests) {
-        setNewProjReqs(reqsRes.data.requests);
-      }
-      if (usersRes.ok && 'data' in usersRes && usersRes.data?.users) {
-        setPendingUsers(usersRes.data.users.filter((u) => u.status === 'Pending Approval'));
+      if (targetTab === 'developer-claims') {
+        const claimsRes = await tlcApi.listAdminDeveloperClaims().catch(() => ({ ok: false as const }));
+        if (claimsRes.ok && 'data' in claimsRes && claimsRes.data?.claims) {
+          setDevClaims(claimsRes.data.claims);
+        }
+        setLoadedTabs((prev) => ({ ...prev, 'developer-claims': true }));
+      } else if (targetTab === 'new-projects') {
+        const reqsRes = await tlcApi.listNewProjectRequests().catch(() => ({ ok: false as const }));
+        if (reqsRes.ok && 'data' in reqsRes && reqsRes.data?.requests) {
+          setNewProjReqs(reqsRes.data.requests);
+        }
+        setLoadedTabs((prev) => ({ ...prev, 'new-projects': true }));
+      } else if (targetTab === 'verifications') {
+        const usersRes = await tlcApi.getAdminUsers().catch(() => ({ ok: false as const }));
+        if (usersRes.ok && 'data' in usersRes && usersRes.data?.users) {
+          setPendingUsers(usersRes.data.users.filter((u) => u.status === 'Pending Approval'));
+        }
+        setLoadedTabs((prev) => ({ ...prev, verifications: true }));
+      } else if (targetTab === 'properties-media') {
+        await refreshLiveWorkspace(false).catch(() => undefined);
+        setLoadedTabs((prev) => ({ ...prev, 'properties-media': true }));
       }
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [loadedTabs, refreshLiveWorkspace]);
+
+  const loadQueues = useCallback(async () => {
+    await loadTabQueue(tab, true);
+  }, [loadTabQueue, tab]);
 
   useEffect(() => {
-    void loadQueues();
-  }, [loadQueues]);
+    void loadTabQueue(tab, false);
+  }, [tab, loadTabQueue]);
 
   const pendingDevClaims = useMemo(
     () =>
@@ -174,14 +195,33 @@ export const SuperAdminApprovalsCenter: React.FC = () => {
     [centralMediaLibrary],
   );
 
+  const summaryStats = adminSummary?.stats;
+  const effectiveDevClaimsCount = loadedTabs['developer-claims']
+    ? pendingDevClaimsCount
+    : (summaryStats?.pendingDeveloperClaims ?? pendingDevClaimsCount);
+  const effectiveNewProjCount = loadedTabs['new-projects']
+    ? pendingNewProjCount
+    : (summaryStats?.pendingNewProjectRequests ?? pendingNewProjCount);
+  const effectiveProposalsCount =
+    pendingProposals.length || (summaryStats?.pendingDeveloperProposals ?? 0);
+  const effectiveKycCount = loadedTabs.verifications
+    ? pendingUsers.length + pendingBrokerClaims.length
+    : (summaryStats?.accountsPendingApproval ?? 0) +
+      (summaryStats?.pendingBrokerVerifications ?? pendingBrokerClaims.length);
+  const effectivePropsMediaCount = loadedTabs['properties-media']
+    ? pendingProperties.length + pendingMedia.length
+    : (summaryStats?.pendingPropertyApprovals ?? pendingProperties.length) +
+      (summaryStats?.pendingMediaApprovals ?? pendingMedia.length);
+  const effectiveWaIntakeCount =
+    waNeedsReviewCount ?? (summaryStats?.pendingWhatsappIntake ?? 0);
+
   const totalPending =
-    pendingDevClaimsCount +
-    pendingNewProjCount +
-    pendingProposals.length +
-    pendingUsers.length +
-    pendingBrokerClaims.length +
-    pendingProperties.length +
-    pendingMedia.length;
+    effectiveDevClaimsCount +
+    effectiveNewProjCount +
+    effectiveProposalsCount +
+    effectiveKycCount +
+    effectivePropsMediaCount +
+    effectiveWaIntakeCount;
 
   const getNote = (id: string) => (notesById[id] || '').trim();
 
@@ -368,20 +408,26 @@ export const SuperAdminApprovalsCenter: React.FC = () => {
     count: number;
     Icon: React.FC<{ className?: string }>;
   }> = [
-    { id: 'developer-claims', label: 'Project Claims', count: pendingDevClaimsCount, Icon: ShieldCheck },
-    { id: 'new-projects', label: 'New Projects', count: pendingNewProjCount, Icon: Building2 },
-    { id: 'project-updates', label: 'Project Updates', count: pendingProposals.length, Icon: FileCheck2 },
+    { id: 'developer-claims', label: 'Project Claims', count: effectiveDevClaimsCount, Icon: ShieldCheck },
+    { id: 'new-projects', label: 'New Projects', count: effectiveNewProjCount, Icon: Building2 },
+    { id: 'project-updates', label: 'Project Updates', count: effectiveProposalsCount, Icon: FileCheck2 },
     {
       id: 'verifications',
       label: 'Broker & Dev KYC',
-      count: pendingUsers.length + pendingBrokerClaims.length,
+      count: effectiveKycCount,
       Icon: UserCheck,
     },
     {
       id: 'properties-media',
       label: 'Properties & Media',
-      count: pendingProperties.length + pendingMedia.length,
+      count: effectivePropsMediaCount,
       Icon: ImageIcon,
+    },
+    {
+      id: 'whatsapp-intake',
+      label: 'WhatsApp Intake',
+      count: effectiveWaIntakeCount,
+      Icon: MessageSquare,
     },
   ];
 
@@ -807,6 +853,20 @@ export const SuperAdminApprovalsCenter: React.FC = () => {
               )}
             </div>
           )
+        )}
+
+        {/* TAB 6: WhatsApp Webhook Intake Queue (needs_review items with missing fields) */}
+        {tab === 'whatsapp-intake' && (
+          <WhatsappIntakeQueuePanel
+            compact
+            onNeedsReviewCount={setWaNeedsReviewCount}
+            onOpenInShareIntake={(row) => {
+              if (typeof window !== 'undefined') {
+                window.history.pushState(null, '', `/share-intake?reviewId=${encodeURIComponent(row.id)}`);
+              }
+              setRoute('share-intake');
+            }}
+          />
         )}
       </div>
     </section>

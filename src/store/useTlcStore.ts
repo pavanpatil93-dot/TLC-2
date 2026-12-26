@@ -183,29 +183,31 @@ function parseBrowserLocationState(): {
 
   const page = pathname.replace(/\/$/, '').toLowerCase();
   const route =
-    page === '/properties' || page === '/property' || page.startsWith('/commercial/')
-      ? 'explore'
-      : page === '/projects' || page === '/developers'
-        ? 'projects'
-        : page === '/project-admin'
-          ? 'project-admin'
-          : page === '/tlc-connect'
-            ? 'tlc-connect'
-            : page === '/shorts'
-            ? 'shorts'
-            : page === '/flex'
-              ? 'flex'
-              : page === '/services'
-                ? 'services'
-                : page === '/compare'
-                  ? 'compare'
-                  : page === '/saved'
-                    ? 'saved'
-                    : page === '/calculators'
-                      ? 'brokerage-calc'
-                      : page === '/intelligence'
-                        ? 'pune-intel'
-                        : 'dashboard';
+    page === '/share-intake' || page === '/intake' || page === '/intake/share' || page.startsWith('/intake/share/')
+      ? 'share-intake'
+      : page === '/properties' || page === '/property' || page.startsWith('/commercial/')
+        ? 'explore'
+        : page === '/projects' || page === '/developers'
+          ? 'projects'
+          : page === '/project-admin'
+            ? 'project-admin'
+            : page === '/tlc-connect'
+              ? 'tlc-connect'
+              : page === '/shorts'
+                ? 'shorts'
+                : page === '/flex'
+                  ? 'flex'
+                  : page === '/services'
+                    ? 'services'
+                    : page === '/compare'
+                      ? 'compare'
+                      : page === '/saved'
+                        ? 'saved'
+                        : page === '/calculators'
+                          ? 'brokerage-calc'
+                          : page === '/intelligence'
+                            ? 'pune-intel'
+                            : 'dashboard';
   return { route, propertySlug: null, projectSlug: null, directoryRoute: null, urlRef };
 }
 
@@ -716,6 +718,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [authHydrating, setAuthHydrating] = useState(true);
   const workspaceRequest = useRef(0);
   const adminSummaryRequest = useRef(0);
+  const loadedAdminGroups = useRef<Set<string>>(new Set());
   const [inventoryLoadError, setInventoryLoadError] = useState<string | null>(null);
   const [editingUploadProperty, setEditingUploadProperty] = useState<PropertyItem | null>(null);
   const [projectStats, setProjectStats] = useState<ProjectDirectoryStats>({
@@ -869,7 +872,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const resetRootBrowserPathIfDetail = () => {
     if (typeof window === 'undefined') return;
     if (
-      /^\/(property|properties|projects|project-admin|tlc-connect|shorts|flex|services|compare|saved|calculators|intelligence)(?:\/|$)/i.test(window.location.pathname) ||
+      /^\/(property|properties|projects|project-admin|tlc-connect|shorts|flex|services|compare|saved|calculators|intelligence|share-intake|intake)(?:\/|$)/i.test(window.location.pathname) ||
       parseDirectorySeoPath(window.location.pathname) !== null
     ) {
       const suffix = activeReferral?.refToken
@@ -1009,7 +1012,8 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         nextRoute === 'compare' ||
         nextRoute === 'saved' ||
         nextRoute === 'brokerage-calc' ||
-        nextRoute === 'pune-intel'
+        nextRoute === 'pune-intel' ||
+        nextRoute === 'share-intake'
       ) {
         const path =
           nextRoute === 'explore'
@@ -1032,9 +1036,13 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                             ? '/project-admin'
                             : nextRoute === 'tlc-connect'
                               ? '/tlc-connect'
-                              : '/projects';
+                              : nextRoute === 'share-intake'
+                                ? '/share-intake'
+                                : '/projects';
         const ref = activeReferral?.refToken;
-        if (window.location.pathname !== path) {
+        if (nextRoute === 'share-intake' && /^\/(share-intake|intake\/share|intake)(?:\/|$)/i.test(window.location.pathname)) {
+          // Keep current intake pathname and query params (?reviewId=... / ?receiving=1) intact
+        } else if (window.location.pathname !== path) {
           window.history.pushState(null, '', path + (ref ? '?ref=' + encodeURIComponent(ref) : ''));
         }
       } else {
@@ -1157,18 +1165,50 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   };
 
-  const requestAdminSummary = async (current: () => boolean, staff: boolean): Promise<boolean> => {
+  const summaryCacheKey = (accountId: string, role: UserRole) =>
+    `tlc_admin_summary_swr:${accountId}:${role}`;
+
+  const readCachedAdminSummary = (accountId: string, role: UserRole): AdminDashboardSummaryPayload | null => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = window.sessionStorage.getItem(summaryCacheKey(accountId, role));
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { savedAt?: number; summary?: AdminDashboardSummaryPayload };
+      if (!parsed?.summary || typeof parsed.savedAt !== 'number') return null;
+      if (Date.now() - parsed.savedAt > 5 * 60_000) return null;
+      return parsed.summary;
+    } catch {
+      return null;
+    }
+  };
+
+  const requestAdminSummary = async (
+    current: () => boolean,
+    staff: boolean,
+    cacheAccount?: { id: string; role: UserRole }
+  ): Promise<boolean> => {
     if (!staff || !current()) return false;
     const request = ++adminSummaryRequest.current;
     const valid = () => current() && request === adminSummaryRequest.current;
     const summaryRes = await tlcApi.getAdminDashboardSummary();
     if (!valid() || !summaryRes.ok || !summaryRes.data) return false;
-    const summary = {
+    const summary: AdminDashboardSummaryPayload = {
       stats: summaryRes.data.stats,
       projectsSource: summaryRes.data.projectsSource,
       masterSheetSync: summaryRes.data.masterSheetSync,
     };
     setAdminSummary(previous => valid() ? summary : previous);
+    const keyAccount = cacheAccount ?? (activeAccount?.id && isInternalStaffRole(activeAccount.role) ? { id: activeAccount.id, role: activeAccount.role } : null);
+    if (typeof window !== 'undefined' && keyAccount) {
+      try {
+        window.sessionStorage.setItem(
+          summaryCacheKey(keyAccount.id, keyAccount.role),
+          JSON.stringify({ savedAt: Date.now(), summary })
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
     return true;
   };
 
@@ -1319,8 +1359,8 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const sessionGeneration = getSessionGeneration();
     const canSeeBrokerData = canAccessReverificationInventory(principal.role);
     const isStaff = isInternalStaffRole(principal.role);
-    const canAdminUsers = canApprovePublish(principal.role);
     const canSignReferral = principal.role === UserRole.BROKER || isStaff;
+    const eagerBrokerData = canSeeBrokerData && !isStaff;
     void loadOwnListingSummaries(principal.id, principal.role, principal.status);
 
     const [
@@ -1329,34 +1369,40 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       enqRes,
       revPropRes,
       revReqRes,
-      brkRes,
+      , // Brokers lazy-loaded when opening TLC Connect / CRM / Review
       reqRes,
       , // Summary applies independently of the slower workspace requests.
-      usersRes,
-      incRes,
-      adminMediaRes,
-      sourceMissingRes,
+      , // Admin users lazy-loaded inside Settings -> Access & Users / Review -> KYC
+      , // Incomplete inventory lazy-loaded inside Legacy archive / Settings -> Data Sync
+      , // Central media lazy-loaded inside Upload / Review -> Properties & Media
+      , // Source-missing properties lazy-loaded inside Legacy archive / Settings -> Data Sync
       refTokenRes,
       devRes,
     ] = await Promise.all([
       tlcApi.getPublicProperties(),
       tlcApi.getProjects(),
       tlcApi.getEnquiries(),
-      canSeeBrokerData ? tlcApi.getReverificationProperties() : Promise.resolve(null),
-      canSeeBrokerData ? tlcApi.getReverificationRequests() : Promise.resolve(null),
-      canAdminUsers ? tlcApi.getBrokers() : Promise.resolve(null),
-      canSeeBrokerData ? tlcApi.getBrokerRequirements() : Promise.resolve(null),
-      requestAdminSummary(() => sessionGeneration === getSessionGeneration(), isStaff),
-      canAdminUsers ? tlcApi.getAdminUsers() : Promise.resolve(null),
-      canAdminUsers ? tlcApi.getIncompleteInventory() : Promise.resolve(null),
-      isStaff ? tlcApi.getAdminCentralMedia() : Promise.resolve(null),
-      isStaff ? tlcApi.getSourceMissingProperties() : Promise.resolve(null),
+      eagerBrokerData ? tlcApi.getReverificationProperties() : Promise.resolve(null),
+      eagerBrokerData ? tlcApi.getReverificationRequests() : Promise.resolve(null),
+      Promise.resolve(null),
+      eagerBrokerData ? tlcApi.getBrokerRequirements() : Promise.resolve(null),
+      requestAdminSummary(() => sessionGeneration === getSessionGeneration(), isStaff, { id: principal.id, role: principal.role }),
+      Promise.resolve(null),
+      Promise.resolve(null),
+      Promise.resolve(null),
+      Promise.resolve(null),
       canSignReferral ? tlcApi.getMyReferralToken() : Promise.resolve(null),
-      tlcApi.getPublicDevelopers().catch(() => null),
+      !isStaff ? tlcApi.getPublicDevelopers().catch(() => null) : Promise.resolve(null),
     ]);
 
     // Discard private workspace responses from an account that has since changed.
     if (sessionGeneration !== getSessionGeneration()) return;
+
+    const usersRes = null as { ok: boolean; data?: { users: AdminManagedUserRecord[] } } | null;
+    const incRes = null as { ok: boolean; data?: { incompleteRecords: IncompleteInventoryRecord[]; duplicateRecords: DuplicateLogRecord[]; resolvedCount: number; syncedAt: string | null } } | null;
+    const adminMediaRes = null as { ok: boolean; data?: { items: PropertyMediaItem[] } } | null;
+    const sourceMissingRes = null as { ok: boolean; data?: { items: PropertyItem[] } } | null;
+    const brkRes = null as { ok: boolean; data?: { items: BrokerProfile[] } } | null;
 
     if (devRes?.ok && Array.isArray(devRes.data?.developers) && devRes.data.developers.length > 0) {
       setDevelopersState(devRes.data.developers);
@@ -1461,8 +1507,10 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const applyAuthenticatedPrincipal = async (principal: ServerPrincipal, preservePublicRoute = false) => {
     const acc = principalToUserAccount(principal);
     ownListingRequest.current++;
+    loadedAdminGroups.current.clear();
     setOwnListingData(null);
-    setAdminSummary(null);
+    const cachedSummary = isInternalStaffRole(acc.role) ? readCachedAdminSummary(acc.id, acc.role) : null;
+    setAdminSummary(cachedSummary);
     setSourceMissingProperties([]);
     setIncompleteInventory([]);
     setDuplicateExclusions([]);
@@ -1495,7 +1543,9 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const pendingTarget = pendingRouteRef.current;
     pendingRouteRef.current = null;
     const canUsePending = Boolean(pendingTarget && canAccessRoute(acc.role, pendingTarget));
-    const keepRoute = preservePublicRoute && (route === 'property-detail' || route === 'project-detail');
+    const keepRoute =
+      preservePublicRoute &&
+      (route === 'property-detail' || route === 'project-detail' || route === 'share-intake');
     const targetRoute = canUsePending && pendingTarget
       ? pendingTarget
       : keepRoute
@@ -1510,6 +1560,86 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAuthModalOpen(false);
     await hydrateAuthenticatedData(principal);
   };
+
+  // Lazy-load secondary admin datasets only when their respective route is opened
+  useEffect(() => {
+    if (!isAuthenticated || !isInternalStaffRole(activeAccount.role)) return;
+    const generation = getSessionGeneration();
+    const canAdmin = canApprovePublish(activeAccount.role);
+    const key = (group: string) => `${generation}:${group}`;
+
+    if (
+      (route === 'reverification' || route === 'explore') &&
+      !loadedAdminGroups.current.has(key('reverification'))
+    ) {
+      loadedAdminGroups.current.add(key('reverification'));
+      void Promise.all([
+        tlcApi.getReverificationProperties().catch(() => null),
+        route === 'reverification' ? tlcApi.getReverificationRequests().catch(() => null) : Promise.resolve(null),
+      ]).then(([revPropRes, revReqRes]) => {
+        if (generation !== getSessionGeneration()) return;
+        setState((s) => {
+          const map = new Map<string, PropertyItem>(s.properties.map((p) => [p.id, p]));
+          if (revPropRes?.ok && Array.isArray(revPropRes.data?.items)) {
+            for (const p of revPropRes.data.items) map.set(p.id, p);
+          }
+          return {
+            ...s,
+            properties: Array.from(map.values()),
+            reverificationRequests:
+              revReqRes?.ok && Array.isArray(revReqRes.data?.items)
+                ? revReqRes.data.items
+                : s.reverificationRequests,
+          };
+        });
+      });
+    }
+
+    if (
+      canAdmin &&
+      (route === 'tlc-connect' || route === 'crm' || route === 'enquiries') &&
+      !loadedAdminGroups.current.has(key('brokers'))
+    ) {
+      loadedAdminGroups.current.add(key('brokers'));
+      void tlcApi.getBrokers().catch(() => null).then((brkRes) => {
+        if (generation !== getSessionGeneration() || !brkRes?.ok || !Array.isArray(brkRes.data?.items)) return;
+        setState((s) => ({ ...s, brokerProfiles: brkRes.data!.items }));
+      });
+    }
+
+    if (
+      (route === 'matcher' || route === 'tlc-connect' || route === 'reverification') &&
+      !loadedAdminGroups.current.has(key('requirements'))
+    ) {
+      loadedAdminGroups.current.add(key('requirements'));
+      void tlcApi.getBrokerRequirements().catch(() => null).then((reqRes) => {
+        if (generation !== getSessionGeneration() || !reqRes?.ok || !Array.isArray(reqRes.data?.items)) return;
+        setState((s) => ({ ...s, brokerRequirements: reqRes.data!.items }));
+      });
+    }
+
+    if (
+      (route === 'upload' || route === 'share-intake') &&
+      !loadedAdminGroups.current.has(key('central-media'))
+    ) {
+      loadedAdminGroups.current.add(key('central-media'));
+      void tlcApi.getAdminCentralMedia().catch(() => null).then((mediaRes) => {
+        if (generation !== getSessionGeneration() || !mediaRes?.ok || !Array.isArray(mediaRes.data?.items)) return;
+        setState((s) => ({ ...s, centralMediaLibrary: mediaRes.data!.items }));
+      });
+    }
+
+    if (
+      (route === 'projects' || route === 'project-detail') &&
+      !loadedAdminGroups.current.has(key('developers'))
+    ) {
+      loadedAdminGroups.current.add(key('developers'));
+      void tlcApi.getPublicDevelopers().catch(() => null).then((devRes) => {
+        if (generation !== getSessionGeneration() || !devRes?.ok || !Array.isArray(devRes.data?.developers) || devRes.data.developers.length === 0) return;
+        setDevelopersState(devRes.data.developers);
+      });
+    }
+  }, [route, isAuthenticated, activeAccount.id, activeAccount.role]);
 
   useEffect(() => {
     let active = true;
@@ -1808,6 +1938,19 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const clearAuthenticatedWorkspace = () => {
     ownListingRequest.current++;
+    loadedAdminGroups.current.clear();
+    if (typeof window !== 'undefined') {
+      try {
+        for (let i = window.sessionStorage.length - 1; i >= 0; i--) {
+          const k = window.sessionStorage.key(i);
+          if (k && k.startsWith('tlc_admin_summary_swr:')) {
+            window.sessionStorage.removeItem(k);
+          }
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
     setOwnListingData(null);
     setAdminSummary(null);
     setEditingUploadProperty(null);

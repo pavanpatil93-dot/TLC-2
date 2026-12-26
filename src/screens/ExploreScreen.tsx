@@ -659,6 +659,18 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                 {properties.length} total records · filter by transaction or status
               </p>
             </div>
+            <div className="inline-flex rounded-lg bg-[#F4F2EE] dark:bg-[#20272C] p-1 text-xs font-semibold">
+              <span className="px-3 py-1.5 rounded-md bg-white dark:bg-[#171C20] text-[#202629] dark:text-[#F5F5F2] shadow-xs">
+                Inventory
+              </span>
+              <button
+                type="button"
+                onClick={() => setRoute('projects')}
+                className="px-3 py-1.5 rounded-md text-[#646D72] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]"
+              >
+                Projects
+              </button>
+            </div>
           </div>
 
           <SegmentedButtons<'all' | 'lease' | 'sale' | 'archived'>
