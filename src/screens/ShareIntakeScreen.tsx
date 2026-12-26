@@ -40,11 +40,16 @@ import {
   type AiPropertyParsePayload,
   type ParsedAreaBasis,
   type ParsedPropertyUnit,
+  FLOOR_OPTIONS,
   calculateGrossYieldPct,
+  computeFileDedupeKey,
   computeParserMissingFields,
+  computePublishGateChecklist,
+  computeUnitLiveMetrics,
   deterministicParsePropertyUpload,
   emptyUnit,
   extractContactsVault,
+  normalizeUnitNumberPreservingFormat,
   parseIndianMoney,
 } from '../utils/aiPropertyParser';
 
@@ -203,6 +208,11 @@ export const ShareIntakeScreen: React.FC = () => {
   const [parsed, setParsed] = useState<AiPropertyParsePayload | null>(null);
   const [selectedUnitIndices, setSelectedUnitIndices] = useState<number[]>([]);
   const [vaultDraftInput, setVaultDraftInput] = useState('');
+  const [dedupeNotice, setDedupeNotice] = useState<string | null>(null);
+  const [editingUnitIdx, setEditingUnitIdx] = useState<number | null>(null);
+  const [demandBudget, setDemandBudget] = useState('');
+  const [demandLocalities, setDemandLocalities] = useState('');
+  const [demandSizeRange, setDemandSizeRange] = useState('');
 
   // Step 3: Segmented Attach vs. Create switcher
   const [step3Tab, setStep3Tab] = useState<Step3Tab>('attach');
@@ -327,21 +337,38 @@ export const ShareIntakeScreen: React.FC = () => {
 
   const handleAddFiles = (fileList: FileList | null) => {
     if (!fileList) return;
-    const next: ShareIntakeItem[] = Array.from(fileList).map((file, idx) => {
-      const isPdf =
-        file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
-      return {
-        id: `manual-${Date.now()}-${idx}`,
-        name: file.name,
-        mimeType: file.type || (isPdf ? 'application/pdf' : 'image/jpeg'),
-        size: file.size,
-        isPdf,
-        previewUrl: isPdf ? '' : URL.createObjectURL(file),
-        blob: file,
-        category: isPdf ? 'Brochure PDF' : defaultCategory,
-      };
+    setDedupeNotice(null);
+    setItems((prev) => {
+      const seen = new Set(
+        prev.map((it) => computeFileDedupeKey({ name: it.name, size: it.size, type: it.mimeType }))
+      );
+      const added: ShareIntakeItem[] = [];
+      let skipped = 0;
+      Array.from(fileList).forEach((file, idx) => {
+        const key = computeFileDedupeKey({ name: file.name, size: file.size, type: file.type });
+        if (seen.has(key)) {
+          skipped += 1;
+          return;
+        }
+        seen.add(key);
+        const isPdf =
+          file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+        added.push({
+          id: `manual-${Date.now()}-${idx}`,
+          name: file.name,
+          mimeType: file.type || (isPdf ? 'application/pdf' : 'image/jpeg'),
+          size: file.size,
+          isPdf,
+          previewUrl: isPdf ? '' : URL.createObjectURL(file),
+          blob: file,
+          category: isPdf ? 'Brochure PDF' : defaultCategory,
+        });
+      });
+      if (skipped > 0) {
+        setDedupeNotice(`Skipped ${skipped} duplicate file(s) already in this batch.`);
+      }
+      return [...prev, ...added];
     });
-    setItems((prev) => [...prev, ...next]);
   };
 
   const moveItem = (idx: number, dir: -1 | 1) => {
@@ -529,18 +556,104 @@ export const ShareIntakeScreen: React.FC = () => {
     }
   };
 
-  const missingChecklist = useMemo(() => {
-    const list: string[] = [];
-    if (!extracted.projectName?.trim()) list.push('Project / Building Name');
-    if (!extracted.microMarket?.trim()) list.push('Micro-Market / Locality');
-    if (draftMode === 'unit') {
-      if (!unitNumber.trim()) list.push('Unit / Suite Number');
-      if (!extracted.carpetAreaSqft) list.push('Carpet Area (sq.ft)');
-      if (!extracted.askingPsf && !extracted.askingRent) list.push('Asking Price / Rent (or PSF)');
-      if (!contactInfo.trim()) list.push('Owner / Broker / Developer Contact');
+  const updateParsedUnit = (idx: number, patch: Partial<ParsedPropertyUnit>) => {
+    updateParsed((prev) => {
+      const units = prev.units.length > 0 ? [...prev.units] : [emptyUnit()];
+      units[idx] = { ...units[idx], ...patch };
+      return { ...prev, units };
+    });
+  };
+
+  const handleSaveDemandMandate = async () => {
+    setSavingDraft(true);
+    setSaveMessage(null);
+    try {
+      const note = [
+        'DEMAND / MANDATE INTAKE',
+        demandLocalities.trim() ? `Preferred Localities: ${demandLocalities.trim()}` : '',
+        demandSizeRange.trim() ? `Size Range: ${demandSizeRange.trim()}` : '',
+        demandBudget.trim() ? `Budget: ${demandBudget.trim()}` : '',
+        sharedText.trim(),
+      ]
+        .filter(Boolean)
+        .join(' | ');
+      const payload: PropertyItem = {
+        id: `share-mandate-${Date.now()}`,
+        propertyCode: `TLC-REQ-${Date.now().toString().slice(-4)}`,
+        dateAdded: new Date().toISOString().slice(0, 10),
+        tab: InventoryTab.OFFICE_LEASE,
+        portfolio: 'Commercial',
+        transactionType: 'Lease',
+        projectName: extracted.projectName || 'Client Mandate / Requirement',
+        location: demandLocalities.trim() || extracted.microMarket || 'Pune',
+        unitNumber: demandSizeRange.trim() || 'Flexible',
+        floor: 'Any',
+        propertyType: parsed?.units[0]?.asset_type || 'Office',
+        subType: 'Client Requirement',
+        carpetAreaSqFt: 0,
+        builtUpAreaSqFt: 0,
+        priceOrRent: parseIndianMoney(demandBudget) ?? 0,
+        priceSale: null,
+        rent: null,
+        deposit: null,
+        roiPercent: null,
+        possession: 'Immediate',
+        furnishing: 'Unfurnished' as PropertyItem['furnishing'],
+        lastVerifiedDate: new Date().toISOString().slice(0, 10),
+        verifiedBy: activeAccount.name || 'TLC Team',
+        ownerName: contactInfo.trim() || parsed?.contacts_vault[0]?.name || 'Mandate Intake',
+        ownerPhone: parsed?.contacts_vault[0]?.phone || '',
+        source: 'Demand / Mandate Share Intake',
+        remarks: note,
+        images: [],
+        availabilityStatus: AvailabilityStatus.AVAILABLE,
+        verificationStatus: VerificationStatus.PENDING,
+        archiveStatus: ArchiveStatus.ACTIVE,
+        approvalStatus: 'Draft',
+        lastUpdated: new Date().toISOString(),
+      };
+      const res = await tlcApi.createProperty(payload, false);
+      await clearLatestShareBatch();
+      setSaveMessage({
+        ok: Boolean(res.ok),
+        text: res.ok
+          ? 'Saved Demand / Mandate to Enquiries queue.'
+          : res.message || 'Could not save mandate.',
+      });
+    } catch (err) {
+      setSaveMessage({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Failed to save mandate.',
+      });
+    } finally {
+      setSavingDraft(false);
     }
-    return list;
-  }, [extracted, draftMode, unitNumber, contactInfo]);
+  };
+
+  const publishGateItems = useMemo(() => {
+    const primaryUnit = parsed?.units[0];
+    const metrics = primaryUnit ? computeUnitLiveMetrics(primaryUnit) : null;
+    return computePublishGateChecklist({
+      draftMode,
+      projectName: extracted.projectName || parsed?.project.name || null,
+      microMarket: extracted.microMarket || parsed?.project.micro_market || null,
+      constructionStatus: extracted.possessionStatus || 'Ready to Move',
+      areaSqft: metrics?.effectiveAreaSqft ?? extracted.carpetAreaSqft ?? null,
+      areaBasis: primaryUnit?.area_basis ?? (extracted.carpetAreaSqft ? 'carpet' : 'unknown'),
+      priceOrRent:
+        primaryUnit?.rent_monthly ??
+        primaryUnit?.asking_price ??
+        extracted.askingRent ??
+        extracted.askingPsf ??
+        null,
+      hasSource: Boolean(sharedText.trim() || items.length > 0 || parsed),
+    });
+  }, [draftMode, extracted, parsed, sharedText, items.length]);
+
+  const missingChecklist = useMemo(
+    () => publishGateItems.filter((item) => !item.ok).map((item) => item.label),
+    [publishGateItems]
+  );
 
   const isPublishBlockedByDuplicate =
     draftMode === 'project' && hasStrongDuplicate && !confirmedNonDuplicate;
@@ -907,6 +1020,16 @@ export const ShareIntakeScreen: React.FC = () => {
           </div>
         )}
 
+        {dedupeNotice && (
+          <p
+            role="status"
+            data-file-dedupe-notice="true"
+            className="rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-[#2C200B] px-3 py-1.5 text-[11px] font-semibold text-amber-950 dark:text-amber-200"
+          >
+            {dedupeNotice}
+          </p>
+        )}
+
         <div>
           <label
             htmlFor="tlc-share-notes"
@@ -1184,9 +1307,43 @@ export const ShareIntakeScreen: React.FC = () => {
             </div>
 
             {parsed?.kind === 'demand' && (
-              <div className="rounded-xl border border-purple-300 dark:border-purple-700/70 bg-purple-50 dark:bg-purple-950/30 px-3 py-2 text-xs text-purple-950 dark:text-purple-100">
-                <span className="font-bold">Requirement / Mandate Detected</span> — kept as{' '}
-                <code className="font-mono-num">demand</code> without forcing a single supply unit.
+              <div
+                data-demand-mandate-card="true"
+                className="rounded-xl border border-purple-300 dark:border-purple-700/70 bg-purple-50 dark:bg-purple-950/30 p-3 space-y-2.5 text-xs text-purple-950 dark:text-purple-100"
+              >
+                <p className="font-bold">
+                  Requirement / Mandate Detected — route directly to Enquiries / Mandates
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <label className="space-y-1">
+                    <span className="font-semibold">Preferred Micro-Markets</span>
+                    <input
+                      value={demandLocalities}
+                      onChange={(e) => setDemandLocalities(e.target.value)}
+                      placeholder={extracted.microMarket || 'e.g. Baner, Kharadi'}
+                      className="w-full min-h-10 px-2.5 rounded-lg border border-purple-300 dark:border-purple-700 bg-white dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="font-semibold">Size Range (sq.ft.)</span>
+                    <input
+                      value={demandSizeRange}
+                      onChange={(e) => setDemandSizeRange(e.target.value)}
+                      placeholder={parsed.units[0]?.area_range_sqft || 'e.g. 600 - 5,000'}
+                      className="w-full min-h-10 px-2.5 rounded-lg border border-purple-300 dark:border-purple-700 bg-white dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="font-semibold">Budget Range</span>
+                    <input
+                      inputMode="decimal"
+                      value={demandBudget}
+                      onChange={(e) => setDemandBudget(e.target.value)}
+                      placeholder="e.g. ₹1.5 Lac/mo or ₹2 Cr"
+                      className="w-full min-h-10 px-2.5 rounded-lg border border-purple-300 dark:border-purple-700 bg-white dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
+                    />
+                  </label>
+                </div>
               </div>
             )}
 
@@ -1314,10 +1471,13 @@ export const ShareIntakeScreen: React.FC = () => {
                   {parsed.units.map((u, idx) => {
                     const checked = selectedUnitIndices.includes(idx);
                     const cb = u.cost_breakdown;
+                    const metrics = computeUnitLiveMetrics(u);
+                    const isEditing = editingUnitIdx === idx;
+                    const isPreLeased = u.transaction_type === 'pre_leased';
                     return (
                       <div
                         key={`parsed-unit-${idx}`}
-                        className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-2.5 space-y-1.5"
+                        className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-2.5 space-y-2"
                       >
                         <div className="flex items-start gap-2 min-w-0">
                           {parsed.units.length > 1 && (
@@ -1329,45 +1489,65 @@ export const ShareIntakeScreen: React.FC = () => {
                               className="mt-0.5 h-4 w-4 accent-[#E96932] shrink-0"
                             />
                           )}
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-bold text-[#202629] dark:text-[#F5F5F2]">
-                                {u.label || (u.unit_number ? `Unit ${u.unit_number}` : `Unit ${idx + 1}`)}
-                              </span>
-                              {u.floor && (
-                                <span className="px-1.5 py-0.5 rounded bg-[#F4F2EE] dark:bg-[#232A30] text-[10px] font-semibold text-[#525A5F] dark:text-[#B4BDC2]">
-                                  {u.floor}
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-bold text-[#202629] dark:text-[#F5F5F2]">
+                                  {u.label || (u.unit_number ? `Unit ${u.unit_number}` : `Unit ${idx + 1}`)}
                                 </span>
-                              )}
-                              {u.plan_status && (
-                                <span
-                                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                                    u.plan_status === 'Proposed'
-                                      ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-200'
-                                      : 'bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-200'
-                                  }`}
-                                >
-                                  {u.plan_status}
-                                </span>
-                              )}
-                              {u.asset_type && (
-                                <span className="text-[10.5px] text-[#5C6469] dark:text-[#9AA3A8]">
-                                  {u.asset_type}
-                                </span>
-                              )}
+                                {u.floor && (
+                                  <span className="px-1.5 py-0.5 rounded bg-[#F4F2EE] dark:bg-[#232A30] text-[10px] font-semibold text-[#525A5F] dark:text-[#B4BDC2]">
+                                    Floor: {u.floor}
+                                  </span>
+                                )}
+                                {u.wing && (
+                                  <span className="px-1.5 py-0.5 rounded bg-[#F4F2EE] dark:bg-[#232A30] text-[10px] font-semibold text-[#525A5F] dark:text-[#B4BDC2]">
+                                    Wing {u.wing}
+                                  </span>
+                                )}
+                                {isPreLeased && (
+                                  <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200 text-[10px] font-bold">
+                                    Pre-Leased
+                                  </span>
+                                )}
+                                {u.plan_status && (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                      u.plan_status === 'Proposed'
+                                        ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-200'
+                                        : 'bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-200'
+                                    }`}
+                                  >
+                                    {u.plan_status}
+                                  </span>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setEditingUnitIdx(isEditing ? null : idx)}
+                                className="h-7 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-[10.5px] font-semibold text-[#202629] dark:text-[#F5F5F2]"
+                              >
+                                {isEditing ? 'Done' : 'Edit & Recalc'}
+                              </button>
                             </div>
 
+                            {/* Live Summary Metrics */}
                             <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[#3B4246] dark:text-[#C4CDD2]">
                               {u.area_range_sqft ? (
                                 <span className="font-mono-num">Range: {u.area_range_sqft}</span>
-                              ) : u.area_sqft ? (
+                              ) : metrics.effectiveAreaSqft ? (
                                 <span className="font-mono-num">
-                                  {u.area_sqft.toLocaleString('en-IN')} sq.ft. ({u.area_basis})
+                                  {metrics.effectiveAreaSqft.toLocaleString('en-IN')} sq.ft. ({u.area_basis})
+                                  {metrics.areaSqmSubtle ? (
+                                    <span className="text-[#646D72] dark:text-[#8E989E] ml-1">
+                                      · {metrics.areaSqmSubtle} sq.mt
+                                    </span>
+                                  ) : null}
                                 </span>
                               ) : null}
-                              {u.dimensions_label && (
-                                <span className="text-[#525A5F] dark:text-[#9AA3A8]">
-                                  {u.dimensions_label}
+                              {metrics.equivalentPsf && (
+                                <span className="font-mono-num">
+                                  Eq. PSF: ₹{metrics.equivalentPsf.toLocaleString('en-IN')}
                                 </span>
                               )}
                               {u.rent_monthly && (
@@ -1375,17 +1555,217 @@ export const ShareIntakeScreen: React.FC = () => {
                                   Rent: {formatInrCompact(u.rent_monthly)}/mo
                                 </span>
                               )}
-                              {u.asking_price && (
+                              {metrics.allInTotal && (
                                 <span className="font-mono-num font-semibold">
-                                  Price: {formatInrCompact(u.asking_price)}
+                                  All-In: {formatInrCompact(metrics.allInTotal)}
                                 </span>
                               )}
-                              {u.gross_yield_pct !== null && (
+                              {metrics.grossYieldPct !== null && (
                                 <span className="font-mono-num font-bold text-emerald-700 dark:text-emerald-400">
-                                  Yield: {u.gross_yield_pct}%
+                                  Gross Yield: {metrics.grossYieldPct}%
                                 </span>
                               )}
                             </div>
+
+                            {/* Pre-Leased Side-by-Side Breakdown */}
+                            {isPreLeased && (
+                              <div
+                                data-preleased-grid="true"
+                                className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 rounded-lg bg-emerald-50/60 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/50 p-2 text-[10.5px]"
+                              >
+                                <div>
+                                  <span className="text-[#646D72] block">Tenant</span>
+                                  <span className="font-semibold">{u.tenant_name || '—'}</span>
+                                </div>
+                                <div>
+                                  <span className="text-[#646D72] block">Lease / Lock-in</span>
+                                  <span className="font-mono-num font-semibold">
+                                    {u.lease_years ? `${u.lease_years} yr` : '—'} /{' '}
+                                    {u.lock_in_years ? `${u.lock_in_years} yr` : '—'}
+                                  </span>
+                                </div>
+                                <div>
+                                  <span className="text-[#646D72] block">Monthly Rent</span>
+                                  <span className="font-mono-num font-semibold">
+                                    {formatInrCompact(u.rent_monthly)}
+                                  </span>
+                                </div>
+                                <div>
+                                  <span className="text-[#646D72] block">Escalation</span>
+                                  <span className="font-semibold">{u.escalation || '—'}</span>
+                                </div>
+                                <div>
+                                  <span className="text-[#646D72] block">Deposit</span>
+                                  <span className="font-mono-num font-semibold">
+                                    {formatInrCompact(u.deposit)}
+                                  </span>
+                                </div>
+                                <div>
+                                  <span className="text-[#646D72] block">CAM / Maint.</span>
+                                  <span className="font-mono-num font-semibold">
+                                    {formatInrCompact(u.cam ?? u.maintenance)}
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Discrepancy Warning Badges (GST excl/incl, package vs itemized) */}
+                            {metrics.discrepancyWarnings.length > 0 && (
+                              <div className="space-y-1" data-unit-discrepancy-warnings="true">
+                                {metrics.discrepancyWarnings.map((w, wi) => (
+                                  <p
+                                    key={`warn-${wi}`}
+                                    className="rounded-lg bg-amber-50 dark:bg-[#2C200B] border border-amber-300 dark:border-amber-700 px-2 py-1 text-[10.5px] font-semibold text-amber-950 dark:text-amber-200"
+                                  >
+                                    ⚠ {w}
+                                  </p>
+                                ))}
+                              </div>
+                            )}
+
+                            {/* Inline Edit-in-Place + Floor/Wing/Basis Controls */}
+                            {isEditing && (
+                              <div
+                                data-unit-inline-editor="true"
+                                className="rounded-lg border border-[#E96932]/40 bg-[#FFF9F6] dark:bg-[#1F1713] p-2.5 space-y-2 text-[11px]"
+                              >
+                                <div className="grid grid-cols-3 gap-1.5">
+                                  <label className="space-y-0.5">
+                                    <span className="font-semibold text-[#525A5F]">Unit No.</span>
+                                    <input
+                                      value={u.unit_number || ''}
+                                      onChange={(e) =>
+                                        updateParsedUnit(idx, {
+                                          unit_number: normalizeUnitNumberPreservingFormat(e.target.value) || null,
+                                        })
+                                      }
+                                      placeholder="01 / 702-A"
+                                      className="w-full h-9 px-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-xs font-mono-num"
+                                    />
+                                  </label>
+                                  <label className="space-y-0.5">
+                                    <span className="font-semibold text-[#525A5F]">Floor</span>
+                                    <select
+                                      aria-label="Select floor"
+                                      value={u.floor || ''}
+                                      onChange={(e) =>
+                                        updateParsedUnit(idx, { floor: e.target.value || null })
+                                      }
+                                      className="w-full h-9 px-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-xs"
+                                    >
+                                      <option value="">Floor…</option>
+                                      {FLOOR_OPTIONS.map((fl) => (
+                                        <option key={fl} value={fl}>
+                                          {fl}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </label>
+                                  <label className="space-y-0.5">
+                                    <span className="font-semibold text-[#525A5F]">Wing</span>
+                                    <input
+                                      value={u.wing || ''}
+                                      onChange={(e) =>
+                                        updateParsedUnit(idx, { wing: e.target.value.trim() || null })
+                                      }
+                                      placeholder="e.g. A"
+                                      className="w-full h-9 px-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-xs"
+                                    />
+                                  </label>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-semibold text-[#525A5F]">Area Basis:</span>
+                                  {(['carpet', 'built_up', 'saleable'] as ParsedAreaBasis[]).map((basis) => {
+                                    const active = u.area_basis === basis;
+                                    return (
+                                      <button
+                                        key={basis}
+                                        type="button"
+                                        aria-pressed={active}
+                                        onClick={() => updateParsedUnit(idx, { area_basis: basis })}
+                                        className={`h-7 px-2.5 rounded-full text-[10.5px] font-semibold border ${
+                                          active
+                                            ? 'bg-[#E96932] text-[#121619] border-[#E96932]'
+                                            : 'border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619]'
+                                        }`}
+                                      >
+                                        {basis === 'built_up' ? 'Built-up' : basis === 'carpet' ? 'Carpet' : 'Saleable'}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+
+                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                                  <label className="space-y-0.5">
+                                    <span className="font-semibold text-[#525A5F]">Area sq.ft</span>
+                                    <input
+                                      inputMode="decimal"
+                                      value={u.area_sqft ?? ''}
+                                      onChange={(e) =>
+                                        updateParsedUnit(idx, {
+                                          area_sqft: parseIndianMoney(e.target.value),
+                                          carpet_sqft:
+                                            u.area_basis === 'carpet'
+                                              ? parseIndianMoney(e.target.value)
+                                              : u.carpet_sqft,
+                                        })
+                                      }
+                                      className="w-full h-9 px-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-xs font-mono-num"
+                                    />
+                                  </label>
+                                  <label className="space-y-0.5">
+                                    <span className="font-semibold text-[#525A5F]">Rent/mo ₹</span>
+                                    <input
+                                      inputMode="decimal"
+                                      value={u.rent_monthly ?? ''}
+                                      onChange={(e) => {
+                                        const rent_monthly = parseIndianMoney(e.target.value);
+                                        updateParsedUnit(idx, {
+                                          rent_monthly,
+                                          gross_yield_pct: calculateGrossYieldPct(
+                                            rent_monthly,
+                                            u.asking_price
+                                          ),
+                                        });
+                                      }}
+                                      className="w-full h-9 px-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-xs font-mono-num"
+                                    />
+                                  </label>
+                                  <label className="space-y-0.5">
+                                    <span className="font-semibold text-[#525A5F]">Asking ₹</span>
+                                    <input
+                                      inputMode="decimal"
+                                      value={u.asking_price ?? ''}
+                                      onChange={(e) => {
+                                        const asking_price = parseIndianMoney(e.target.value);
+                                        updateParsedUnit(idx, {
+                                          asking_price,
+                                          gross_yield_pct: calculateGrossYieldPct(
+                                            u.rent_monthly,
+                                            asking_price
+                                          ),
+                                        });
+                                      }}
+                                      className="w-full h-9 px-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-xs font-mono-num"
+                                    />
+                                  </label>
+                                  <label className="space-y-0.5">
+                                    <span className="font-semibold text-[#525A5F]">Loading %</span>
+                                    <input
+                                      inputMode="decimal"
+                                      value={u.loading_pct ?? ''}
+                                      onChange={(e) =>
+                                        updateParsedUnit(idx, {
+                                          loading_pct: parseIndianMoney(e.target.value),
+                                        })
+                                      }
+                                      className="w-full h-9 px-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-xs font-mono-num"
+                                    />
+                                  </label>
+                                </div>
+                              </div>
+                            )}
 
                             {cb && (
                               <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10.5px] text-[#5C6469] dark:text-[#9AA3A8] pt-0.5">
@@ -1579,6 +1959,7 @@ export const ShareIntakeScreen: React.FC = () => {
                           <input
                             data-missing-input={key}
                             type="number"
+                            inputMode="decimal"
                             min={1}
                             value={parsed.units[0]?.area_sqft ?? extracted.carpetAreaSqft ?? ''}
                             onChange={(e) => {
@@ -1641,6 +2022,8 @@ export const ShareIntakeScreen: React.FC = () => {
                           <div className="flex gap-1.5">
                             <input
                               data-missing-input={key}
+                              type="tel"
+                              inputMode="tel"
                               value={vaultDraftInput}
                               onChange={(e) => setVaultDraftInput(e.target.value)}
                               placeholder="Name & 10-digit mobile (stored privately)"
@@ -1680,12 +2063,23 @@ export const ShareIntakeScreen: React.FC = () => {
               </div>
             )}
 
-            {!parsed && missingChecklist.length > 0 && (
-              <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#121619] border border-[#DCD8D0] dark:border-[#2F373D] px-3 py-2 text-xs text-[#525A5F] dark:text-[#B4BDC2]">
-                <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
-                  Needed to Publish:
-                </span>{' '}
-                {missingChecklist.join(' · ')}
+            {parsed?.kind !== 'demand' && (
+              <div
+                data-publish-gate-checklist="true"
+                className="flex flex-wrap items-center gap-1.5 rounded-xl bg-[#FAF9F6] dark:bg-[#121619] border border-[#DCD8D0] dark:border-[#2F373D] px-3 py-2 text-[11px]"
+              >
+                {publishGateItems.map((item) => (
+                  <span
+                    key={item.key}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-semibold ${
+                      item.ok
+                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
+                        : 'bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200'
+                    }`}
+                  >
+                    {item.ok ? '✓' : '•'} {item.label}
+                  </span>
+                ))}
               </div>
             )}
 
@@ -1770,28 +2164,41 @@ export const ShareIntakeScreen: React.FC = () => {
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              <button
-                type="button"
-                disabled={savingDraft}
-                onClick={() => void handleSaveAiDraft(false)}
-                className="min-h-12 rounded-xl border border-[#202629] dark:border-[#E6E3DD] text-[#202629] dark:text-[#F5F5F2] font-bold text-sm disabled:opacity-45"
-              >
-                {savingDraft ? 'Saving…' : 'Save Draft'}
-              </button>
-              <button
-                type="button"
-                disabled={
-                  savingDraft ||
-                  missingChecklist.length > 0 ||
-                  isPublishBlockedByDuplicate
-                }
-                onClick={() => void handleSaveAiDraft(true)}
-                className="min-h-12 rounded-xl bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-bold text-sm disabled:opacity-45"
-              >
-                Publish
-              </button>
-            </div>
+            {parsed?.kind === 'demand' ? (
+              <div className="sticky bottom-0 z-10 -mx-3.5 sm:-mx-4 px-3.5 sm:px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] bg-white/95 dark:bg-[#171C20]/95 backdrop-blur border-t border-[#E6E3DD] dark:border-[#272E34]">
+                <button
+                  type="button"
+                  disabled={savingDraft}
+                  onClick={() => void handleSaveDemandMandate()}
+                  className="min-h-12 w-full rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-sm disabled:opacity-45"
+                >
+                  {savingDraft ? 'Saving…' : 'Save to Enquiries / Mandates'}
+                </button>
+              </div>
+            ) : (
+              <div className="sticky bottom-0 z-10 -mx-3.5 sm:-mx-4 px-3.5 sm:px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] bg-white/95 dark:bg-[#171C20]/95 backdrop-blur border-t border-[#E6E3DD] dark:border-[#272E34] grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={savingDraft}
+                  onClick={() => void handleSaveAiDraft(false)}
+                  className="min-h-12 rounded-xl border border-[#202629] dark:border-[#E6E3DD] text-[#202629] dark:text-[#F5F5F2] font-bold text-sm disabled:opacity-45"
+                >
+                  {savingDraft ? 'Saving…' : 'Save Draft'}
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    savingDraft ||
+                    missingChecklist.length > 0 ||
+                    isPublishBlockedByDuplicate
+                  }
+                  onClick={() => void handleSaveAiDraft(true)}
+                  className="min-h-12 rounded-xl bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-bold text-sm disabled:opacity-45"
+                >
+                  Publish
+                </button>
+              </div>
+            )}
 
             {saveMessage && (
               <p

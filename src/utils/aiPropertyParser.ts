@@ -29,6 +29,7 @@ export interface ParsedCostBreakdown {
 export interface ParsedPropertyUnit {
   unit_number: string | null;
   floor: string | null;
+  wing?: string | null;
   label: string | null;
   asset_type: string | null;
   transaction_type: 'lease' | 'sale' | 'pre_leased' | 'demand' | 'unknown';
@@ -38,6 +39,7 @@ export interface ParsedPropertyUnit {
   usable_sqft: number | null;
   built_up_sqft: number | null;
   saleable_sqft: number | null;
+  loading_pct?: number | null;
   area_range_sqft: string | null;
   dimensions_label: string | null;
   plan_status: 'Existing' | 'Proposed' | null;
@@ -817,4 +819,147 @@ export function deterministicParsePropertyUpload(input: {
     missing_fields: computeParserMissingFields(partial),
     warnings: [],
   };
+}
+
+export const FLOOR_OPTIONS: readonly string[] = [
+  'LG',
+  'UG',
+  'GF',
+  ...Array.from({ length: 35 }, (_, i) => String(i + 1)),
+  'Whole Building',
+];
+
+/**
+ * Preserves leading zeros and alphanumeric suffixes (e.g. `" 01 "` -> `"01"`, `"702-A"` -> `"702-A"`).
+ */
+export function normalizeUnitNumberPreservingFormat(raw: string): string {
+  return String(raw || '').replace(/\s+/g, ' ').trim();
+}
+
+export interface UnitLiveMetrics {
+  effectiveAreaSqft: number | null;
+  areaSqmSubtle: number | null;
+  equivalentPsf: number | null;
+  itemizedTotal: number | null;
+  allInTotal: number | null;
+  grossYieldPct: number | null;
+  discrepancyWarnings: string[];
+}
+
+/**
+ * Instant client-side recalculation for inline edits (area, PSF, rent, asking_price, loading %).
+ * Also detects GST-inclusive vs. exclusive mismatches and quoted package vs. itemised total gaps.
+ */
+export function computeUnitLiveMetrics(unit: ParsedPropertyUnit): UnitLiveMetrics {
+  const effectiveAreaSqft =
+    unit.area_sqft ?? unit.carpet_sqft ?? unit.built_up_sqft ?? unit.saleable_sqft ?? null;
+  const areaSqmSubtle =
+    typeof effectiveAreaSqft === 'number' && effectiveAreaSqft > 0
+      ? Math.round((effectiveAreaSqft / SQM_TO_SQFT) * 100) / 100
+      : null;
+
+  const cb = unit.cost_breakdown;
+  const components = [
+    cb?.agreement_value,
+    cb?.stamp_duty,
+    cb?.gst,
+    cb?.registration,
+    cb?.parking_cost,
+    cb?.other_charges,
+  ].filter((n): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0);
+  const itemizedTotal =
+    components.length >= 2
+      ? Math.round(components.reduce((sum, n) => sum + n, 0) * 100) / 100
+      : null;
+
+  const quotedTotal = cb?.total_all_inclusive ?? unit.asking_price ?? null;
+  const allInTotal = quotedTotal ?? itemizedTotal ?? null;
+
+  const equivalentPsf =
+    typeof unit.asking_price === 'number' &&
+    unit.asking_price > 0 &&
+    typeof effectiveAreaSqft === 'number' &&
+    effectiveAreaSqft > 0
+      ? Math.round(unit.asking_price / effectiveAreaSqft)
+      : cb?.psf ?? null;
+
+  const grossYieldPct = calculateGrossYieldPct(unit.rent_monthly, unit.asking_price ?? allInTotal);
+
+  const discrepancyWarnings: string[] = [];
+
+  // 1. Quoted package vs. itemized total mismatch (> 1% gap)
+  if (quotedTotal !== null && itemizedTotal !== null && quotedTotal > 0) {
+    const diff = Math.abs(quotedTotal - itemizedTotal);
+    if (diff / quotedTotal > 0.01) {
+      discrepancyWarnings.push(
+        `Package (${Math.round(quotedTotal).toLocaleString('en-IN')}) differs from itemized total (${Math.round(itemizedTotal).toLocaleString('en-IN')})`
+      );
+    }
+  }
+
+  // 2. GST-inclusive vs. exclusive cue mismatch
+  const noteText = `${unit.parking_note || ''} ${cb?.parking_note || ''} ${unit.escalation || ''}`;
+  const mentionsInclGst = /\bincl(?:usive|\.)?\s*(?:of\s*)?gst\b/i.test(noteText);
+  const mentionsExclGst = /\bexcl(?:usive|\.)?\s*(?:of\s*)?gst\b|\+\s*gst\b/i.test(noteText);
+  if (mentionsInclGst && cb?.gst && cb.gst > 0) {
+    discrepancyWarnings.push('GST cue mismatch: note says GST-inclusive while GST is itemized separately.');
+  } else if (mentionsInclGst && mentionsExclGst) {
+    discrepancyWarnings.push('GST cue mismatch: both inclusive and exclusive GST mentioned.');
+  }
+
+  return {
+    effectiveAreaSqft,
+    areaSqmSubtle,
+    equivalentPsf,
+    itemizedTotal,
+    allInTotal,
+    grossYieldPct,
+    discrepancyWarnings,
+  };
+}
+
+/**
+ * Deterministic fingerprint for deduplicating repeated screenshots/PDFs in a single upload batch.
+ */
+export function computeFileDedupeKey(file: { name: string; size: number; type?: string }): string {
+  return `${file.name.trim().toLowerCase()}::${file.size}::${(file.type || '').trim().toLowerCase()}`;
+}
+
+export interface PublishGateItem {
+  key: string;
+  label: string;
+  ok: boolean;
+  targetField?: string;
+}
+
+export function computePublishGateChecklist(input: {
+  draftMode: 'project' | 'unit';
+  projectName: string | null;
+  microMarket: string | null;
+  constructionStatus: string | null;
+  areaSqft: number | null;
+  areaBasis: ParsedAreaBasis;
+  priceOrRent: number | null;
+  hasSource: boolean;
+}): PublishGateItem[] {
+  const items: PublishGateItem[] = [
+    { key: 'project', label: 'Project', ok: Boolean(input.projectName?.trim()), targetField: 'project.name' },
+    { key: 'micro_market', label: 'Micro-Market', ok: Boolean(input.microMarket?.trim()), targetField: 'project.micro_market' },
+    { key: 'construction', label: 'Construction Status', ok: Boolean(input.constructionStatus?.trim()) },
+  ];
+  if (input.draftMode === 'unit') {
+    items.push({
+      key: 'area_basis',
+      label: 'Area & Basis',
+      ok: Boolean(input.areaSqft && input.areaSqft > 0 && input.areaBasis !== 'unknown'),
+      targetField: 'unit.area_basis',
+    });
+    items.push({
+      key: 'price_rent',
+      label: 'Price/Rent',
+      ok: Boolean(input.priceOrRent && input.priceOrRent > 0),
+    });
+  }
+  items.push({ key: 'source', label: 'Source', ok: input.hasSource });
+  return items;
 }
