@@ -25,7 +25,6 @@ export interface GeminiInteractionRequest {
   generation_config?: {
     thinking_level?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
     max_output_tokens?: number;
-    response_mime_type?: 'application/json';
   };
   store?: boolean;
 }
@@ -193,11 +192,14 @@ export async function invokeGeminiStructuredJson<
           mime_type: 'application/json',
           schema: options.schema,
         },
-        generation_config: {
-          response_mime_type: 'application/json',
-          ...(thinkingLevel ? { thinking_level: thinkingLevel } : {}),
-          ...(options.maxOutputTokens ? { max_output_tokens: options.maxOutputTokens } : {}),
-        },
+        ...(thinkingLevel || options.maxOutputTokens
+          ? {
+              generation_config: {
+                ...(thinkingLevel ? { thinking_level: thinkingLevel } : {}),
+                ...(options.maxOutputTokens ? { max_output_tokens: options.maxOutputTokens } : {}),
+              },
+            }
+          : {}),
         store: false,
       };
 

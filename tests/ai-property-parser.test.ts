@@ -519,14 +519,18 @@ test('UX & data-quality helpers preserve unit number format, include floor optio
   assert.match(src, /data-file-dedupe-notice="true"/);
 });
 
-test('extractShareIntakePackage handles markdown-fenced JSON with stray prose and sends max_output_tokens=8192 + response_mime_type=application/json', async () => {
+test('extractShareIntakePackage handles markdown-fenced JSON with stray prose and sends max_output_tokens=8192 + response_format.mime_type=application/json without invalid generation_config.response_mime_type', async () => {
   let capturedMaxTokens: number | undefined;
   let capturedMime: string | undefined;
+  let hasInvalidGenConfigMime = false;
   const fencedClient: GeminiInteractionsClient = {
     interactions: {
       create: async (req) => {
         capturedMaxTokens = req.generation_config?.max_output_tokens;
-        capturedMime = req.generation_config?.response_mime_type;
+        capturedMime = req.response_format?.mime_type;
+        hasInvalidGenConfigMime = Boolean(
+          req.generation_config && 'response_mime_type' in req.generation_config
+        );
         return {
           output_text:
             'Here is the extracted listing:\n```json\n{"kind":"floor_plan","brand":"tlc","projectName":"PKC Shops","developerName":"PKC Group","mahareraNumber":null,"microMarket":"Viman Nagar","address":null,"totalTowers":1,"totalFloors":3,"totalUnits":35,"possessionStatus":null,"possessionDate":null,"unitSizes":"300 - 1,200 sq.ft.","typicalFloorPlate":null,"carpetAreaSqft":null,"loadingPercent":null,"parkingRatio":null,"powerBackup":null,"floorHeight":null,"askingPsf":null,"askingRent":null,"amenities":[],"highlights":[],"description":"35 shops listed on ground floor plan.","units":[]}\n```\nHope this helps!',
@@ -542,6 +546,7 @@ test('extractShareIntakePackage handles markdown-fenced JSON with stray prose an
 
   assert.equal(capturedMaxTokens, 8192);
   assert.equal(capturedMime, 'application/json');
+  assert.equal(hasInvalidGenConfigMime, false);
   assert.equal(result.usedAi, true);
   assert.equal(result.extracted.projectName, 'PKC Shops');
   assert.equal(result.extracted.totalUnits, 35);
