@@ -316,7 +316,10 @@ export async function resolveBinaryCoverImage(
     }
 
     const [centralMedia, projectsFromDb] = await Promise.all([
-      db.listCentralMedia().catch(() => [] as PropertyMediaItem[]),
+      (typeof db.listApprovedCentralMedia === 'function'
+        ? db.listApprovedCentralMedia()
+        : db.listCentralMedia()
+      ).catch(() => [] as PropertyMediaItem[]),
       db.listProjects().catch(() => [] as DirectoryProject[]),
     ]);
 
@@ -359,6 +362,23 @@ export async function resolveBinaryCoverImage(
           return (a.displayOrder ?? 999) - (b.displayOrder ?? 999);
         });
         chosenUrl = coverFirst[0]?.url;
+      }
+    }
+
+    if (chosenUrl && chosenUrl.startsWith('/api/public/central-media/')) {
+      const mediaId = decodeURIComponent(
+        chosenUrl.slice('/api/public/central-media/'.length).split('?')[0] || ''
+      ).trim();
+      if (mediaId) {
+        const rawMedia =
+          typeof db.getCentralMediaById === 'function'
+            ? await db.getCentralMediaById(mediaId).catch(() => null)
+            : approvedCentral.find((m) => m.id === mediaId) ?? null;
+        if (rawMedia && rawMedia.approvedForPublic && rawMedia.approvalStatus === 'Approved' && rawMedia.url) {
+          chosenUrl = rawMedia.url;
+        } else {
+          chosenUrl = undefined;
+        }
       }
     }
 
@@ -405,7 +425,14 @@ export async function resolveBinaryCoverImage(
   return { ...readFallbackBrandAsset(), isBrandFallback: true };
 }
 
-export async function buildOgMetadataForRoutePath(
+const ogMetaByRepoCache = new WeakMap<
+  object,
+  Map<string, { epochKey: string; expiresAt: number; value: OgPageMetadata | null }>
+>();
+const OG_META_CACHE_MAX_ENTRIES = 250;
+const OG_META_CACHE_TTL_MS = 180_000;
+
+async function computeOgMetadataForRoutePath(
   pathname: string,
   _req: Request,
   _config: ServerRuntimeConfig,
@@ -735,6 +762,46 @@ export async function buildOgMetadataForRoutePath(
     noIndex: true,
     type: 'website',
   };
+}
+
+export async function buildOgMetadataForRoutePath(
+  pathname: string,
+  req: Request,
+  config: ServerRuntimeConfig,
+  db: TlcDataRepository,
+  masterSheet: MasterSheetService
+): Promise<OgPageMetadata | null> {
+  if (typeof db.getEgressCacheEpoch !== 'function') {
+    return computeOgMetadataForRoutePath(pathname, req, config, db, masterSheet);
+  }
+  const epochKey = `${db.getEgressCacheEpoch('projects')}:${db.getEgressCacheEpoch('properties')}:${db.getEgressCacheEpoch('central_media')}`;
+  const cacheKey = (pathname || '/').trim() || '/';
+  let repoMap = ogMetaByRepoCache.get(db as unknown as object);
+  if (!repoMap) {
+    repoMap = new Map();
+    ogMetaByRepoCache.set(db as unknown as object, repoMap);
+  }
+  const now = Date.now();
+  const cached = repoMap.get(cacheKey);
+  if (cached && cached.epochKey === epochKey && now < cached.expiresAt) {
+    repoMap.delete(cacheKey);
+    repoMap.set(cacheKey, cached);
+    return cached.value;
+  }
+  const computed = await computeOgMetadataForRoutePath(pathname, req, config, db, masterSheet);
+  const afterEpoch = `${db.getEgressCacheEpoch('projects')}:${db.getEgressCacheEpoch('properties')}:${db.getEgressCacheEpoch('central_media')}`;
+  if (afterEpoch === epochKey) {
+    if (repoMap.size >= OG_META_CACHE_MAX_ENTRIES) {
+      const oldest = repoMap.keys().next().value;
+      if (oldest !== undefined) repoMap.delete(oldest);
+    }
+    repoMap.set(cacheKey, {
+      epochKey,
+      expiresAt: Date.now() + OG_META_CACHE_TTL_MS,
+      value: computed,
+    });
+  }
+  return computed;
 }
 
 export function isValidPublicRasterHttpsUrl(raw?: string | null): raw is string {

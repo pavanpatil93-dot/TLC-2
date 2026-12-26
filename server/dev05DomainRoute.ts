@@ -133,22 +133,107 @@ export function createDev05DomainRouter(deps: Dev05DomainRouteDeps): Router {
     return { property, project };
   }
 
+  const publicDev05Cache = new Map<string, { epochKey: string; expiresAt: number; payload: unknown }>();
+  const PUBLIC_DEV05_CACHE_MAX = 100;
+  let dev05LocalEpoch = 1;
+
+  function readDev05EpochKey(): string {
+    const propEpoch =
+      typeof publicDb.getEgressCacheEpoch === 'function'
+        ? String(publicDb.getEgressCacheEpoch('properties'))
+        : 'mem';
+    return `${dev05LocalEpoch}:${propEpoch}`;
+  }
+
+  function getCachedDev05<T>(key: string): T | undefined {
+    const entry = publicDev05Cache.get(key);
+    if (!entry) return undefined;
+    if (entry.epochKey !== readDev05EpochKey() || Date.now() >= entry.expiresAt) {
+      publicDev05Cache.delete(key);
+      return undefined;
+    }
+    publicDev05Cache.delete(key);
+    publicDev05Cache.set(key, entry);
+    return entry.payload as T;
+  }
+
+  function setCachedDev05(key: string, payload: unknown, ttlMs: number, expectedEpoch: string): void {
+    if (readDev05EpochKey() !== expectedEpoch) return;
+    if (publicDev05Cache.size >= PUBLIC_DEV05_CACHE_MAX) {
+      const oldest = publicDev05Cache.keys().next().value;
+      if (oldest !== undefined) publicDev05Cache.delete(oldest);
+    }
+    publicDev05Cache.set(key, {
+      epochKey: expectedEpoch,
+      expiresAt: Date.now() + ttlMs,
+      payload,
+    });
+  }
+
+  router.use((req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
+      dev05LocalEpoch += 1;
+      publicDev05Cache.clear();
+      res.on('finish', () => {
+        dev05LocalEpoch += 1;
+        publicDev05Cache.clear();
+      });
+    }
+    next();
+  });
+
   // =========================================================================
   // 1. PUBLIC FLEX & COWORKING DISCOVERY
   // =========================================================================
   router.get('/flex/operators', async (_req, res) => {
-    res.set('Cache-Control', 'private, no-store');
+    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     try {
+      const cacheKey = 'flex:operators';
+      const cached = getCachedDev05<Record<string, unknown>>(cacheKey);
+      if (cached) {
+        res.json(cached);
+        return;
+      }
+      const epoch = readDev05EpochKey();
       const items = await repo.listOperators({ includeArchived: false, onlyVerified: true });
-      res.json({ ok: true, count: items.length, items: items.map(projectPublicFlexOperator) });
+      const payload = { ok: true, count: items.length, items: items.map(projectPublicFlexOperator) };
+      setCachedDev05(cacheKey, payload, 120_000, epoch);
+      res.json(payload);
     } catch {
+      res.set('Cache-Control', 'no-store');
       res.status(503).json({ ok: false, code: 'FLEX_OPERATORS_UNAVAILABLE' });
     }
   });
 
   router.get('/flex/workspaces', async (req, res) => {
-    res.set('Cache-Control', 'private, no-store');
+    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     try {
+      const typeFilter =
+        typeof req.query.type === 'string' && req.query.type.trim()
+          ? (req.query.type.trim() as 'All' | FlexWorkspaceOfferingType)
+          : 'All';
+      const locationFilter =
+        typeof req.query.locality === 'string' && req.query.locality.trim()
+          ? req.query.locality.trim()
+          : 'All';
+      const cityFilter =
+        req.query.city === 'Pune' || req.query.city === 'Mumbai' ? req.query.city : 'All';
+      const searchQuery = typeof req.query.q === 'string' ? req.query.q : '';
+      const seatsNeeded = req.query.minSeats ? Math.max(1, Number(req.query.minSeats) || 1) : 1;
+      const maxBudget =
+        req.query.maxBudget && Number(req.query.maxBudget) > 0
+          ? Number(req.query.maxBudget)
+          : null;
+      const cacheKey = `flex:ws:${typeFilter}:${locationFilter}:${cityFilter}:${searchQuery.trim().toLowerCase()}:${seatsNeeded}:${maxBudget ?? ''}`;
+      const canCache = typeof publicDb.getEgressCacheEpoch === 'function';
+      if (canCache) {
+        const cached = getCachedDev05<Record<string, unknown>>(cacheKey);
+        if (cached) {
+          res.json(cached);
+          return;
+        }
+      }
+      const epoch = readDev05EpochKey();
       const [dedicated, publicProps] = await Promise.all([
         repo.listWorkspaces({ includeArchived: false, onlyVerified: true }),
         publicDb.listProperties().catch(() => [] as PropertyItem[]),
@@ -163,36 +248,41 @@ export function createDev05DomainRouter(deps: Dev05DomainRouteDeps): Router {
 
       const combined = [...dedicated.map(projectPublicFlexWorkspace), ...derived];
       const filtered = filterFlexWorkspaces(combined, {
-        typeFilter:
-          typeof req.query.type === 'string' && req.query.type.trim()
-            ? (req.query.type.trim() as 'All' | FlexWorkspaceOfferingType)
-            : 'All',
-        locationFilter:
-          typeof req.query.locality === 'string' && req.query.locality.trim()
-            ? req.query.locality.trim()
-            : 'All',
-        cityFilter:
-          req.query.city === 'Pune' || req.query.city === 'Mumbai' ? req.query.city : 'All',
-        searchQuery: typeof req.query.q === 'string' ? req.query.q : '',
-        seatsNeeded: req.query.minSeats ? Math.max(1, Number(req.query.minSeats) || 1) : 1,
-        maxBudget:
-          req.query.maxBudget && Number(req.query.maxBudget) > 0
-            ? Number(req.query.maxBudget)
-            : null,
+        typeFilter,
+        locationFilter,
+        cityFilter,
+        searchQuery,
+        seatsNeeded,
+        maxBudget,
       });
-      res.json({ ok: true, count: filtered.length, items: filtered });
+      const payload = { ok: true, count: filtered.length, items: filtered };
+      if (canCache) setCachedDev05(cacheKey, payload, 120_000, epoch);
+      res.json(payload);
     } catch {
+      res.set('Cache-Control', 'no-store');
       res.status(503).json({ ok: false, code: 'FLEX_DIRECTORY_UNAVAILABLE' });
     }
   });
 
   router.get('/flex/workspaces/:id', async (req, res) => {
-    res.set('Cache-Control', 'private, no-store');
+    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     try {
       const id = String(req.params.id || '').trim();
+      const cacheKey = `flex:ws:id:${id}`;
+      const canCache = typeof publicDb.getEgressCacheEpoch === 'function';
+      if (canCache) {
+        const cached = getCachedDev05<Record<string, unknown>>(cacheKey);
+        if (cached) {
+          res.json(cached);
+          return;
+        }
+      }
+      const epoch = readDev05EpochKey();
       const ws = await repo.getWorkspaceById(id);
       if (ws && ws.archiveStatus === 'Active' && ws.verificationStatus === 'Verified') {
-        res.json({ ok: true, item: projectPublicFlexWorkspace(ws) });
+        const payload = { ok: true, item: projectPublicFlexWorkspace(ws) };
+        if (canCache) setCachedDev05(cacheKey, payload, 120_000, epoch);
+        res.json(payload);
         return;
       }
       if (id.startsWith('prop-flex-')) {
@@ -200,12 +290,16 @@ export function createDev05DomainRouter(deps: Dev05DomainRouteDeps): Router {
         const prop = await publicDb.getPropertyByIdOrCode(rawPropId).catch(() => null);
         const derived = prop ? deriveFlexWorkspaceFromProperty(prop, false) : null;
         if (derived) {
-          res.json({ ok: true, item: derived });
+          const payload = { ok: true, item: derived };
+          if (canCache) setCachedDev05(cacheKey, payload, 120_000, epoch);
+          res.json(payload);
           return;
         }
       }
+      res.set('Cache-Control', 'no-store');
       res.status(404).json({ ok: false, code: 'WORKSPACE_NOT_FOUND', message: 'Workspace not found.' });
     } catch {
+      res.set('Cache-Control', 'no-store');
       res.status(503).json({ ok: false, code: 'FLEX_WORKSPACE_UNAVAILABLE' });
     }
   });
@@ -302,25 +396,38 @@ export function createDev05DomainRouter(deps: Dev05DomainRouteDeps): Router {
     res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     res.set('X-Robots-Tag', 'noindex, nofollow');
     try {
+      const limit = req.query.limit ? Number(req.query.limit) : 12;
+      const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : null;
+      const category =
+        typeof req.query.category === 'string' && req.query.category.trim()
+          ? (req.query.category.trim() as ShortsReelCategory)
+          : null;
+      const projectId =
+        typeof req.query.projectId === 'string' && req.query.projectId.trim()
+          ? req.query.projectId.trim()
+          : null;
+      const propertyCode =
+        typeof req.query.propertyCode === 'string' && req.query.propertyCode.trim()
+          ? req.query.propertyCode.trim()
+          : null;
+      const cacheKey = `shorts:reels:${limit}:${cursor ?? ''}:${category ?? ''}:${projectId ?? ''}:${propertyCode ?? ''}`;
+      const cached = getCachedDev05<Record<string, unknown>>(cacheKey);
+      if (cached) {
+        res.json(cached);
+        return;
+      }
+      const epoch = readDev05EpochKey();
+
       const page = await repo.listPublishedReelsPage({
-        limit: req.query.limit ? Number(req.query.limit) : 12,
-        cursor: typeof req.query.cursor === 'string' ? req.query.cursor : null,
-        category:
-          typeof req.query.category === 'string' && req.query.category.trim()
-            ? (req.query.category.trim() as ShortsReelCategory)
-            : null,
-        projectId:
-          typeof req.query.projectId === 'string' && req.query.projectId.trim()
-            ? req.query.projectId.trim()
-            : null,
-        propertyCode:
-          typeof req.query.propertyCode === 'string' && req.query.propertyCode.trim()
-            ? req.query.propertyCode.trim()
-            : null,
+        limit,
+        cursor,
+        category,
+        projectId,
+        propertyCode,
       });
 
       const items = [...((page.items ?? []) as unknown as Array<Record<string, unknown>>)];
-      if (deps.pool && !req.query.cursor) {
+      if (deps.pool && !cursor) {
         try {
           const ytRes = await deps.pool.query<{ content_id: string; record: Record<string, unknown> }>(
             `SELECT content_id, record
@@ -358,8 +465,11 @@ export function createDev05DomainRouter(deps: Dev05DomainRouteDeps): Router {
         }
       }
 
-      res.json({ ok: true, ...page, items, count: items.length });
+      const payload = { ok: true, ...page, items, count: items.length };
+      setCachedDev05(cacheKey, payload, 60_000, epoch);
+      res.json(payload);
     } catch (err: any) {
+      res.set('Cache-Control', 'no-store');
       if (err?.message === 'INVALID_REEL_CURSOR') {
         res.status(400).json({ ok: false, code: 'INVALID_REEL_CURSOR', message: 'Invalid pagination cursor.' });
         return;
@@ -514,26 +624,39 @@ export function createDev05DomainRouter(deps: Dev05DomainRouteDeps): Router {
   // 3. COMMERCIAL SERVICES MARKETPLACE & RFQ
   // =========================================================================
   router.get('/services/vendors', async (req, res) => {
-    res.set('Cache-Control', 'private, no-store');
+    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     try {
+      const category =
+        typeof req.query.category === 'string' && req.query.category.trim()
+          ? (req.query.category.trim() as ServiceCategory | 'All')
+          : 'All';
+      const city =
+        req.query.city === 'Pune' || req.query.city === 'Mumbai' ? req.query.city : 'All';
+      const query = typeof req.query.q === 'string' ? req.query.q : '';
+      const cacheKey = `services:vendors:${category}:${city}:${query.trim().toLowerCase()}`;
+      const cached = getCachedDev05<Record<string, unknown>>(cacheKey);
+      if (cached) {
+        res.json(cached);
+        return;
+      }
+      const epoch = readDev05EpochKey();
       const items = await repo.listVendors({
         includeArchived: false,
         onlyVerified: true,
-        category:
-          typeof req.query.category === 'string' && req.query.category.trim()
-            ? (req.query.category.trim() as ServiceCategory | 'All')
-            : 'All',
-        city:
-          req.query.city === 'Pune' || req.query.city === 'Mumbai' ? req.query.city : 'All',
-        query: typeof req.query.q === 'string' ? req.query.q : '',
+        category,
+        city,
+        query,
       });
-      res.json({
+      const payload = {
         ok: true,
         count: items.length,
         items: items.map(projectPublicServiceVendor),
         serviceTracksCount: SERVICE_TRACKS.length,
-      });
+      };
+      setCachedDev05(cacheKey, payload, 120_000, epoch);
+      res.json(payload);
     } catch {
+      res.set('Cache-Control', 'no-store');
       res.status(503).json({ ok: false, code: 'SERVICE_VENDORS_UNAVAILABLE' });
     }
   });

@@ -327,7 +327,7 @@ export class BoundedSingleflightCache<T> {
     telemetry?: EgressTelemetryCollector;
     cloneFn?: (val: T) => T;
   }) {
-    const cap = options.maxTtlMs ?? 300_000;
+    const cap = options.maxTtlMs ?? 600_000;
     this.ttlMs = Math.min(cap, Math.max(0, Math.trunc(options.ttlMs)));
     this.bucket = options.bucket;
     this.telemetry = options.telemetry;
@@ -336,6 +336,14 @@ export class BoundedSingleflightCache<T> {
 
   getEpoch(): number {
     return this.epoch;
+  }
+
+  peek(): T | undefined {
+    if (this.ttlMs > 0 && this.hasValue && Date.now() < this.expiresAt) {
+      this.telemetry?.recordCacheHit(this.bucket);
+      return this.value;
+    }
+    return undefined;
   }
 
   invalidate(): void {

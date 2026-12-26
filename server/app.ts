@@ -285,8 +285,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   async function resolveBrokerQuotaLimit(userId: string): Promise<number | undefined> {
     try {
-      const profiles = await db.listBrokerProfiles();
-      const mine = profiles.find((b) => b.claimedByAccountId === userId);
+      const { claimed: mine } = await resolveAccountBrokerProfiles(db, userId);
       if (!mine) return undefined;
       const tier = normalizeBrokerMembershipTier(mine.membershipTier);
       return tier === 'Free' ? undefined : BROKER_MEMBERSHIP_PLANS[tier].activeListingLimit;
@@ -382,6 +381,113 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   let publicRowsMemo: { epoch: number; expiresAt: number; rows: PropertyItem[] } | null = null;
   let publicRowsInflight: Promise<PropertyItem[]> | null = null;
 
+  function createEpochMemoCache<T>(options: {
+    ttlMs: number;
+    maxEntries: number;
+    scopes: ReadonlyArray<'projects' | 'properties' | 'central_media' | 'brokers'>;
+  }) {
+    const entries = new Map<string, { epochKey: string; expiresAt: number; value: T }>();
+    const inflight = new Map<string, { epochKey: string; promise: Promise<T> }>();
+
+    function readEpochKey(): string | null {
+      if (typeof db.getEgressCacheEpoch !== 'function') return null;
+      return options.scopes.map((s) => db.getEgressCacheEpoch!(s)).join(':');
+    }
+
+    function get(key: string): T | undefined {
+      const epochKey = readEpochKey();
+      if (epochKey === null) return undefined;
+      const hit = entries.get(key);
+      if (!hit) return undefined;
+      if (hit.epochKey !== epochKey || Date.now() >= hit.expiresAt) {
+        entries.delete(key);
+        return undefined;
+      }
+      entries.delete(key);
+      entries.set(key, hit);
+      return hit.value;
+    }
+
+    function set(key: string, value: T, expectedEpochKey: string | null): void {
+      if (expectedEpochKey === null) return;
+      const currentEpoch = readEpochKey();
+      if (currentEpoch !== expectedEpochKey) return;
+      if (entries.size >= options.maxEntries) {
+        const oldest = entries.keys().next().value;
+        if (oldest !== undefined) entries.delete(oldest);
+      }
+      entries.set(key, {
+        epochKey: expectedEpochKey,
+        expiresAt: Date.now() + options.ttlMs,
+        value,
+      });
+    }
+
+    async function getOrLoad(key: string, loader: () => Promise<T>): Promise<T> {
+      const epochKey = readEpochKey();
+      if (epochKey === null) return loader();
+      const cached = get(key);
+      if (cached !== undefined) return cached;
+      const active = inflight.get(key);
+      if (active && active.epochKey === epochKey) {
+        return active.promise;
+      }
+      const promise = loader();
+      inflight.set(key, { epochKey, promise });
+      try {
+        const computed = await promise;
+        set(key, computed, epochKey);
+        return computed;
+      } finally {
+        if (inflight.get(key)?.promise === promise) {
+          inflight.delete(key);
+        }
+      }
+    }
+
+    return { readEpochKey, get, set, getOrLoad };
+  }
+
+  const publicPhotosBinaryCache = createEpochMemoCache<{ contentType: string; buffer: Buffer } | null>({
+    ttlMs: 300_000,
+    maxEntries: 64,
+    scopes: ['properties'],
+  });
+  const publicCentralMediaBinaryCache = createEpochMemoCache<
+    | { kind: 'binary'; contentType: string; buffer: Buffer }
+    | { kind: 'redirect'; url: string }
+    | null
+  >({
+    ttlMs: 600_000,
+    maxEntries: 64,
+    scopes: ['projects', 'central_media'],
+  });
+  const publicPropertiesRouteCache = createEpochMemoCache<Record<string, unknown>>({
+    ttlMs: 180_000,
+    maxEntries: 32,
+    scopes: ['properties'],
+  });
+  const publicProjectsDirectoryCache = createEpochMemoCache<Record<string, unknown>>({
+    ttlMs: 300_000,
+    maxEntries: 4,
+    scopes: ['projects', 'central_media'],
+  });
+  const publicProjectDetailCache = createEpochMemoCache<Record<string, unknown>>({
+    ttlMs: 180_000,
+    maxEntries: 200,
+    scopes: ['projects', 'properties', 'central_media'],
+  });
+  const ogCoverBinaryCache = createEpochMemoCache<{ contentType: string; buffer: Buffer }>({
+    ttlMs: 300_000,
+    maxEntries: 64,
+    scopes: ['projects', 'properties', 'central_media'],
+  });
+  const sitemapXmlCache = createEpochMemoCache<string>({
+    ttlMs: 300_000,
+    maxEntries: 2,
+    scopes: ['projects', 'properties'],
+  });
+
   async function readDatabasePublicRows(): Promise<PropertyItem[]> {
     const epoch = db.getEgressCacheEpoch?.('properties');
     const now = Date.now();
@@ -405,7 +511,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       if (epoch !== undefined && afterEpoch === epoch) {
         publicRowsMemo = {
           epoch,
-          expiresAt: Date.now() + 30_000,
+          expiresAt: Date.now() + 180_000,
           rows: structuredClone(computed),
         };
       }
@@ -1920,18 +2026,97 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // Tier 1: Public Verified Available Inventory (Strictly Sanitized)
   app.get('/api/public/photos/:id/:mediaId', async (req, res) => {
     try {
-      const item = await publicDb.getPropertyByIdOrCode(req.params.id);
-      const media = item?.mediaItems?.find(m => m.id === req.params.mediaId);
-      if (!item || item.id !== req.params.id || !isVerifiedPublicAvailable(item) ||
-          !media || !isApprovedPropertyMedia(item, media)) {
+      const propId = String(req.params.id || '').trim();
+      const mediaId = String(req.params.mediaId || '').trim();
+      const cacheKey = `${propId}:${mediaId}`;
+      const image = await publicPhotosBinaryCache.getOrLoad(cacheKey, async () => {
+        const item = await publicDb.getPropertyByIdOrCode(propId);
+        const media = item?.mediaItems?.find((m) => m.id === mediaId);
+        if (
+          !item ||
+          item.id !== propId ||
+          !isVerifiedPublicAvailable(item) ||
+          !media ||
+          !isApprovedPropertyMedia(item, media)
+        ) {
+          return null;
+        }
+        return decodeDataImageUrl(media.url) ?? null;
+      });
+      if (!image) {
+        res.set('Cache-Control', 'no-store');
         res.sendStatus(404);
         return;
       }
-      const image = decodeDataImageUrl(media.url);
-      if (!image) { res.sendStatus(404); return; }
-      res.set('Cache-Control','private, no-store');
+      res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
       res.type(image.contentType).send(image.buffer);
     } catch (err) { handleRouteError(res, err); }
+  });
+
+  // Public binary serving for approved project/tower central media (eliminates 8 MB inline base64 JSON payloads)
+  app.get('/api/public/central-media/:mediaId', async (req, res) => {
+    try {
+      const mediaId = decodeURIComponent(String(req.params.mediaId || '')).trim();
+      if (!mediaId) {
+        res.set('Cache-Control', 'no-store');
+        res.sendStatus(404);
+        return;
+      }
+      const resolved = await publicCentralMediaBinaryCache.getOrLoad(mediaId, async () => {
+        const media =
+          typeof db.getCentralMediaById === 'function'
+            ? await db.getCentralMediaById(mediaId)
+            : (await db.listCentralMedia()).find((m) => m.id === mediaId) ?? null;
+        if (
+          !media ||
+          media.approvedForPublic !== true ||
+          media.approvalStatus !== 'Approved' ||
+          Boolean(media.propertyId) ||
+          Boolean(media.propertyCode) ||
+          !(media.scope === 'PROJECT' || (media.scope === 'TOWER' && Boolean(media.towerName?.trim()))) ||
+          !media.url
+        ) {
+          return null;
+        }
+        if (media.projectId && db.isConfigured() && typeof db.listProjects === 'function') {
+          const projects = await listEffectiveCommercialProjects().catch(() => [] as DirectoryProject[]);
+          if (projects.length > 0) {
+            const targetProject = projects.find((p) => p.id === media.projectId);
+            if (
+              !targetProject ||
+              targetProject.division !== 'Commercial' ||
+              isPrivateProjectDraft(targetProject) ||
+              !isProjectPubliclyVisible(targetProject as any)
+            ) {
+              return null;
+            }
+          }
+        }
+        if (media.url.startsWith('data:image/')) {
+          const decoded = decodeDataImageUrl(media.url);
+          return decoded ? { kind: 'binary' as const, ...decoded } : null;
+        }
+        if (/^https:\/\//i.test(media.url)) {
+          return { kind: 'redirect' as const, url: media.url };
+        }
+        return null;
+      });
+
+      if (!resolved) {
+        res.set('Cache-Control', 'no-store');
+        res.sendStatus(404);
+        return;
+      }
+      if (resolved.kind === 'redirect') {
+        res.set('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
+        res.redirect(302, resolved.url);
+        return;
+      }
+      res.set('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+      res.type(resolved.contentType).send(resolved.buffer);
+    } catch (err) {
+      handleRouteError(res, err);
+    }
   });
 
   app.get('/api/admin/listing-editor/:id', requirePermission(
@@ -2056,6 +2241,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.get('/api/properties/public', async (req, res) => {
     try {
+      res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
       const includeLandOrPlot = req.query.includeLandOrPlot === 'true' || req.query.includeLandOrPlot === '1';
       const rawSaleFilter = typeof req.query.saleFilter === 'string' ? req.query.saleFilter.trim() : '';
       const validSaleFilters = new Set<CommercialSaleDynamicFilter>([
@@ -2068,25 +2254,34 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         'Direct Owner',
         'Direct Developer',
       ]);
-      const all = await publicDb.listProperties();
-      let filtered = all.filter((item) =>
-        isVerifiedPublicAvailableForView(item, { includeLandOrPlot })
-      );
-      if (rawSaleFilter && validSaleFilters.has(rawSaleFilter as CommercialSaleDynamicFilter)) {
-        filtered = filterCommercialSalesInventory(filtered, {
-          filter: rawSaleFilter as CommercialSaleDynamicFilter,
-          includeLandOrPlot,
-          publicOnly: true,
-        });
-      }
-      const verifiedPublic = filtered.map(projectPublicProperty);
-      res.json({
-        ok: true,
-        count: verifiedPublic.length,
-        source: 'supabase-postgres',
-        items: verifiedPublic,
+      const normalizedFilter =
+        rawSaleFilter && validSaleFilters.has(rawSaleFilter as CommercialSaleDynamicFilter)
+          ? (rawSaleFilter as CommercialSaleDynamicFilter)
+          : '';
+      const cacheKey = `${includeLandOrPlot ? '1' : '0'}:${normalizedFilter}`;
+      const payload = await publicPropertiesRouteCache.getOrLoad(cacheKey, async () => {
+        const all = await publicDb.listProperties();
+        let filtered = all.filter((item) =>
+          isVerifiedPublicAvailableForView(item, { includeLandOrPlot })
+        );
+        if (normalizedFilter) {
+          filtered = filterCommercialSalesInventory(filtered, {
+            filter: normalizedFilter,
+            includeLandOrPlot,
+            publicOnly: true,
+          });
+        }
+        const verifiedPublic = filtered.map(projectPublicProperty);
+        return {
+          ok: true,
+          count: verifiedPublic.length,
+          source: 'supabase-postgres',
+          items: verifiedPublic,
+        };
       });
+      res.json(payload);
     } catch (err) {
+      res.setHeader('Cache-Control', 'no-store');
       handleRouteError(res, err);
     }
   });
@@ -3649,6 +3844,14 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         db.invalidateEgressCache?.('projects');
         db.invalidateEgressCache?.('central_media');
       }
+      if (!staffViewer) {
+        const cachedDirectory = publicProjectsDirectoryCache.get('public-directory');
+        if (cachedDirectory) {
+          res.json(cachedDirectory);
+          return;
+        }
+      }
+      const startEpoch = !staffViewer ? publicProjectsDirectoryCache.readEpochKey() : null;
       let dbProjects: Awaited<ReturnType<typeof db.listProjects>> = [];
       let approvedMedia: Awaited<ReturnType<typeof db.listCentralMedia>> = [];
       let dbAvailable = false;
@@ -3693,7 +3896,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         dbProjects = dbProjects.filter((p) => p.division === 'Commercial');
         const storedProjects = directoryProjects(await db.applyProjectEdits(dbProjects), staffViewer);
         const commercialCount = storedProjects.length;
-        res.json({
+        const payload = {
           ok: true,
           source: 'supabase-postgres',
           mediaAvailable,
@@ -3703,7 +3906,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           residentialCount: 0,
           projects: storedProjects,
           centralMediaLibrary: projectDirectoryMedia(approvedMedia, staffViewer, storedProjects),
-        });
+        };
+        if (!staffViewer && mediaAvailable) {
+          publicProjectsDirectoryCache.set('public-directory', payload, startEpoch);
+        }
+        res.json(payload);
         return;
       }
 
@@ -3734,7 +3941,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           const commercialCount = combinedProjects.length;
           const residentialCount = 0;
 
-          res.json({
+          const payload = {
             ok: true,
             source: 'tlc-master-sheet-live',
             mediaAvailable,
@@ -3752,7 +3959,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             fetchedAt: live.fetchedAt,
             projects: combinedProjects,
             centralMediaLibrary: projectDirectoryMedia(approvedMedia, staffViewer, combinedProjects),
-          });
+          };
+          if (!staffViewer && mediaAvailable) {
+            publicProjectsDirectoryCache.set('public-directory', payload, startEpoch);
+          }
+          res.json(payload);
           return;
         } catch (liveErr) {
           if (dbProjects.length === 0) {
@@ -3767,7 +3978,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         const storedProjects = directoryProjects(await db.applyProjectEdits(dbProjects), staffViewer);
         const commercialCount = storedProjects.length;
         const residentialCount = 0;
-        res.json({
+        const payload = {
           ok: true,
           source: 'supabase-postgres',
           mediaAvailable,
@@ -3777,7 +3988,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           residentialCount,
           projects: storedProjects,
           centralMediaLibrary: projectDirectoryMedia(approvedMedia, staffViewer, storedProjects),
-        });
+        };
+        if (!staffViewer && mediaAvailable) {
+          publicProjectsDirectoryCache.set('public-directory', payload, startEpoch);
+        }
+        res.json(payload);
         return;
       }
 
@@ -4294,6 +4509,14 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.get('/api/public/projects/:idOrSlug', async (req, res) => {
     try {
       const idOrSlug = decodeURIComponent(String(req.params.idOrSlug || '')).trim();
+      const cacheKey = idOrSlug.toLowerCase();
+      const cachedDetail = publicProjectDetailCache.get(cacheKey);
+      if (cachedDetail) {
+        res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+        res.json(cachedDetail);
+        return;
+      }
+      const startEpoch = publicProjectDetailCache.readEpochKey();
       const dbStored = db.isConfigured() ? await db.listProjects().catch(() => []) : [];
       let projects = dbStored;
       if (!databaseProjectAuthority && !findProjectBySlugOrId(projects, idOrSlug) && masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()) {
@@ -4310,6 +4533,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       const original = findProjectBySlugOrId(projects, idOrSlug);
       const project = original ? edited.find(item => item.id === original.id) : findProjectBySlugOrId(edited, idOrSlug);
       if (!project || project.division !== 'Commercial' || isPrivateProjectDraft(project) || !isProjectPubliclyVisible(project as any)) {
+        res.setHeader('Cache-Control', 'no-store');
         res.status(404).json({ ok: false, message: 'Project not found.' });
         return;
       }
@@ -4375,7 +4599,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
               deskName: 'The Leasing Company — Commercial Desk',
             };
 
-      res.json({
+      const payload = {
         ok: true,
         project: {
           ...publicProject,
@@ -4388,8 +4612,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         },
         centralMedia: directoryMedia(approvedCentral, false),
         properties: publicUnits,
-      });
+      };
+      publicProjectDetailCache.set(cacheKey, payload, startEpoch);
+      res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+      res.json(payload);
     } catch (err) {
+      res.setHeader('Cache-Control', 'no-store');
       handleRouteError(res, err);
     }
   });
@@ -4397,9 +4625,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.get('/api/og/image/property/:codeOrId', async (req, res) => {
     try {
       const codeOrId = String(req.params.codeOrId || '').trim();
-      const img = await resolveBinaryCoverImage('property', codeOrId, publicDb, masterSheet);
+      const img = await ogCoverBinaryCache.getOrLoad(`property:${codeOrId.toLowerCase()}`, () =>
+        resolveBinaryCoverImage('property', codeOrId, publicDb, masterSheet)
+      );
       res.setHeader('Content-Type', img.contentType);
-      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
       res.send(img.buffer);
     } catch {
       res.status(404).end();
@@ -4409,9 +4639,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.get('/api/og/image/project/:idOrSlug', async (req, res) => {
     try {
       const idOrSlug = String(req.params.idOrSlug || '').trim();
-      const img = await resolveBinaryCoverImage('project', idOrSlug, publicDb, masterSheet);
+      const img = await ogCoverBinaryCache.getOrLoad(`project:${idOrSlug.toLowerCase()}`, () =>
+        resolveBinaryCoverImage('project', idOrSlug, publicDb, masterSheet)
+      );
       res.setHeader('Content-Type', img.contentType);
-      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
       res.send(img.buffer);
     } catch {
       res.status(404).end();
@@ -4574,9 +4806,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.get(['/sitemap.xml', '/api/sitemap.xml'], async (_req, res) => {
     try {
-      const xml = await sitemap(publicDb);
-      res.type('application/xml').set('Cache-Control', 'public, max-age=300').send(xml);
+      const xml = await sitemapXmlCache.getOrLoad('sitemap', () => sitemap(publicDb));
+      res.type('application/xml').set('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600').send(xml);
     } catch (err) {
+      res.set('Cache-Control', 'no-store');
       handleRouteError(res, err);
     }
   });
@@ -4875,17 +5108,14 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             ? suppliedPhone
             : '';
 
-        const profiles = await db.listBrokerProfiles();
+        const brokerLookup = await resolveAccountBrokerProfiles(db, principal.id, cleanPhone);
         const existing =
-          profiles.find((p) => p.claimedByAccountId === principal.id) ??
-          profiles.find((p) => p.claimRequest?.accountId === principal.id) ??
-          (cleanPhone
-            ? profiles.find(
-                (p) =>
-                  ((p.phone || '').replace(/\D/g, '').slice(-10) === cleanPhone ||
-                    (p.whatsappPhone || '').replace(/\D/g, '').slice(-10) === cleanPhone) &&
-                  (!p.claimedByAccountId || p.claimedByAccountId === principal.id)
-              )
+          brokerLookup.claimed ??
+          brokerLookup.pendingClaim ??
+          (brokerLookup.phoneMatch &&
+          (!brokerLookup.phoneMatch.claimedByAccountId ||
+            brokerLookup.phoneMatch.claimedByAccountId === principal.id)
+            ? brokerLookup.phoneMatch
             : undefined);
 
         const today = new Date().toISOString().slice(0, 10);
@@ -6934,9 +7164,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       try {
         const [projects, media] = await Promise.all([
           loadAllEffectiveCommercialProjectsForPortals().catch(() => []),
-          typeof publicDb.listCentralMedia === 'function'
-            ? publicDb.listCentralMedia().catch(() => [])
-            : Promise.resolve([]),
+          typeof publicDb.listApprovedCentralMedia === 'function'
+            ? publicDb.listApprovedCentralMedia().catch(() => [])
+            : typeof publicDb.listCentralMedia === 'function'
+              ? publicDb.listCentralMedia().catch(() => [])
+              : Promise.resolve([]),
         ]);
         matchedProject =
           projects.find((p) => p.id.toLowerCase() === targetProjectId.toLowerCase()) ?? null;
@@ -8362,8 +8594,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         store: residentialExchangeStore,
         resolveProfile: async (principal) => {
           if (principal.role === UserRole.BROKER) {
-            const brokers = await db.listBrokerProfiles();
-            const match = brokers.find((b) => b.claimedByAccountId === principal.id);
+            const { claimed: match } = await resolveAccountBrokerProfiles(db, principal.id);
             if (!match) return null;
             return {
               verificationStatus: match.verificationStatus,

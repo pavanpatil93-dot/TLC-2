@@ -61,6 +61,10 @@ export function directoryMedia(rows: PropertyMediaItem[], staff: boolean) {
     'propertyId','propertyCode','isCover','isProjectCover','approvedForPublic','approvalStatus',
     'watermarked','sizeBytes','usageRights','addedAt','approvedAt',
   ]),
+    url:
+      typeof row.url === 'string' && row.url.startsWith('data:image/') && row.id
+        ? `/api/public/central-media/${encodeURIComponent(row.id)}`
+        : row.url,
     // A tower label is public only on approved, explicitly tower-scoped project media.
     // Legacy and unit-linked records may contain a private composite address.
     ...(row.scope === 'TOWER' && row.projectId && !row.propertyId && !row.propertyCode && row.towerName?.trim()
