@@ -5,6 +5,7 @@ import { getCanonicalProjectUrl } from '../utils/whatsapp';
 import { resolveProjectPageMedia } from '../utils/projectMedia';
 import { useTlcStore } from '../store/useTlcStore';
 import { ArchitecturalMediaShowcase } from './ArchitecturalMediaShowcase';
+import { getProjectFallbackUrl } from '../lib/fallbackMedia';
 import { ProjectMarketTelemetry } from './ProjectCard';
 import { ProjectUnitMatrix } from './ProjectUnitMatrix';
 import { StickyEnquiryBookingRail } from './StickyEnquiryBookingRail';
@@ -225,6 +226,7 @@ export const ProjectQuickViewModal: React.FC<ProjectQuickViewModalProps> = ({
                 projectGallery={media.projectGallery}
                 towerGalleries={media.towerGalleries}
                 aspectClassName="aspect-[16/10]"
+                fallbackUrl={getProjectFallbackUrl(project)}
                 onLightboxChange={setLightboxOpen}
               />
 

@@ -114,14 +114,20 @@ export function PhotoSlider({
   photos,
   title,
   open,
+  fallbackUrl,
 }: {
   photos: ResolvedDisplayPhoto[];
   title: string;
   open: () => void;
+  fallbackUrl?: string;
 }) {
   const [bad, setBad] = useState<string[]>([]);
+  const [fallbackFailed, setFallbackFailed] = useState(false);
   const [index, setIndex] = useState(0);
   const start = useRef<number | null>(null);
+  useEffect(() => {
+    setFallbackFailed(false);
+  }, [fallbackUrl]);
   const seen = new Set(bad);
   const available = photos.filter((p) => p.url && !seen.has(p.url) && seen.add(p.url));
   const unitPhotos = available.filter(photo => !photo.isInherited);
@@ -131,11 +137,12 @@ export function PhotoSlider({
   const photo = list[current];
   const next = () => setIndex((current + 1) % count);
   const { stage, control } = usePlayback(count, current, next);
+  const showFallback = !photo && Boolean(fallbackUrl && !fallbackFailed);
   return (
     <div {...stage} className="absolute inset-0 touch-pan-y">
       <button
         type="button"
-        className="size-full"
+        className="size-full block relative"
         aria-label={'Open ' + title}
         onClick={open}
         onTouchStart={(e) => {
@@ -163,15 +170,33 @@ export function PhotoSlider({
               onError={() => setBad((old) => [...old, photo.url])}
               className={/floor\s*plan|layout|document|brochure|rera/i.test(photo.category || '') ? 'size-full object-contain p-1.5 bg-[#F4F2EE] dark:bg-[#121619]' : 'size-full object-cover'}
             />
-            <span className="absolute bottom-2 left-3 rounded bg-black/75 px-2 py-1 text-[10px] text-white">
-              {photo.isInherited
-                ? (photo.inheritedBadgeText?.includes('impression') ? photo.inheritedBadgeText : 'Building photo · Unit photos on request')
-                : 'Actual unit'}{' '}
-              {count > 1 && ' · ' + (current + 1) + '/' + count}
+            {(photo.isInherited || count > 1) && (
+              <span className="absolute bottom-2 left-3 rounded bg-black/75 px-2 py-1 text-[10px] text-white">
+                {photo.isInherited
+                  ? (photo.inheritedBadgeText?.includes('impression') ? photo.inheritedBadgeText : 'Building photo · Unit photos on request')
+                  : `${current + 1}/${count}`}
+              </span>
+            )}
+          </>
+        ) : showFallback ? (
+          <>
+            <img
+              src={fallbackUrl}
+              alt={`${title} (Representative Image)`}
+              loading="lazy"
+              decoding="async"
+              draggable={false}
+              onError={() => setFallbackFailed(true)}
+              className="size-full object-cover"
+            />
+            <span className="absolute bottom-2 left-2.5 rounded-full bg-black/70 px-2.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-xs">
+              Representative Image
             </span>
           </>
         ) : (
-          <span className="text-xs">Photos on request</span>
+          <span className="flex size-full flex-col items-center justify-center gap-1 bg-gradient-to-br from-[#F4F2EE] via-[#ECE8E0] to-[#E2DDD4] dark:from-[#1A2025] dark:via-[#14191D] dark:to-[#101418] text-xs font-medium text-[#646D72] dark:text-[#9AA3A8]">
+            <span>Photos on request</span>
+          </span>
         )}
       </button>
       {control}

@@ -41,6 +41,7 @@ import { isInternalStaffRole } from '../utils/permissions';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import { DeveloperInviteModal, type DeveloperInviteProjectRef } from '../components/DeveloperInviteModal';
 import { ArchitecturalMediaShowcase } from '../components/ArchitecturalMediaShowcase';
+import { getProjectFallbackUrl } from '../lib/fallbackMedia';
 import {
   ProjectTransactionTab,
   ProjectUnitMatrix,
@@ -882,6 +883,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
             projectGallery={media.projectGallery}
             towerGalleries={media.towerGalleries}
             aspectClassName="aspect-[4/3] sm:aspect-[16/9]"
+            fallbackUrl={getProjectFallbackUrl(project)}
           />
 
           {/* Dedicated Transaction Tabs Live Inventory (Lease / Sale / Pre-Leased) */}

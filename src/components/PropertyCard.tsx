@@ -34,6 +34,7 @@ import { buildPropertySeoPath } from '../utils/seoUrls';
 import { useTlcStore } from '../store/useTlcStore';
 import { WhatsAppIcon } from './WhatsAppIcon';
 import { formatRelativeLastPosted } from '../utils/waDumpSimple';
+import { getPropertyFallbackUrl } from '../lib/fallbackMedia';
 
 interface PropertyCardProps {
   property: PropertyItem;
@@ -114,7 +115,13 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
       <div className={isStaff ? '' : compact ? 'flex flex-col' : 'flex flex-col'}>
         {/* Cover photograph: standardized 16:9 aspect ratio across public and staff cards */}
         <div className={`relative w-full aspect-[16/9] bg-[#F4F2EE] dark:bg-[#121619] border-b border-[#ECE9E3] dark:border-[#252C32] overflow-hidden ${isStaff ? 'max-h-40' : ''}`}>
-          <PhotoSlider key={property.id} photos={resolvedMedia.gallery} title={property.projectName || property.propertyType} open={openListing}/>
+          <PhotoSlider
+            key={property.id}
+            photos={resolvedMedia.gallery}
+            title={property.projectName || property.propertyType}
+            open={openListing}
+            fallbackUrl={getPropertyFallbackUrl(property)}
+          />
           <CardPhotos property={property} />
 
           <button

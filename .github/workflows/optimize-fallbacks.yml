@@ -1,0 +1,116 @@
+name: Optimize Fallback Images to WebP
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'public/fallbacks/**'
+      - '!public/fallbacks/**/*.webp'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: optimize-fallbacks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  optimize-fallbacks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Pillow
+        run: python3 -m pip install --upgrade pillow
+
+      - name: Convert and resize fallback images to 1280x720 WebP
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          from PIL import Image, ImageOps
+
+          changed = False
+          root = pathlib.Path('public/fallbacks')
+          for cat in ['office', 'project', 'shop', 'showroom']:
+              folder = root / cat
+              if not folder.exists():
+                  continue
+              raw_files = sorted(
+                  f for f in folder.iterdir()
+                  if f.is_file()
+                  and f.name != '.keep'
+                  and f.suffix.lower() in {'.jpg', '.jpeg', '.png', '.webp', '.avif'}
+              )
+              if not raw_files:
+                  continue
+
+              existing_webp = sorted(
+                  f for f in raw_files
+                  if f.suffix.lower() == '.webp' and f.stem.isdigit()
+              )
+              next_index = max((int(f.stem) for f in existing_webp), default=0) + 1
+              non_webp_or_unnumbered = [
+                  f for f in raw_files
+                  if not (f.suffix.lower() == '.webp' and f.stem.isdigit())
+              ]
+
+              for src in raw_files:
+                  if src in existing_webp:
+                      with Image.open(src) as im:
+                          w, h = im.size
+                          too_large = src.stat().st_size > 260 * 1024
+                          if (w, h) != (1280, 720) or too_large:
+                              im = ImageOps.exif_transpose(im).convert('RGB')
+                              resized = ImageOps.fit(im, (1280, 720), method=Image.Resampling.LANCZOS)
+                              tmp = folder / f'.tmp_{src.name}'
+                              resized.save(tmp, format='WEBP', quality=80, method=6)
+                              tmp.replace(src)
+                              changed = True
+                  elif src in non_webp_or_unnumbered:
+                      out_name = f'{next_index:02d}.webp'
+                      next_index += 1
+                      tmp = folder / f'.tmp_{out_name}'
+                      with Image.open(src) as im:
+                          im = ImageOps.exif_transpose(im)
+                          if im.mode == 'RGBA':
+                              bg = Image.new('RGB', im.size, (255, 255, 255))
+                              bg.paste(im, mask=im.split()[3])
+                              im = bg
+                          elif im.mode != 'RGB':
+                              im = im.convert('RGB')
+                          resized = ImageOps.fit(im, (1280, 720), method=Image.Resampling.LANCZOS)
+                          resized.save(tmp, format='WEBP', quality=80, method=6)
+                      tmp.replace(folder / out_name)
+                      src.unlink()
+                      changed = True
+
+              keep = folder / '.keep'
+              if keep.exists() and any(f.suffix.lower() == '.webp' for f in folder.iterdir()):
+                  keep.unlink()
+                  changed = True
+
+          print('OPTIMIZED_CHANGED=' + ('true' if changed else 'false'))
+          PY
+
+      - name: Commit optimized WebP fallbacks
+        run: |
+          if [ -z "$(git status --porcelain public/fallbacks)" ]; then
+            echo "No fallback image changes to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A public/fallbacks
+          git commit -m "chore(media): optimize public/fallbacks to 1280x720 WebP [skip ci]"
+          git push origin main

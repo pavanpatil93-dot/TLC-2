@@ -72,6 +72,7 @@ import { canAccessRoute, isInternalStaffRole } from '../utils/permissions';
 import { useTlcStore } from '../store/useTlcStore';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import { SlidingPhoto } from '../components/PhotoSlider';
+import { REPRESENTATIVE_IMAGE_LABEL, getPropertyFallbackUrl } from '../lib/fallbackMedia';
 import { FinancialYieldBreakdown } from '../components/FinancialYieldBreakdown';
 import { StickyEnquiryBookingRail } from '../components/StickyEnquiryBookingRail';
 import {
@@ -717,17 +718,36 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
               onClick={() => setLightboxOpen(true)}
               className="w-full h-full object-cover cursor-zoom-in motion-safe:transition-transform motion-safe:duration-300"
             />
-          ) : (
-            <div className="w-full h-full flex flex-col items-center justify-center px-6 pb-28 pt-16 text-center text-white/75 bg-gradient-to-br from-[#232B32] via-[#171D22] to-[#0F1317]">
-              <div className="w-12 h-12 rounded-2xl bg-white/8 border border-white/15 flex items-center justify-center mb-2.5">
-                <Camera className="w-5 h-5 text-[#F48A5D]" aria-hidden="true" />
+          ) : (() => {
+            const fallbackUrl = getPropertyFallbackUrl(property);
+            if (!failedUrls[fallbackUrl]) {
+              return (
+                <>
+                  <img
+                    src={fallbackUrl}
+                    alt={`${property.projectName || property.propertyType} (${REPRESENTATIVE_IMAGE_LABEL})`}
+                    decoding="async"
+                    onError={() => markUrlFailed(fallbackUrl)}
+                    className="w-full h-full object-cover"
+                  />
+                  <span className="absolute top-16 left-3 sm:left-4 z-10 rounded-full bg-black/70 px-2.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-xs">
+                    {REPRESENTATIVE_IMAGE_LABEL}
+                  </span>
+                </>
+              );
+            }
+            return (
+              <div className="w-full h-full flex flex-col items-center justify-center px-6 pb-28 pt-16 text-center text-white/75 bg-gradient-to-br from-[#232B32] via-[#171D22] to-[#0F1317]">
+                <div className="w-12 h-12 rounded-2xl bg-white/8 border border-white/15 flex items-center justify-center mb-2.5">
+                  <Camera className="w-5 h-5 text-[#F48A5D]" aria-hidden="true" />
+                </div>
+                <div className="text-xs font-semibold text-white/90">Photos on Request</div>
+                <div className="text-[11px] text-white/60 max-w-xs mt-0.5">
+                  Verified interior photography is shared directly during a guided TLC inspection.
+                </div>
               </div>
-              <div className="text-xs font-semibold text-white/90">Photos on Request</div>
-              <div className="text-[11px] text-white/60 max-w-xs mt-0.5">
-                Verified interior photography is shared directly during a guided TLC inspection.
-              </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* Subtle top & bottom gradient scrims for high-contrast legibility */}
           <div

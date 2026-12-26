@@ -54,14 +54,27 @@ import { matchesPublicSearch } from '../utils/publicPropertySearch';
 import { makePublicSearchSnapshot, serializePublicSearch } from '../utils/publicSearchUrl';
 import { deriveCascade, EMPTY_CASCADE, chooseType, chooseTransaction, chooseLocation, publicAvailableRows, type Cascade, type PropertyType, type Transaction, type FitOut } from '../utils/homeSearchCascade';
 
+import { REPRESENTATIVE_IMAGE_LABEL, getProjectFallbackUrl } from '../lib/fallbackMedia';
+
 const HOME_BATCH_SIZE = 12;
 
-function PublicProjectPhoto({ url, name }: { url?: string; name: string }) {
+function PublicProjectPhoto({ id, url, name }: { id: string; url?: string; name: string }) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const [fallbackFailed, setFallbackFailed] = useState(false);
+  const fallbackUrl = getProjectFallbackUrl({ id });
   const visible = Boolean(url && failedUrl !== url);
-  return <span className="relative block w-full aspect-[16/9] overflow-hidden bg-[#F4F2EE] dark:bg-[#121619]">
-    {visible ? <img src={url} alt={name + ' · approved project photo'} loading="lazy" decoding="async" referrerPolicy="no-referrer" className="h-full w-full object-cover" onError={() => setFailedUrl(url || null)}/> : <span className="flex h-full items-center justify-center gap-2 text-[#646D72] dark:text-[#9AA3A8] text-xs"><Building2 className="w-6 h-6" aria-hidden="true"/>Project photo unavailable</span>}
-    {visible && <span className="absolute bottom-2 left-2 rounded bg-black/75 px-2 py-1 text-[10px] font-medium text-white">Project photo</span>}
+  const showFallback = !visible && !fallbackFailed;
+  return <span className="relative block w-full aspect-[16/9] overflow-hidden bg-gradient-to-br from-[#F4F2EE] via-[#ECE8E0] to-[#E2DDD4] dark:from-[#1A2025] dark:via-[#14191D] dark:to-[#101418]">
+    {visible ? (
+      <img src={url} alt={name + ' · approved project photo'} loading="lazy" decoding="async" referrerPolicy="no-referrer" className="h-full w-full object-cover" onError={() => setFailedUrl(url || null)}/>
+    ) : showFallback ? (
+      <>
+        <img src={fallbackUrl} alt={`${name} (${REPRESENTATIVE_IMAGE_LABEL})`} loading="lazy" decoding="async" className="h-full w-full object-cover" onError={() => setFallbackFailed(true)}/>
+        <span className="absolute bottom-2 left-2 rounded-full bg-black/70 px-2.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-xs">{REPRESENTATIVE_IMAGE_LABEL}</span>
+      </>
+    ) : (
+      <span className="flex h-full items-center justify-center gap-2 text-[#646D72] dark:text-[#9AA3A8] text-xs"><Building2 className="w-6 h-6" aria-hidden="true"/>Project photo unavailable</span>
+    )}
   </span>;
 }
 
@@ -931,7 +944,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           <button type="button" onClick={() => setRoute('projects')} className="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-[#B84514] dark:text-[#F48A5D]">All projects <ArrowRight className="w-4 h-4"/></button>
         </div>
         {featuredProjects.length ? <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-3">{featuredProjects.map(({project,count,photo}) => <button key={project.id} type="button" onClick={() => openProjectPage(project)} className="group flex flex-col min-w-0 text-left rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] overflow-hidden hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-[#E96932]">
-          <PublicProjectPhoto url={photo?.url} name={project.officialName}/>
+          <PublicProjectPhoto id={project.id} url={photo?.url} name={project.officialName}/>
           <span className="flex flex-1 items-start gap-2 p-2.5 sm:p-3 w-full"><span className="min-w-0 flex-1"><span className="block font-semibold break-words text-sm leading-snug">{project.officialName}</span><span className="block mt-1 text-xs text-[#646D72] dark:text-[#9AA3A8] break-words">{project.locality || 'Pune'} · {project.constructionStatus}</span><span className="block mt-1 text-xs font-semibold text-[#166534] dark:text-[#86EFAC]">{count} available {count === 1 ? 'listing' : 'listings'}</span></span><ArrowRight className="w-4 h-4 shrink-0 text-[#737C82] hidden sm:block" aria-hidden="true"/></span>
         </button>)}</div> : <div className="rounded-xl border border-[#E6E3DD] dark:border-[#343D44] p-4 text-sm text-[#646D72] dark:text-[#9AA3A8]">Browse the project directory for commercial developments and available details.</div>}
       </section>

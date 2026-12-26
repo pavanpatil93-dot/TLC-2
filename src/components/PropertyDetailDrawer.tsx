@@ -37,6 +37,7 @@ import { publicDetailMap } from '../utils/publicDetailDiscovery';
 import { useTlcStore } from '../store/useTlcStore';
 import { canApprovePublish } from '../utils/permissions';
 import { ArchitecturalMediaShowcase } from './ArchitecturalMediaShowcase';
+import { getPropertyFallbackUrl } from '../lib/fallbackMedia';
 import { FinancialYieldBreakdown } from './FinancialYieldBreakdown';
 import { StickyEnquiryBookingRail } from './StickyEnquiryBookingRail';
 
@@ -351,6 +352,7 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
                 actualUnitPhotos={resolvedMedia.actualUnitPhotos}
                 projectBuildingPhotos={resolvedMedia.projectBuildingPhotos}
                 aspectClassName="aspect-[16/10]"
+                fallbackUrl={getPropertyFallbackUrl(property)}
                 onLightboxChange={setLightboxOpen}
               />
 

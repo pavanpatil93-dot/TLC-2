@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { DirectoryProject } from '../types/tlc';
 import { buildProjectSeoPath } from '../utils/seoUrls';
+import { REPRESENTATIVE_IMAGE_LABEL, getProjectFallbackUrl } from '../lib/fallbackMedia';
 import type {
   ProjectPublicTelemetry,
   ResolvedPublicProjectCardMedia,
@@ -65,10 +66,15 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   onOpenFullPage,
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
+  const [fallbackFailed, setFallbackFailed] = useState(false);
   const coverPhoto = cardMedia.media;
+  const fallbackUrl = getProjectFallbackUrl(project);
   useEffect(() => setImgFailed(false), [coverPhoto?.url]);
+  useEffect(() => setFallbackFailed(false), [fallbackUrl]);
 
   const hasLivePhoto = Boolean(coverPhoto && !imgFailed);
+  const hasFallbackPhoto = !hasLivePhoto && !fallbackFailed;
+  const hasAnyPhoto = hasLivePhoto || hasFallbackPhoto;
   const isSoldOut = project.developerStockStatus === 'Sold Out';
   const hasInventory = telemetry.totalUnits > 0;
   const isList = layout === 'list';
@@ -99,7 +105,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
     <div
       className={`relative shrink-0 ${
         isList
-          ? hasLivePhoto
+          ? hasAnyPhoto
             ? 'w-full md:w-64 lg:w-72 md:self-stretch'
             : 'w-full md:w-52 lg:w-56 md:self-stretch'
           : 'w-full'
@@ -111,10 +117,10 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
         aria-label={`Open ${project.officialName} project page`}
         className={`relative block w-full overflow-hidden text-left border-[#ECE9E3] dark:border-[#252C32] bg-[#F4F2EE] dark:bg-[#121619] focus-visible:outline-2 focus-visible:outline-[#E96932] ${
           isList
-            ? hasLivePhoto
+            ? hasAnyPhoto
               ? 'aspect-[16/10] md:h-full md:aspect-auto md:border-r border-b md:border-b-0'
               : 'h-[72px] md:h-full md:border-r border-b md:border-b-0'
-            : hasLivePhoto
+            : hasAnyPhoto
               ? 'aspect-[16/9] max-h-44 border-b'
               : 'h-[72px] border-b'
         }`}
@@ -143,6 +149,24 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
               </span>
             </div>
           </>
+        ) : hasFallbackPhoto ? (
+          <>
+            <img
+              src={fallbackUrl}
+              alt={`${project.officialName} (${REPRESENTATIVE_IMAGE_LABEL})`}
+              loading="lazy"
+              decoding="async"
+              onError={() => setFallbackFailed(true)}
+              className="w-full h-full object-cover motion-safe:transition-transform motion-safe:duration-300 motion-safe:group-hover:scale-[1.02]"
+            />
+            <div
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/65 via-black/25 to-transparent"
+              aria-hidden="true"
+            />
+            <span className="absolute bottom-2 left-2.5 rounded-full bg-black/70 px-2.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-xs">
+              {REPRESENTATIVE_IMAGE_LABEL}
+            </span>
+          </>
         ) : cardMedia.tier === 'map-preview' ? (
           <div className="relative h-full w-full flex flex-col justify-between px-3.5 py-2.5 bg-[#F6F3EC] dark:bg-[#151A1E] bg-[linear-gradient(to_right,rgba(140,132,120,0.09)_1px,transparent_1px),linear-gradient(to_bottom,rgba(140,132,120,0.09)_1px,transparent_1px)] bg-[size:20px_20px]">
             <div className="flex items-center justify-between gap-2 min-w-0">
@@ -164,7 +188,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
             </div>
           </div>
         ) : (
-          <div className="h-full w-full flex items-center justify-between px-3.5 py-2.5 bg-[#F4F2EE] dark:bg-[#121619]">
+          <div className="h-full w-full flex items-center justify-between px-3.5 py-2.5 bg-gradient-to-br from-[#F4F2EE] via-[#ECE8E0] to-[#E2DDD4] dark:from-[#1A2025] dark:via-[#14191D] dark:to-[#101418]">
             <div className="flex items-center gap-2.5 min-w-0">
               <Building2 className="w-4 h-4 text-[#E96932]/85 shrink-0" aria-hidden="true" />
               <div className="min-w-0">

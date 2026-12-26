@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { PropertyMediaItem } from '../types/tlc';
 import { ResolvedDisplayPhoto } from '../utils/projectMedia';
+import { REPRESENTATIVE_IMAGE_LABEL } from '../lib/fallbackMedia';
 
 interface ArchitecturalMediaShowcaseProps {
   mode: 'property' | 'project';
@@ -24,6 +25,7 @@ interface ArchitecturalMediaShowcaseProps {
   projectGallery?: PropertyMediaItem[];
   towerGalleries?: Record<string, PropertyMediaItem[]>;
   aspectClassName?: string;
+  fallbackUrl?: string | null;
   onLightboxChange?: (isOpen: boolean) => void;
 }
 
@@ -49,6 +51,7 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
   projectGallery = [],
   towerGalleries = {},
   aspectClassName = 'aspect-[16/10] sm:aspect-[16/9]',
+  fallbackUrl = null,
   onLightboxChange,
 }) => {
   const [activeScope, setActiveScope] = useState<string>('ALL');
@@ -568,16 +571,30 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
               )
             )}
           </>
+        ) : fallbackUrl && !failedUrls[fallbackUrl] ? (
+          <div className={`relative w-full ${aspectClassName} rounded-xl overflow-hidden border border-[#E6E3DD] dark:border-[#272E34] bg-[#F4F2EE] dark:bg-[#121619]`}>
+            <img
+              src={fallbackUrl}
+              alt={`${title} (${REPRESENTATIVE_IMAGE_LABEL})`}
+              loading="lazy"
+              decoding="async"
+              onError={() => markUrlFailed(fallbackUrl)}
+              className="w-full h-full object-cover"
+            />
+            <span className="absolute bottom-2.5 left-2.5 rounded-full bg-black/70 px-2.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-xs">
+              {REPRESENTATIVE_IMAGE_LABEL}
+            </span>
+          </div>
         ) : (
-          <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#FAF9F6] dark:bg-[#121619] p-8 text-center space-y-2">
+          <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-gradient-to-br from-[#FAF9F6] via-[#F4F2EE] to-[#ECE8E0] dark:from-[#1A2025] dark:via-[#14191D] dark:to-[#101418] p-8 text-center space-y-2">
             <Camera className="w-7 h-7 text-[#737C82] mx-auto opacity-70" />
             <div className="text-sm font-semibold text-[#202629] dark:text-[#F5F5F2]">
               {mode === 'property' ? 'Photos on request' : 'No gallery photos available'}
             </div>
             <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] max-w-md mx-auto leading-relaxed">
               {mode === 'property'
-                ? 'TLC never displays unrelated stock imagery or another unit’s interiors. Request a guided site visit to inspect the unit firsthand.'
-                : 'Approved building elevation, lobby, and amenity photographs added centrally by TLC will automatically appear here.'}
+                ? 'Request a guided site visit to inspect the unit firsthand.'
+                : 'Approved building elevation, lobby, and amenity photographs added by TLC will automatically appear here.'}
             </p>
           </div>
         )}
