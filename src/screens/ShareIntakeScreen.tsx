@@ -8,6 +8,7 @@ import {
   Image as ImageIcon,
   Link2,
   Loader2,
+  Lock,
   Plus,
   Sparkles,
   Trash2,
@@ -35,6 +36,59 @@ import {
   findLikelyDuplicateProjects,
   formatProjectCodeLabel,
 } from '../utils/projectDuplicateMatcher';
+import {
+  type AiPropertyParsePayload,
+  type ParsedAreaBasis,
+  type ParsedPropertyUnit,
+  calculateGrossYieldPct,
+  computeParserMissingFields,
+  deterministicParsePropertyUpload,
+  emptyUnit,
+  extractContactsVault,
+  parseIndianMoney,
+} from '../utils/aiPropertyParser';
+
+function formatInrCompact(value: number | null | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return '—';
+  if (value >= 10_000_000) return `₹${(value / 10_000_000).toFixed(value % 10_000_000 === 0 ? 0 : 2)} Cr`;
+  if (value >= 100_000) return `₹${(value / 100_000).toFixed(value % 100_000 === 0 ? 0 : 2)} Lac`;
+  return `₹${Math.round(value).toLocaleString('en-IN')}`;
+}
+
+function kindBadgeMeta(kind: AiPropertyParsePayload['kind']): { label: string; className: string } {
+  switch (kind) {
+    case 'demand':
+      return {
+        label: 'DEMAND / REQUIREMENT',
+        className: 'bg-purple-100 text-purple-900 dark:bg-purple-900/40 dark:text-purple-200',
+      };
+    case 'project_proposal':
+      return {
+        label: 'PROJECT PROPOSAL',
+        className: 'bg-blue-100 text-blue-900 dark:bg-blue-900/40 dark:text-blue-200',
+      };
+    case 'floor_plan':
+      return {
+        label: 'FLOOR PLAN',
+        className: 'bg-teal-100 text-teal-900 dark:bg-teal-900/40 dark:text-teal-200',
+      };
+    default:
+      return {
+        label: 'SUPPLY',
+        className: 'bg-emerald-100 text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-200',
+      };
+  }
+}
+
+const MISSING_FIELD_LABELS: Record<string, string> = {
+  'project.name': 'Project / Building Name',
+  'project.micro_market': 'Micro-Market / Locality',
+  'project.maharera': 'MahaRERA Number',
+  'unit.unit_number': 'Unit / Floor No.',
+  'unit.area_sqft': 'Area (sq.ft.)',
+  'unit.area_basis': 'Area Basis',
+  contacts_vault: 'Private Broker / Owner Contact',
+};
 
 type ShareFileCategory =
   | 'Project Photos'
@@ -146,6 +200,9 @@ export const ShareIntakeScreen: React.FC = () => {
   const [extractError, setExtractError] = useState<string | null>(null);
   const [hasRunAiExtract, setHasRunAiExtract] = useState(false);
   const [extracted, setExtracted] = useState<ExtractedDraftFields>(EMPTY_EXTRACTED);
+  const [parsed, setParsed] = useState<AiPropertyParsePayload | null>(null);
+  const [selectedUnitIndices, setSelectedUnitIndices] = useState<number[]>([]);
+  const [vaultDraftInput, setVaultDraftInput] = useState('');
 
   // Step 3: Segmented Attach vs. Create switcher
   const [step3Tab, setStep3Tab] = useState<Step3Tab>('attach');
@@ -206,16 +263,29 @@ export const ShareIntakeScreen: React.FC = () => {
 
   const duplicateMatches = useMemo(() => {
     if (draftMode !== 'project') return [];
+    const baseName = extracted.projectName || '';
+    const phase = parsed?.project.phase_or_tower?.trim();
+    const candidateName =
+      baseName && phase && !baseName.toLowerCase().includes(phase.toLowerCase())
+        ? `${baseName} ${phase}`
+        : baseName;
     return findLikelyDuplicateProjects(
       {
-        projectName: extracted.projectName,
+        projectName: candidateName || null,
         mahareraNumber: extracted.mahareraNumber,
         microMarket: extracted.microMarket,
       },
       projects,
       3
     );
-  }, [draftMode, extracted.projectName, extracted.mahareraNumber, extracted.microMarket, projects]);
+  }, [
+    draftMode,
+    extracted.projectName,
+    extracted.mahareraNumber,
+    extracted.microMarket,
+    parsed?.project.phase_or_tower,
+    projects,
+  ]);
 
   const hasStrongDuplicate = duplicateMatches.some((m) => m.isStrong);
 
@@ -354,13 +424,32 @@ export const ShareIntakeScreen: React.FC = () => {
     }
   };
 
+  const updateParsed = (
+    updater: (prev: AiPropertyParsePayload) => AiPropertyParsePayload
+  ) => {
+    setParsed((prev) => {
+      if (!prev) return prev;
+      const next = updater(prev);
+      return {
+        ...next,
+        missing_fields: computeParserMissingFields(next),
+      };
+    });
+  };
+
+  const toggleUnitSelection = (idx: number) => {
+    setSelectedUnitIndices((prev) =>
+      prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx].sort((a, b) => a - b)
+    );
+  };
+
   const handleAiExtract = async () => {
     setExtracting(true);
     setExtractError(null);
     setSaveMessage(null);
     try {
       const pdfItem = items.find((i) => i.isPdf);
-      const imageItems = items.filter((i) => !i.isPdf).slice(0, 4);
+      const imageItems = items.filter((i) => !i.isPdf).slice(0, 8);
 
       const pdfPayload = pdfItem
         ? {
@@ -396,13 +485,42 @@ export const ShareIntakeScreen: React.FC = () => {
         return;
       }
       const nextExtracted = res.data.result.extracted;
-      setExtracted(nextExtracted);
+      const nextParsed: AiPropertyParsePayload =
+        res.data.result.parsed ??
+        deterministicParsePropertyUpload({
+          title: sharedTitle,
+          text: sharedText,
+          fileNames: items.map((i) => i.name),
+          hasPdf: Boolean(pdfItem),
+        });
+
+      setExtracted({
+        ...nextExtracted,
+        projectName: nextExtracted.projectName ?? nextParsed.project.name,
+        developerName: nextExtracted.developerName ?? nextParsed.project.developer,
+        microMarket: nextExtracted.microMarket ?? nextParsed.project.micro_market,
+        mahareraNumber: nextExtracted.mahareraNumber ?? nextParsed.project.maharera,
+      });
+      setParsed(nextParsed);
+      setSelectedUnitIndices(nextParsed.units.map((_, idx) => idx));
+      if (nextParsed.units[0]?.unit_number) {
+        setUnitNumber(nextParsed.units[0].unit_number);
+      }
+      if (nextParsed.contacts_vault[0]) {
+        const c = nextParsed.contacts_vault[0];
+        setContactInfo([c.name || c.firm, c.phone].filter(Boolean).join(' · '));
+      }
+      if (nextParsed.units.length > 1 || (nextParsed.kind === 'supply' && nextParsed.units[0]?.unit_number)) {
+        setDraftMode('unit');
+      } else {
+        setDraftMode('project');
+      }
       setHasRunAiExtract(true);
       setConfirmedNonDuplicate(false);
       // Automatically open Create New Draft so extracted fields & duplicate warning appear immediately
       setStep3Tab('create');
-      if (nextExtracted.projectName) {
-        setTargetSearch(nextExtracted.projectName);
+      if (nextExtracted.projectName || nextParsed.project.name) {
+        setTargetSearch(nextExtracted.projectName || nextParsed.project.name || '');
       }
     } catch (err) {
       setExtractError(err instanceof Error ? err.message : 'AI extraction failed.');
@@ -483,55 +601,103 @@ export const ShareIntakeScreen: React.FC = () => {
         });
       } else {
         const now = new Date().toISOString();
-        const builtUp = Math.round(
-          (extracted.carpetAreaSqft ?? 1000) * (1 + (extracted.loadingPercent ?? 35) / 100)
-        );
-        const computedSale =
-          !extracted.askingRent && extracted.askingPsf
-            ? Math.round(extracted.askingPsf * builtUp)
-            : null;
-        const itemPayload: PropertyItem = {
-          id: `share-unit-${Date.now()}`,
-          propertyCode: `TLC-SH-${Date.now().toString().slice(-4)}`,
-          dateAdded: now.slice(0, 10),
-          tab: extracted.askingRent ? InventoryTab.OFFICE_LEASE : InventoryTab.OFFICE_OUTRIGHT,
-          portfolio: 'Commercial',
-          transactionType: extracted.askingRent ? 'Lease' : 'Sale',
-          projectName: extracted.projectName || 'Commercial Building',
-          location: extracted.microMarket || 'Pune',
-          unitNumber: unitNumber.trim() || 'Unit TBD',
-          floor: '1',
-          propertyType: 'Office',
-          subType: 'Commercial Office',
-          carpetAreaSqFt: extracted.carpetAreaSqft ?? 1000,
-          builtUpAreaSqFt: builtUp,
-          priceOrRent: extracted.askingRent ?? computedSale ?? 0,
-          priceSale: computedSale,
-          rent: extracted.askingRent ?? null,
-          deposit: null,
-          roiPercent: null,
-          possession: extracted.possessionStatus || 'Ready to Move',
-          furnishing: 'Unfurnished' as PropertyItem['furnishing'],
-          lastVerifiedDate: now.slice(0, 10),
-          verifiedBy: activeAccount.name || 'TLC Team',
-          ownerName: contactInfo.trim() || 'TLC Team Intake',
-          ownerPhone: '',
-          source: 'Mobile Share Intake',
-          remarks: extracted.description || sharedText || '',
-          images: [],
-          availabilityStatus: AvailabilityStatus.AVAILABLE,
-          verificationStatus: VerificationStatus.PENDING,
-          archiveStatus: ArchiveStatus.ACTIVE,
-          approvalStatus: publishNow ? 'Approved' : 'Draft',
-          lastUpdated: now,
-        };
-        const res = await tlcApi.createProperty(itemPayload, publishNow);
+        const candidateUnits: ParsedPropertyUnit[] =
+          parsed && parsed.units.length > 0 && selectedUnitIndices.length > 0
+            ? selectedUnitIndices
+                .map((idx) => parsed.units[idx])
+                .filter((u): u is ParsedPropertyUnit => Boolean(u))
+            : [];
+
+        const unitsToSave: Array<{ label: string; unit: ParsedPropertyUnit | null }> =
+          candidateUnits.length > 0
+            ? candidateUnits.map((u, idx) => ({
+                label: u.unit_number || u.label || `Unit ${idx + 1}`,
+                unit: u,
+              }))
+            : [{ label: unitNumber.trim() || 'Unit TBD', unit: null }];
+
+        let savedCount = 0;
+        let lastError = '';
+        for (let i = 0; i < unitsToSave.length; i += 1) {
+          const entry = unitsToSave[i];
+          const u = entry.unit;
+          const carpet = u?.carpet_sqft ?? u?.area_sqft ?? extracted.carpetAreaSqft ?? 0;
+          const builtUp =
+            u?.built_up_sqft ??
+            (carpet > 0
+              ? Math.round(carpet * (1 + (extracted.loadingPercent ?? 35) / 100))
+              : 0);
+          const rentVal = u?.rent_monthly ?? extracted.askingRent ?? null;
+          const psfVal = u?.cost_breakdown?.psf ?? extracted.askingPsf ?? null;
+          const saleVal =
+            u?.asking_price ??
+            (!rentVal && psfVal && builtUp > 0 ? Math.round(psfVal * builtUp) : null);
+          const isLease = Boolean(rentVal && !saleVal);
+          const detailNotes = [
+            extracted.description || sharedText || '',
+            u?.plan_status ? `Plan: ${u.plan_status}` : '',
+            u?.dimensions_label ? `Dimensions: ${u.dimensions_label}` : '',
+            u?.parking_note ? `Parking: ${u.parking_note}` : '',
+            u?.cost_breakdown?.gst_rate_pct
+              ? `GST: ${u.cost_breakdown.gst_rate_pct}% (${u.cost_breakdown.gst_segment_cue})`
+              : '',
+            u?.features?.length ? `Features: ${u.features.join(', ')}` : '',
+          ]
+            .filter(Boolean)
+            .join(' | ');
+
+          const primaryVault = parsed?.contacts_vault[0];
+          const itemPayload: PropertyItem = {
+            id: `share-unit-${Date.now()}-${i}`,
+            propertyCode: `TLC-SH-${Date.now().toString().slice(-4)}${unitsToSave.length > 1 ? `-${i + 1}` : ''}`,
+            dateAdded: now.slice(0, 10),
+            tab: isLease ? InventoryTab.OFFICE_LEASE : InventoryTab.OFFICE_OUTRIGHT,
+            portfolio: 'Commercial',
+            transactionType: isLease ? 'Lease' : 'Sale',
+            projectName: extracted.projectName || parsed?.project.name || 'Commercial Building',
+            location: extracted.microMarket || parsed?.project.micro_market || 'Pune',
+            unitNumber: entry.label,
+            floor: u?.floor || '1',
+            propertyType: u?.asset_type || 'Office',
+            subType: u?.asset_type || 'Commercial Office',
+            carpetAreaSqFt: carpet,
+            builtUpAreaSqFt: builtUp,
+            priceOrRent: rentVal ?? saleVal ?? 0,
+            priceSale: saleVal,
+            rent: rentVal,
+            deposit: u?.deposit ?? null,
+            roiPercent: u?.gross_yield_pct ?? calculateGrossYieldPct(rentVal, saleVal),
+            possession: extracted.possessionStatus || 'Ready to Move',
+            furnishing: 'Unfurnished' as PropertyItem['furnishing'],
+            lastVerifiedDate: now.slice(0, 10),
+            verifiedBy: activeAccount.name || 'TLC Team',
+            ownerName:
+              contactInfo.trim() ||
+              primaryVault?.name ||
+              primaryVault?.firm ||
+              'TLC Team Intake',
+            ownerPhone: primaryVault?.phone || '',
+            source: 'Mobile Share Intake',
+            remarks: detailNotes,
+            images: [],
+            availabilityStatus: AvailabilityStatus.AVAILABLE,
+            verificationStatus: VerificationStatus.PENDING,
+            archiveStatus: ArchiveStatus.ACTIVE,
+            approvalStatus: publishNow ? 'Approved' : 'Draft',
+            lastUpdated: now,
+          };
+          const res = await tlcApi.createProperty(itemPayload, publishNow);
+          if (res.ok) savedCount += 1;
+          else lastError = res.message || 'Could not save unit draft.';
+        }
+
         await clearLatestShareBatch();
         setSaveMessage({
-          ok: Boolean(res.ok),
-          text: res.ok
-            ? `Saved Unit ${publishNow ? 'and Published' : 'Draft'} successfully.`
-            : res.message || 'Could not save unit draft.',
+          ok: savedCount > 0,
+          text:
+            savedCount > 0
+              ? `Saved ${savedCount} of ${unitsToSave.length} unit ${publishNow ? 'listing(s)' : 'draft(s)'} successfully.`
+              : lastError || 'Could not save unit draft.',
         });
       }
     } catch (err) {
@@ -806,11 +972,33 @@ export const ShareIntakeScreen: React.FC = () => {
           </p>
         )}
 
-        {hasRunAiExtract && (extracted.projectName || extracted.microMarket || extracted.mahareraNumber) && (
+        {hasRunAiExtract && (parsed || extracted.projectName || extracted.microMarket || extracted.mahareraNumber) && (
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            {parsed && (
+              <span
+                className={`px-2 py-0.5 rounded-full font-bold text-[10px] tracking-wide ${kindBadgeMeta(parsed.kind).className}`}
+              >
+                {kindBadgeMeta(parsed.kind).label}
+              </span>
+            )}
+            {parsed && (
+              <span className="px-2 py-0.5 rounded-full bg-[#202629] text-white dark:bg-[#F5F5F2] dark:text-[#121619] font-bold text-[10px] uppercase">
+                {parsed.brand}
+              </span>
+            )}
+            {parsed && parsed.units.length > 1 && (
+              <span className="px-2 py-0.5 rounded-full bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D] font-bold text-[10px]">
+                Found {parsed.units.length} units
+              </span>
+            )}
             {extracted.projectName && (
               <span className="px-2 py-0.5 rounded-full bg-white dark:bg-[#171C20] border border-[#E6E3DD] dark:border-[#2F373D] font-semibold text-[#202629] dark:text-[#F5F5F2] truncate max-w-full">
                 {extracted.projectName}
+              </span>
+            )}
+            {parsed?.project.phase_or_tower && (
+              <span className="px-2 py-0.5 rounded-full bg-white dark:bg-[#171C20] border border-[#E6E3DD] dark:border-[#2F373D] font-medium text-[#525A5F] dark:text-[#B4BDC2]">
+                {parsed.project.phase_or_tower}
               </span>
             )}
             {extracted.microMarket && (
@@ -995,6 +1183,13 @@ export const ShareIntakeScreen: React.FC = () => {
               })}
             </div>
 
+            {parsed?.kind === 'demand' && (
+              <div className="rounded-xl border border-purple-300 dark:border-purple-700/70 bg-purple-50 dark:bg-purple-950/30 px-3 py-2 text-xs text-purple-950 dark:text-purple-100">
+                <span className="font-bold">Requirement / Mandate Detected</span> — kept as{' '}
+                <code className="font-mono-num">demand</code> without forcing a single supply unit.
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
               <label className="space-y-1">
                 <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
@@ -1002,12 +1197,11 @@ export const ShareIntakeScreen: React.FC = () => {
                 </span>
                 <input
                   value={extracted.projectName || ''}
-                  onChange={(e) =>
-                    setExtracted((prev) => ({
-                      ...prev,
-                      projectName: e.target.value || null,
-                    }))
-                  }
+                  onChange={(e) => {
+                    const val = e.target.value || null;
+                    setExtracted((prev) => ({ ...prev, projectName: val }));
+                    updateParsed((p) => ({ ...p, project: { ...p.project, name: val } }));
+                  }}
                   placeholder="e.g. Epitome Business Center"
                   className="w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
                 />
@@ -1019,12 +1213,11 @@ export const ShareIntakeScreen: React.FC = () => {
                 </span>
                 <input
                   value={extracted.developerName || ''}
-                  onChange={(e) =>
-                    setExtracted((prev) => ({
-                      ...prev,
-                      developerName: e.target.value || null,
-                    }))
-                  }
+                  onChange={(e) => {
+                    const val = e.target.value || null;
+                    setExtracted((prev) => ({ ...prev, developerName: val }));
+                    updateParsed((p) => ({ ...p, project: { ...p.project, developer: val } }));
+                  }}
                   placeholder="Builder / Group name"
                   className="w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
                 />
@@ -1036,12 +1229,11 @@ export const ShareIntakeScreen: React.FC = () => {
                 </span>
                 <input
                   value={extracted.microMarket || ''}
-                  onChange={(e) =>
-                    setExtracted((prev) => ({
-                      ...prev,
-                      microMarket: e.target.value || null,
-                    }))
-                  }
+                  onChange={(e) => {
+                    const val = e.target.value || null;
+                    setExtracted((prev) => ({ ...prev, microMarket: val }));
+                    updateParsed((p) => ({ ...p, project: { ...p.project, micro_market: val } }));
+                  }}
                   placeholder="e.g. Kharadi, Hadapsar, Baner"
                   className="w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
                 />
@@ -1053,19 +1245,18 @@ export const ShareIntakeScreen: React.FC = () => {
                 </span>
                 <input
                   value={extracted.mahareraNumber || ''}
-                  onChange={(e) =>
-                    setExtracted((prev) => ({
-                      ...prev,
-                      mahareraNumber: e.target.value.toUpperCase() || null,
-                    }))
-                  }
+                  onChange={(e) => {
+                    const val = e.target.value.toUpperCase() || null;
+                    setExtracted((prev) => ({ ...prev, mahareraNumber: val }));
+                    updateParsed((p) => ({ ...p, project: { ...p.project, maharera: val } }));
+                  }}
                   placeholder="e.g. P52100012345"
                   className="w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-sm font-mono-num text-[#202629] dark:text-[#F5F5F2]"
                 />
               </label>
             </div>
 
-            {draftMode === 'unit' && (
+            {draftMode === 'unit' && (!parsed || parsed.units.length <= 1) && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <label className="space-y-1">
                   <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
@@ -1073,7 +1264,15 @@ export const ShareIntakeScreen: React.FC = () => {
                   </span>
                   <input
                     value={unitNumber}
-                    onChange={(e) => setUnitNumber(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setUnitNumber(val);
+                      updateParsed((p) => {
+                        const units = p.units.length > 0 ? [...p.units] : [emptyUnit()];
+                        units[0] = { ...units[0], unit_number: val.trim() || null };
+                        return { ...p, units };
+                      });
+                    }}
                     placeholder="e.g. 602, Wing A"
                     className="w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
                   />
@@ -1092,7 +1291,396 @@ export const ShareIntakeScreen: React.FC = () => {
               </div>
             )}
 
-            {missingChecklist.length > 0 && (
+            {/* MULTI-UNIT CHECKLIST / EXTRACTED UNIT REVIEW */}
+            {parsed && parsed.units.length > 0 && (
+              <div
+                data-parsed-units-list="true"
+                className="rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] p-3 space-y-2.5 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-bold text-[#202629] dark:text-[#F5F5F2]">
+                    {parsed.units.length > 1
+                      ? `Found ${parsed.units.length} units (shared parent project)`
+                      : 'Extracted Unit Summary'}
+                  </p>
+                  {parsed.units.length > 1 && (
+                    <span className="text-[11px] font-semibold text-[#5C6469] dark:text-[#9AA3A8]">
+                      {selectedUnitIndices.length}/{parsed.units.length} selected
+                    </span>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  {parsed.units.map((u, idx) => {
+                    const checked = selectedUnitIndices.includes(idx);
+                    const cb = u.cost_breakdown;
+                    return (
+                      <div
+                        key={`parsed-unit-${idx}`}
+                        className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-2.5 space-y-1.5"
+                      >
+                        <div className="flex items-start gap-2 min-w-0">
+                          {parsed.units.length > 1 && (
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleUnitSelection(idx)}
+                              aria-label={`Select ${u.label || u.unit_number || `Unit ${idx + 1}`}`}
+                              className="mt-0.5 h-4 w-4 accent-[#E96932] shrink-0"
+                            />
+                          )}
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-bold text-[#202629] dark:text-[#F5F5F2]">
+                                {u.label || (u.unit_number ? `Unit ${u.unit_number}` : `Unit ${idx + 1}`)}
+                              </span>
+                              {u.floor && (
+                                <span className="px-1.5 py-0.5 rounded bg-[#F4F2EE] dark:bg-[#232A30] text-[10px] font-semibold text-[#525A5F] dark:text-[#B4BDC2]">
+                                  {u.floor}
+                                </span>
+                              )}
+                              {u.plan_status && (
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                    u.plan_status === 'Proposed'
+                                      ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-200'
+                                      : 'bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-200'
+                                  }`}
+                                >
+                                  {u.plan_status}
+                                </span>
+                              )}
+                              {u.asset_type && (
+                                <span className="text-[10.5px] text-[#5C6469] dark:text-[#9AA3A8]">
+                                  {u.asset_type}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[#3B4246] dark:text-[#C4CDD2]">
+                              {u.area_range_sqft ? (
+                                <span className="font-mono-num">Range: {u.area_range_sqft}</span>
+                              ) : u.area_sqft ? (
+                                <span className="font-mono-num">
+                                  {u.area_sqft.toLocaleString('en-IN')} sq.ft. ({u.area_basis})
+                                </span>
+                              ) : null}
+                              {u.dimensions_label && (
+                                <span className="text-[#525A5F] dark:text-[#9AA3A8]">
+                                  {u.dimensions_label}
+                                </span>
+                              )}
+                              {u.rent_monthly && (
+                                <span className="font-mono-num font-semibold">
+                                  Rent: {formatInrCompact(u.rent_monthly)}/mo
+                                </span>
+                              )}
+                              {u.asking_price && (
+                                <span className="font-mono-num font-semibold">
+                                  Price: {formatInrCompact(u.asking_price)}
+                                </span>
+                              )}
+                              {u.gross_yield_pct !== null && (
+                                <span className="font-mono-num font-bold text-emerald-700 dark:text-emerald-400">
+                                  Yield: {u.gross_yield_pct}%
+                                </span>
+                              )}
+                            </div>
+
+                            {cb && (
+                              <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10.5px] text-[#5C6469] dark:text-[#9AA3A8] pt-0.5">
+                                {cb.psf && <span className="font-mono-num">PSF: ₹{cb.psf.toLocaleString('en-IN')}</span>}
+                                {cb.agreement_value && (
+                                  <span className="font-mono-num">
+                                    Agreement: {formatInrCompact(cb.agreement_value)}
+                                  </span>
+                                )}
+                                {cb.stamp_duty && (
+                                  <span className="font-mono-num">
+                                    Stamp: {formatInrCompact(cb.stamp_duty)}
+                                  </span>
+                                )}
+                                {cb.registration && (
+                                  <span className="font-mono-num">
+                                    Reg: {formatInrCompact(cb.registration)}
+                                  </span>
+                                )}
+                                {(cb.gst || cb.gst_rate_pct) && (
+                                  <span className="font-semibold text-[#C84E1D] dark:text-[#F48A5D]">
+                                    GST {cb.gst_rate_pct ? `${cb.gst_rate_pct}%` : ''}
+                                    {cb.gst_segment_cue !== 'unknown' ? ` (${cb.gst_segment_cue})` : ''}
+                                    {cb.gst ? ` ${formatInrCompact(cb.gst)}` : ''}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+
+                            {u.parking_note && (
+                              <p className="text-[10.5px] text-[#525A5F] dark:text-[#B4BDC2]">
+                                Parking: {u.parking_note}
+                              </p>
+                            )}
+
+                            {u.features.length > 0 && (
+                              <div className="flex flex-wrap gap-1 pt-0.5">
+                                {u.features.map((feat) => (
+                                  <span
+                                    key={feat}
+                                    className="px-1.5 py-0.5 rounded-full bg-[#FFF1EB] dark:bg-[#2B201B] text-[#B84514] dark:text-[#F48A5D] text-[10px] font-semibold"
+                                  >
+                                    {feat}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* PRIVATE CONTACT VAULT (Strictly separated from public listing fields) */}
+            {parsed && parsed.contacts_vault.length > 0 && (
+              <div
+                data-contacts-vault="true"
+                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#13191F] p-3 space-y-1.5 text-xs"
+              >
+                <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-slate-100">
+                  <Lock className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400 shrink-0" />
+                  <span>Private Contact Vault (Internal Only)</span>
+                </div>
+                <div className="space-y-1">
+                  {parsed.contacts_vault.map((c, idx) => (
+                    <div
+                      key={`vault-${idx}`}
+                      className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-700 dark:text-slate-300"
+                    >
+                      <span className="font-semibold">
+                        {[c.name, c.firm, c.role].filter(Boolean).join(' · ') || 'Contact'}
+                      </span>
+                      {c.phone && <span className="font-mono-num font-bold">{c.phone}</span>}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* DYNAMIC MISSING-FIELD INPUT BOXES */}
+            {parsed && parsed.missing_fields.length > 0 && (
+              <div
+                data-missing-fields-card="true"
+                className="rounded-xl border border-[#E96932]/45 bg-[#FFF9F6] dark:bg-[#1F1713] p-3 space-y-2.5 text-xs"
+              >
+                <p className="font-bold text-[#B84514] dark:text-[#F48A5D]">
+                  Complete Missing Required Fields ({parsed.missing_fields.length})
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {parsed.missing_fields.map((key) => {
+                    const label = MISSING_FIELD_LABELS[key] || key;
+                    if (key === 'project.name') {
+                      return (
+                        <label key={key} className="space-y-1">
+                          <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                            {label}
+                          </span>
+                          <input
+                            data-missing-input={key}
+                            value={extracted.projectName || ''}
+                            onChange={(e) => {
+                              const val = e.target.value || null;
+                              setExtracted((prev) => ({ ...prev, projectName: val }));
+                              updateParsed((p) => ({ ...p, project: { ...p.project, name: val } }));
+                            }}
+                            placeholder="Enter project name"
+                            className="w-full min-h-10 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
+                          />
+                        </label>
+                      );
+                    }
+                    if (key === 'project.micro_market') {
+                      return (
+                        <label key={key} className="space-y-1">
+                          <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                            {label}
+                          </span>
+                          <input
+                            data-missing-input={key}
+                            value={extracted.microMarket || ''}
+                            onChange={(e) => {
+                              const val = e.target.value || null;
+                              setExtracted((prev) => ({ ...prev, microMarket: val }));
+                              updateParsed((p) => ({
+                                ...p,
+                                project: { ...p.project, micro_market: val },
+                              }));
+                            }}
+                            placeholder="e.g. Kharadi, Baner, Hadapsar"
+                            className="w-full min-h-10 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
+                          />
+                        </label>
+                      );
+                    }
+                    if (key === 'project.maharera') {
+                      return (
+                        <label key={key} className="space-y-1">
+                          <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                            {label}
+                          </span>
+                          <input
+                            data-missing-input={key}
+                            value={extracted.mahareraNumber || ''}
+                            onChange={(e) => {
+                              const val = e.target.value.toUpperCase() || null;
+                              setExtracted((prev) => ({ ...prev, mahareraNumber: val }));
+                              updateParsed((p) => ({
+                                ...p,
+                                project: { ...p.project, maharera: val },
+                              }));
+                            }}
+                            placeholder="e.g. P52100012345"
+                            className="w-full min-h-10 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-sm font-mono-num text-[#202629] dark:text-[#F5F5F2]"
+                          />
+                        </label>
+                      );
+                    }
+                    if (key === 'unit.unit_number') {
+                      return (
+                        <label key={key} className="space-y-1">
+                          <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                            {label}
+                          </span>
+                          <input
+                            data-missing-input={key}
+                            value={unitNumber}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setUnitNumber(val);
+                              updateParsed((p) => {
+                                const units = p.units.length > 0 ? [...p.units] : [emptyUnit()];
+                                units[0] = { ...units[0], unit_number: val.trim() || null };
+                                return { ...p, units };
+                              });
+                            }}
+                            placeholder="e.g. 601 / 602"
+                            className="w-full min-h-10 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
+                          />
+                        </label>
+                      );
+                    }
+                    if (key === 'unit.area_sqft') {
+                      return (
+                        <label key={key} className="space-y-1">
+                          <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                            {label}
+                          </span>
+                          <input
+                            data-missing-input={key}
+                            type="number"
+                            min={1}
+                            value={parsed.units[0]?.area_sqft ?? extracted.carpetAreaSqft ?? ''}
+                            onChange={(e) => {
+                              const num = parseIndianMoney(e.target.value);
+                              setExtracted((prev) => ({ ...prev, carpetAreaSqft: num }));
+                              updateParsed((p) => {
+                                const units = p.units.length > 0 ? [...p.units] : [emptyUnit()];
+                                units[0] = { ...units[0], area_sqft: num };
+                                return { ...p, units };
+                              });
+                            }}
+                            placeholder="e.g. 1500"
+                            className="w-full min-h-10 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-sm font-mono-num text-[#202629] dark:text-[#F5F5F2]"
+                          />
+                        </label>
+                      );
+                    }
+                    if (key === 'unit.area_basis') {
+                      const currentBasis = parsed.units[0]?.area_basis || 'unknown';
+                      return (
+                        <div key={key} className="space-y-1 sm:col-span-2">
+                          <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                            {label}
+                          </span>
+                          <div className="flex flex-wrap gap-1.5" data-missing-input={key}>
+                            {(['carpet', 'built_up', 'saleable'] as ParsedAreaBasis[]).map((basis) => {
+                              const active = currentBasis === basis;
+                              return (
+                                <button
+                                  key={basis}
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() =>
+                                    updateParsed((p) => {
+                                      const units = p.units.length > 0 ? [...p.units] : [emptyUnit()];
+                                      units[0] = { ...units[0], area_basis: basis };
+                                      return { ...p, units };
+                                    })
+                                  }
+                                  className={`h-9 px-3 rounded-full text-[11px] font-semibold border transition-colors ${
+                                    active
+                                      ? 'bg-[#E96932] text-[#121619] border-[#E96932]'
+                                      : 'border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-[#525A5F] dark:text-[#B4BDC2]'
+                                  }`}
+                                >
+                                  {basis.replace('_', ' ')}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    }
+                    if (key === 'contacts_vault') {
+                      return (
+                        <div key={key} className="space-y-1 sm:col-span-2">
+                          <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                            {label}
+                          </span>
+                          <div className="flex gap-1.5">
+                            <input
+                              data-missing-input={key}
+                              value={vaultDraftInput}
+                              onChange={(e) => setVaultDraftInput(e.target.value)}
+                              placeholder="Name & 10-digit mobile (stored privately)"
+                              className="flex-1 min-h-10 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const trimmed = vaultDraftInput.trim();
+                                if (!trimmed) return;
+                                const extractedVault = extractContactsVault(trimmed);
+                                const nextEntry =
+                                  extractedVault[0] ?? {
+                                    name: trimmed,
+                                    phone: null,
+                                    firm: null,
+                                    role: null,
+                                  };
+                                setContactInfo(trimmed);
+                                updateParsed((p) => ({
+                                  ...p,
+                                  contacts_vault: [...p.contacts_vault, nextEntry],
+                                }));
+                                setVaultDraftInput('');
+                              }}
+                              className="min-h-10 px-3 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-bold shrink-0"
+                            >
+                              Add
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    }
+                    return null;
+                  })}
+                </div>
+              </div>
+            )}
+
+            {!parsed && missingChecklist.length > 0 && (
               <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#121619] border border-[#DCD8D0] dark:border-[#2F373D] px-3 py-2 text-xs text-[#525A5F] dark:text-[#B4BDC2]">
                 <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
                   Needed to Publish:

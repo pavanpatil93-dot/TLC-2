@@ -1,0 +1,820 @@
+import { CANONICAL_PUNE_LOCATIONS } from './matching.js';
+
+export type ParsedPropertyKind = 'supply' | 'demand' | 'project_proposal' | 'floor_plan';
+export type ParsedBrand = 'ascend' | 'aurea' | 'tlc';
+export type ParsedAreaBasis = 'carpet' | 'built_up' | 'saleable' | 'unknown';
+
+export interface ParsedProjectSummary {
+  name: string | null;
+  developer: string | null;
+  micro_market: string | null;
+  maharera: string | null;
+  phase_or_tower: string | null;
+}
+
+export interface ParsedCostBreakdown {
+  psf: number | null;
+  agreement_value: number | null;
+  stamp_duty: number | null;
+  gst: number | null;
+  gst_rate_pct: number | null;
+  gst_segment_cue: 'residential' | 'commercial' | 'unknown';
+  registration: number | null;
+  parking_cost: number | null;
+  parking_note: string | null;
+  other_charges: number | null;
+  total_all_inclusive: number | null;
+}
+
+export interface ParsedPropertyUnit {
+  unit_number: string | null;
+  floor: string | null;
+  label: string | null;
+  asset_type: string | null;
+  transaction_type: 'lease' | 'sale' | 'pre_leased' | 'demand' | 'unknown';
+  area_sqft: number | null;
+  area_basis: ParsedAreaBasis;
+  carpet_sqft: number | null;
+  usable_sqft: number | null;
+  built_up_sqft: number | null;
+  saleable_sqft: number | null;
+  area_range_sqft: string | null;
+  dimensions_label: string | null;
+  plan_status: 'Existing' | 'Proposed' | null;
+  rent_monthly: number | null;
+  deposit: number | null;
+  maintenance: number | null;
+  cam: number | null;
+  escalation: string | null;
+  lock_in_years: number | null;
+  lease_years: number | null;
+  asking_price: number | null;
+  gross_yield_pct: number | null;
+  parking_note: string | null;
+  features: string[];
+  tenant_name: string | null;
+  cost_breakdown: ParsedCostBreakdown | null;
+}
+
+export interface ParsedContactVaultItem {
+  name: string | null;
+  phone: string | null;
+  firm: string | null;
+  role: string | null;
+}
+
+export interface AiPropertyParsePayload {
+  kind: ParsedPropertyKind;
+  brand: ParsedBrand;
+  project: ParsedProjectSummary;
+  units: ParsedPropertyUnit[];
+  contacts_vault: ParsedContactVaultItem[];
+  missing_fields: string[];
+  warnings: string[];
+}
+
+export const SQM_TO_SQFT = 10.7639;
+
+const DEVANAGARI_DIGITS: Record<string, string> = {
+  '०': '0', '१': '1', '२': '2', '३': '3', '४': '4',
+  '५': '5', '६': '6', '७': '7', '८': '8', '९': '9',
+};
+
+function normalizeDigits(text: string): string {
+  return String(text || '').replace(/[०-९]/g, (d) => DEVANAGARI_DIGITS[d] || d);
+}
+
+/**
+ * Converts Indian monetary expressions into exact numeric INR values.
+ * Handles `Lac`/`Lakh`/`L` -> x100000, `Cr`/`Crore` -> x10000000, `K` -> x1000.
+ * Never invents 0 for empty/missing/invalid input.
+ */
+export function parseIndianMoney(raw?: string | number | null): number | null {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw > 0 ? Math.round(raw * 100) / 100 : null;
+  }
+  const text = normalizeDigits(String(raw || '')).trim();
+  if (!text) return null;
+  if (/^(n\/?a|none|tbd|on\s*request|-+)$/i.test(text)) return null;
+
+  const cleaned = text
+    .replace(/,/g, '')
+    .replace(/₹|\brs\.?|\binr\b/gi, ' ')
+    .trim();
+  const unitMatch = cleaned.match(/(\d+(?:\.\d+)?)\s*(crores?|crs?|cr|lakhs?|lacs?|lac|l|k)\b/i);
+  if (unitMatch) {
+    const val = Number(unitMatch[1]);
+    if (!Number.isFinite(val) || val <= 0) return null;
+    const unit = unitMatch[2].toLowerCase();
+    if (unit.startsWith('cr')) return Math.round(val * 10_000_000);
+    if (unit.startsWith('l')) return Math.round(val * 100_000);
+    if (unit === 'k') return Math.round(val * 1_000);
+  }
+
+  const plainMatch = cleaned.match(/\d+(?:\.\d+)?/);
+  if (!plainMatch) return null;
+  const num = Number(plainMatch[0]);
+  return Number.isFinite(num) && num > 0 ? Math.round(num * 100) / 100 : null;
+}
+
+export function sqmToSqft(sqm: number): number {
+  return Math.round(sqm * SQM_TO_SQFT * 100) / 100;
+}
+
+/**
+ * Computes area from CAD plan dimensions (`m` or `ft`).
+ * For metric input, uses exact `1 sq.m. = 10.7639 sq.ft.` conversion.
+ */
+export function calculateCadAreaFromDimensions(
+  width: number,
+  length: number,
+  unit: 'm' | 'ft' = 'm',
+  estimatedLoadingPct = 35
+): {
+  areaSqm: number;
+  areaSqft: number;
+  estimatedBuiltUpSqft: number;
+  dimensionsLabel: string;
+} {
+  const safeW = Math.max(0, Number(width) || 0);
+  const safeL = Math.max(0, Number(length) || 0);
+  if (unit === 'm') {
+    const areaSqm = Math.round(safeW * safeL * 100) / 100;
+    const areaSqft = sqmToSqft(areaSqm);
+    const estimatedBuiltUpSqft = Math.round(areaSqft * (1 + estimatedLoadingPct / 100) * 100) / 100;
+    return {
+      areaSqm,
+      areaSqft,
+      estimatedBuiltUpSqft,
+      dimensionsLabel: `${safeW}m × ${safeL}m (${areaSqm} sq.m. = ${areaSqft.toLocaleString('en-IN')} sq.ft.)`,
+    };
+  }
+  const areaSqft = Math.round(safeW * safeL * 100) / 100;
+  const areaSqm = Math.round((areaSqft / SQM_TO_SQFT) * 100) / 100;
+  const estimatedBuiltUpSqft = Math.round(areaSqft * (1 + estimatedLoadingPct / 100) * 100) / 100;
+  return {
+    areaSqm,
+    areaSqft,
+    estimatedBuiltUpSqft,
+    dimensionsLabel: `${safeW}ft × ${safeL}ft (${areaSqft.toLocaleString('en-IN')} sq.ft.)`,
+  };
+}
+
+/**
+ * Gross annual yield % is ONLY calculated when both monthly rent and asking price exist (> 0).
+ */
+export function calculateGrossYieldPct(
+  rentMonthly?: number | null,
+  askingPrice?: number | null
+): number | null {
+  if (
+    typeof rentMonthly !== 'number' ||
+    typeof askingPrice !== 'number' ||
+    !Number.isFinite(rentMonthly) ||
+    !Number.isFinite(askingPrice) ||
+    rentMonthly <= 0 ||
+    askingPrice <= 0
+  ) {
+    return null;
+  }
+  return Math.round(((rentMonthly * 12) / askingPrice) * 10000) / 100;
+}
+
+export function detectBrand(text: string): ParsedBrand {
+  const low = (text || '').toLowerCase();
+  if (/\bascend\b/.test(low)) return 'ascend';
+  if (/\baurea\b/.test(low)) return 'aurea';
+  return 'tlc';
+}
+
+export function detectGstSegmentCue(text: string): {
+  ratePct: number | null;
+  cue: 'residential' | 'commercial' | 'unknown';
+} {
+  const low = (text || '').toLowerCase();
+  const has12 = /\b12\s*%\s*gst\b|\bgst\s*(?:@|\(|:)?\s*12\s*%/i.test(low);
+  const has5 = /\b5\s*%\s*gst\b|\bgst\s*(?:@|\(|:)?\s*5\s*%/i.test(low);
+  if (has12) return { ratePct: 12, cue: 'commercial' };
+  if (has5 && /\bresidential|flat|apartment|bhk|housing\b/i.test(low)) {
+    return { ratePct: 5, cue: 'residential' };
+  }
+  if (has5) return { ratePct: 5, cue: 'residential' };
+  if (/\bgst\b/i.test(low) && /\bcommercial|office|shop|showroom|retail\b/i.test(low)) {
+    return { ratePct: null, cue: 'commercial' };
+  }
+  if (/\bgst\b/i.test(low) && /\bresidential|flat|apartment|bhk\b/i.test(low)) {
+    return { ratePct: null, cue: 'residential' };
+  }
+  return { ratePct: null, cue: 'unknown' };
+}
+
+export function detectListingKind(
+  text: string,
+  options: { hasPdf?: boolean; fileNames?: readonly string[] } = {}
+): ParsedPropertyKind {
+  const combined = `${text || ''} ${(options.fileNames || []).join(' ')}`;
+  if (
+    /\b(urgent\s+requirement|client\s+requirement|mandate\s+requirement|wanted|looking\s+for|required\s+on\s+lease|requirement\s+for)\b/i.test(
+      combined
+    )
+  ) {
+    return 'demand';
+  }
+  if (
+    /\b(floor\s*plan|cad\s*plan|layout\s*plan|existing\s+vs\.?\s+proposed|ground\s*floor.*first\s*floor)\b/i.test(
+      combined
+    ) ||
+    (/\bexisting\b/i.test(combined) && /\bproposed\b/i.test(combined)) ||
+    /\d+(?:\.\d+)?\s*m\s*[x×]\s*\d+(?:\.\d+)?\s*m\b/i.test(combined)
+  ) {
+    return 'floor_plan';
+  }
+  if (options.hasPdf && /\b(proposal|brochure|project\s+overview|floor\s+plate|master\s+plan)\b/i.test(combined)) {
+    return 'project_proposal';
+  }
+  return 'supply';
+}
+
+export function extractContactsVault(rawText: string): ParsedContactVaultItem[] {
+  const text = normalizeDigits(String(rawText || ''));
+  if (!text.trim()) return [];
+  const phoneRe = /(?:\+?91[\s-]*)?0?([6-9]\d{4}[\s-]?\d{5})/g;
+  const seen = new Set<string>();
+  const out: ParsedContactVaultItem[] = [];
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    phoneRe.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = phoneRe.exec(line)) !== null) {
+      const digits = m[1].replace(/\D/g, '');
+      if (digits.length !== 10 || seen.has(digits)) continue;
+      seen.add(digits);
+
+      const stripped = line
+        .replace(m[0], '')
+        .replace(/^(?:call|contact|mob(?:ile)?|ph(?:one)?|whatsapp|broker|owner|cp|cell)\s*[:\-]?\s*/i, '')
+        .replace(/[|:,/\-]+\s*$/, '')
+        .trim();
+
+      const prevLine = i > 0 ? lines[i - 1] : '';
+      const role = /\bowner|landlord\b/i.test(`${prevLine} ${line}`)
+        ? 'Owner'
+        : /\bdeveloper|builder|sales|leasing\s*manager\b/i.test(`${prevLine} ${line}`)
+          ? 'Developer'
+          : /\bbroker|cp|channel\s*partner|realtor|advisor|consultant\b/i.test(`${prevLine} ${line}`)
+            ? 'Broker'
+            : null;
+
+      let name: string | null = stripped && stripped.length <= 60 ? stripped : null;
+      let firm: string | null = null;
+      if (name && /\b(realty|properties|advisors|consultants|estates|group|infra|llp|pvt|ltd)\b/i.test(name)) {
+        firm = name;
+        name = null;
+      }
+
+      if (!name && !firm && prevLine && !/\d{6,}/.test(prevLine) && prevLine.length <= 60) {
+        const cleanPrev = prevLine
+          .replace(/^(?:contact|broker|owner|cp|firm|company)\s*[:\-]?\s*/i, '')
+          .trim();
+        if (/\b(realty|properties|advisors|consultants|estates|group|infra|llp|pvt|ltd)\b/i.test(cleanPrev)) {
+          firm = cleanPrev;
+        } else if (cleanPrev && cleanPrev.split(/\s+/).length <= 4) {
+          name = cleanPrev;
+        }
+      }
+
+      out.push({ name, phone: digits, firm, role });
+    }
+  }
+  return out;
+}
+
+export function extractUnitFeatures(text: string): string[] {
+  const checks: Array<[RegExp, string]> = [
+    [/\bloft\b/i, 'Loft'],
+    [/\bmezzanine\b/i, 'Mezzanine'],
+    [/\bliquor\s+licen[cs]e\b/i, 'Liquor Licence'],
+    [/\b(\d+)\s*(?:\+\s*)?workstations?\b/i, 'Workstations'],
+    [/\bf&b|restaurant|cafe|rooftop|bar\b/i, 'F&B Ready'],
+    [/\bwhole\s+building|entire\s+building|\b\d+[\s-]*floor\s+building\b/i, 'Whole Building'],
+    [/\bpre[\s-]*leased\b/i, 'Pre-Leased'],
+    [/\bfurnished\b/i, 'Furnished'],
+    [/\bbare\s*shell\b/i, 'Bare Shell'],
+    [/\bwarm\s*shell\b/i, 'Warm Shell'],
+    [/\bterrace\b/i, 'Terrace'],
+    [/\bparking\b/i, 'Parking'],
+  ];
+  const out: string[] = [];
+  for (const [re, label] of checks) {
+    const match = text.match(re);
+    if (match) {
+      out.push(label === 'Workstations' && match[1] ? `${match[1]} Workstations` : label);
+    }
+  }
+  return Array.from(new Set(out));
+}
+
+export function detectAssetType(text: string): string | null {
+  if (/\bwhole\s+building|entire\s+building|\b\d+[\s-]*floor\s+building\b/i.test(text)) {
+    return 'Whole Building';
+  }
+  if (/\bf&b|restaurant|rooftop|cafe|pub|bar|liquor\s+licen[cs]e\b/i.test(text)) {
+    return 'F&B / Restaurant';
+  }
+  if (/\bshowroom\b/i.test(text)) return 'Showroom';
+  if (/\bretail|shop\b/i.test(text)) return 'Retail / Shop';
+  if (/\bwarehouse|godown|logistics\b/i.test(text)) return 'Warehouse';
+  if (/\bco-?working|managed\s+office\b/i.test(text)) return 'Co-working';
+  if (/\boffice|it\s*park|suite|workstation\b/i.test(text)) return 'Office';
+  return null;
+}
+
+export function emptyUnit(): ParsedPropertyUnit {
+  return {
+    unit_number: null,
+    floor: null,
+    label: null,
+    asset_type: null,
+    transaction_type: 'unknown',
+    area_sqft: null,
+    area_basis: 'unknown',
+    carpet_sqft: null,
+    usable_sqft: null,
+    built_up_sqft: null,
+    saleable_sqft: null,
+    area_range_sqft: null,
+    dimensions_label: null,
+    plan_status: null,
+    rent_monthly: null,
+    deposit: null,
+    maintenance: null,
+    cam: null,
+    escalation: null,
+    lock_in_years: null,
+    lease_years: null,
+    asking_price: null,
+    gross_yield_pct: null,
+    parking_note: null,
+    features: [],
+    tenant_name: null,
+    cost_breakdown: null,
+  };
+}
+
+function emptyCostBreakdown(): ParsedCostBreakdown {
+  return {
+    psf: null,
+    agreement_value: null,
+    stamp_duty: null,
+    gst: null,
+    gst_rate_pct: null,
+    gst_segment_cue: 'unknown',
+    registration: null,
+    parking_cost: null,
+    parking_note: null,
+    other_charges: null,
+    total_all_inclusive: null,
+  };
+}
+
+/**
+ * Parses transposed cost sheets where units are columns and cost items are rows
+ * (e.g., `Particulars | Unit 601 | Unit 602` followed by Carpet/Saleable/PSF/Agreement Value/Stamp Duty/GST/Registration).
+ */
+export function parseTransposedCostSheetText(rawText: string): ParsedPropertyUnit[] {
+  const lines = normalizeDigits(String(rawText || ''))
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const splitRow = (line: string): string[] => {
+    if (line.includes('|')) return line.split('|').map((c) => c.trim());
+    if (line.includes('\t')) return line.split('\t').map((c) => c.trim());
+    if (line.split(',').length >= 3) return line.split(',').map((c) => c.trim());
+    return [];
+  };
+
+  let headerIdx = -1;
+  let headers: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const cols = splitRow(lines[i]);
+    if (cols.length >= 3) {
+      const unitCols = cols.slice(1).filter((c) => /\b(unit|office|shop|suite|flat)\b|\d{2,4}/i.test(c));
+      if (unitCols.length >= 2) {
+        headerIdx = i;
+        headers = cols;
+        break;
+      }
+    }
+  }
+
+  if (headerIdx === -1) return [];
+
+  const unitCount = headers.length - 1;
+  const units: ParsedPropertyUnit[] = headers.slice(1).map((h) => {
+    const u = emptyUnit();
+    u.unit_number = h.replace(/^(?:unit|office|shop|suite)\s*/i, '').trim() || h;
+    u.label = h;
+    u.transaction_type = 'sale';
+    u.cost_breakdown = emptyCostBreakdown();
+    return u;
+  });
+
+  const gstCue = detectGstSegmentCue(rawText);
+
+  for (let i = headerIdx + 1; i < lines.length; i += 1) {
+    const cols = splitRow(lines[i]);
+    if (cols.length < 2) continue;
+    const label = cols[0].toLowerCase();
+    for (let uIdx = 0; uIdx < unitCount; uIdx += 1) {
+      const cell = cols[uIdx + 1] ?? '';
+      if (!cell) continue;
+      const unit = units[uIdx];
+      const cb = unit.cost_breakdown!;
+
+      if (/carpet/i.test(label)) {
+        const n = parseIndianMoney(cell);
+        if (n) {
+          unit.carpet_sqft = n;
+          if (!unit.area_sqft) {
+            unit.area_sqft = n;
+            unit.area_basis = 'carpet';
+          }
+        }
+      } else if (/saleable|super\s*built/i.test(label)) {
+        const n = parseIndianMoney(cell);
+        if (n) {
+          unit.saleable_sqft = n;
+          if (!unit.area_sqft) {
+            unit.area_sqft = n;
+            unit.area_basis = 'saleable';
+          }
+        }
+      } else if (/built[\s-]*up|bua/i.test(label)) {
+        const n = parseIndianMoney(cell);
+        if (n) {
+          unit.built_up_sqft = n;
+          if (!unit.area_sqft) {
+            unit.area_sqft = n;
+            unit.area_basis = 'built_up';
+          }
+        }
+      } else if (/\bpsf\b|rate\s*(?:per|\/)\s*sq/i.test(label)) {
+        cb.psf = parseIndianMoney(cell);
+      } else if (/agreement\s*value|basic\s*cost|base\s*value/i.test(label)) {
+        const n = parseIndianMoney(cell);
+        cb.agreement_value = n;
+        if (!unit.asking_price && n) unit.asking_price = n;
+        if (/parking/i.test(cell)) {
+          const pm = cell.match(/\(([^)]*parking[^)]*)\)|([^,;]*parking[^,;]*)/i);
+          if (pm) {
+            const note = (pm[1] || pm[2] || '').trim();
+            cb.parking_note = note;
+            unit.parking_note = note;
+          }
+        }
+      } else if (/stamp\s*duty/i.test(label)) {
+        cb.stamp_duty = parseIndianMoney(cell);
+      } else if (/\bgst\b/i.test(label)) {
+        cb.gst = parseIndianMoney(cell);
+        const rowCue = detectGstSegmentCue(`${label} ${cell}`);
+        cb.gst_rate_pct = rowCue.ratePct ?? gstCue.ratePct;
+        cb.gst_segment_cue = rowCue.cue !== 'unknown' ? rowCue.cue : gstCue.cue;
+      } else if (/registration|\breg\.?\b/i.test(label)) {
+        cb.registration = parseIndianMoney(cell);
+      } else if (/parking/i.test(label)) {
+        cb.parking_cost = parseIndianMoney(cell);
+        cb.parking_note = cell;
+        unit.parking_note = cell;
+      } else if (/total|all[\s-]*inclusive|package/i.test(label)) {
+        const n = parseIndianMoney(cell);
+        cb.total_all_inclusive = n;
+        if (n) unit.asking_price = n;
+      } else if (/\brent\b/i.test(label)) {
+        unit.rent_monthly = parseIndianMoney(cell);
+      }
+    }
+  }
+
+  for (const u of units) {
+    u.gross_yield_pct = calculateGrossYieldPct(u.rent_monthly, u.asking_price);
+    u.asset_type = detectAssetType(rawText);
+    u.features = extractUnitFeatures(rawText);
+    if (u.cost_breakdown && u.cost_breakdown.gst_segment_cue === 'unknown') {
+      u.cost_breakdown.gst_segment_cue = gstCue.cue;
+      if (!u.cost_breakdown.gst_rate_pct) u.cost_breakdown.gst_rate_pct = gstCue.ratePct;
+    }
+  }
+
+  return units;
+}
+
+function parseSingleBlockToUnit(block: string, kind: ParsedPropertyKind): ParsedPropertyUnit {
+  const text = normalizeDigits(block);
+  const unit = emptyUnit();
+
+  const unitMatch = text.match(/\b(unit|office|shop|showroom|suite|cabin|no\.?)\s*[:#\-]?\s*([A-Z]?\d{1,4}[A-Z]?)\b/i);
+  if (unitMatch) {
+    unit.unit_number = unitMatch[2].toUpperCase();
+    unit.label = `${unitMatch[1]} ${unitMatch[2]}`.trim();
+  }
+
+  const floorMatch = text.match(/\b(ground|lower\s*ground|upper\s*ground|mezzanine|\d{1,2}(?:st|nd|rd|th)?\s*floor|\d+\s*[-–]\s*\d+\s*floors?)\b/i);
+  if (floorMatch) {
+    unit.floor = floorMatch[1].trim();
+  }
+
+  if (/\bproposed\b/i.test(text) && !/\bexisting\b/i.test(text)) {
+    unit.plan_status = 'Proposed';
+  } else if (/\bexisting\b/i.test(text)) {
+    unit.plan_status = 'Existing';
+  }
+
+  // Range detection (e.g. 600 - 5,000 sq.ft.)
+  const rangeMatch = text.match(/(\d[\d,]{1,6})\s*(?:-|–|to)\s*(\d[\d,]{2,6})\s*(?:sq\.?\s*ft|sqft|sft)/i);
+  if (rangeMatch) {
+    unit.area_range_sqft = `${rangeMatch[1]} - ${rangeMatch[2]} sq.ft.`;
+  }
+
+  // CAD metric dimensions (e.g. 10m x 12m or 120 sq.m.)
+  const dimMatch = text.match(/(\d+(?:\.\d+)?)\s*m\s*[x×]\s*(\d+(?:\.\d+)?)\s*m\b/i);
+  if (dimMatch) {
+    const cad = calculateCadAreaFromDimensions(Number(dimMatch[1]), Number(dimMatch[2]), 'm');
+    unit.dimensions_label = cad.dimensionsLabel;
+    unit.carpet_sqft = cad.areaSqft;
+    unit.built_up_sqft = cad.estimatedBuiltUpSqft;
+    unit.area_sqft = cad.areaSqft;
+    unit.area_basis = 'carpet';
+  } else {
+    const sqmMatch = text.match(/(\d[\d,]*(?:\.\d+)?)\s*(?:sq\.?\s*m\.?|sqm|m2)\b/i);
+    if (sqmMatch) {
+      const sqm = Number(sqmMatch[1].replace(/,/g, ''));
+      if (Number.isFinite(sqm) && sqm > 0) {
+        const sqft = sqmToSqft(sqm);
+        unit.dimensions_label = `${sqm} sq.m. = ${sqft.toLocaleString('en-IN')} sq.ft.`;
+        unit.area_sqft = sqft;
+        unit.area_basis = /built[\s-]*up/i.test(text)
+          ? 'built_up'
+          : /saleable/i.test(text)
+            ? 'saleable'
+            : /carpet/i.test(text)
+              ? 'carpet'
+              : 'unknown';
+      }
+    }
+  }
+
+  // Explicit sq.ft areas with basis
+  const carpetSqftMatch = text.match(/(\d[\d,]*(?:\.\d+)?)\s*(?:sq\.?\s*ft|sqft|sft)\.?\s*(?:carpet)|carpet(?:\s*area)?\s*[:\-]?\s*(\d[\d,]*(?:\.\d+)?)\s*(?:sq\.?\s*ft|sqft|sft)?/i);
+  if (carpetSqftMatch) {
+    const n = parseIndianMoney(carpetSqftMatch[1] || carpetSqftMatch[2]);
+    if (n && n >= 50) {
+      unit.carpet_sqft = n;
+      unit.area_sqft = n;
+      unit.area_basis = 'carpet';
+    }
+  }
+  const builtUpMatch = text.match(/(\d[\d,]*(?:\.\d+)?)\s*(?:sq\.?\s*ft|sqft|sft)\.?\s*(?:built[\s-]*up|bua)|(?:built[\s-]*up|bua)(?:\s*area)?\s*[:\-]?\s*(\d[\d,]*(?:\.\d+)?)/i);
+  if (builtUpMatch) {
+    const n = parseIndianMoney(builtUpMatch[1] || builtUpMatch[2]);
+    if (n && n >= 50) {
+      unit.built_up_sqft = n;
+      if (!unit.area_sqft) {
+        unit.area_sqft = n;
+        unit.area_basis = 'built_up';
+      }
+    }
+  }
+  const saleableMatch = text.match(/(\d[\d,]*(?:\.\d+)?)\s*(?:sq\.?\s*ft|sqft|sft)\.?\s*(?:saleable|super\s*built)|(?:saleable|super\s*built)(?:\s*area)?\s*[:\-]?\s*(\d[\d,]*(?:\.\d+)?)/i);
+  if (saleableMatch) {
+    const n = parseIndianMoney(saleableMatch[1] || saleableMatch[2]);
+    if (n && n >= 50) {
+      unit.saleable_sqft = n;
+      if (!unit.area_sqft) {
+        unit.area_sqft = n;
+        unit.area_basis = 'saleable';
+      }
+    }
+  }
+  if (!unit.area_sqft && !unit.area_range_sqft) {
+    const anyArea = text.match(/(\d[\d,]{2,6})\s*(?:sq\.?\s*ft|sqft|sft)\b/i);
+    if (anyArea) {
+      const n = parseIndianMoney(anyArea[1]);
+      if (n && n >= 50) {
+        unit.area_sqft = n;
+        unit.area_basis = 'unknown';
+      }
+    }
+  }
+
+  // Financials: rent, deposit, asking price, maintenance, cam, escalation, lock-in, lease years
+  const rentMatch = text.match(/(?:monthly\s*)?rent\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*([\d,.]+\s*(?:cr(?:ore)?s?|la[ck]hs?|lacs?|l|k)?)/i);
+  if (rentMatch) {
+    const val = parseIndianMoney(rentMatch[1]);
+    if (val && val >= 1000) unit.rent_monthly = val;
+  }
+
+  const depMatch = text.match(/(?:security\s*)?deposit\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*([\d,.]+\s*(?:cr(?:ore)?s?|la[ck]hs?|lacs?|l|k)?)/i);
+  if (depMatch) unit.deposit = parseIndianMoney(depMatch[1]);
+
+  const maintMatch = text.match(/maintenance\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*([\d,.]+\s*(?:cr(?:ore)?s?|la[ck]hs?|lacs?|l|k)?)/i);
+  if (maintMatch) unit.maintenance = parseIndianMoney(maintMatch[1]);
+
+  const camMatch = text.match(/\bcam\b\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*([\d,.]+\s*(?:cr(?:ore)?s?|la[ck]hs?|lacs?|l|k)?)/i);
+  if (camMatch) unit.cam = parseIndianMoney(camMatch[1]);
+
+  const escMatch = text.match(/escalation\s*[:\-]?\s*([\d.]+%\s*(?:p\.?a\.?|per\s*(?:year|annum)|every\s*\d+\s*yrs?)?)/i);
+  if (escMatch) unit.escalation = escMatch[1].trim();
+
+  const lockInMatch = text.match(/lock[\s-]*in\s*[:\-]?\s*(\d+(?:\.\d+)?)\s*(?:years?|yrs?)/i);
+  if (lockInMatch) unit.lock_in_years = Number(lockInMatch[1]);
+
+  const leaseYearsMatch = text.match(/(?:lease\s*(?:term|tenure|period)|tenure)\s*[:\-]?\s*(\d+(?:\.\d+)?)\s*(?:years?|yrs?)/i);
+  if (leaseYearsMatch) unit.lease_years = Number(leaseYearsMatch[1]);
+
+  const priceMatch = text.match(/(?:asking\s*price|sale\s*price|price|cost|agreement\s*value)\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*([\d,.]+\s*(?:cr(?:ore)?s?|la[ck]hs?|lacs?|l|k)?)/i);
+  if (priceMatch) {
+    const val = parseIndianMoney(priceMatch[1]);
+    if (val && val >= 10000) unit.asking_price = val;
+  }
+
+  // Agreement value embedded parking + GST cues
+  const gstCue = detectGstSegmentCue(text);
+  const stampMatch = text.match(/stamp\s*duty\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*([\d,.]+\s*(?:cr(?:ore)?s?|la[ck]hs?|lacs?|l|k)?)/i);
+  const regMatch = text.match(/registration\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*([\d,.]+\s*(?:cr(?:ore)?s?|la[ck]hs?|lacs?|l|k)?)/i);
+  const gstAmtMatch = text.match(/\bgst\b(?:\s*@?\s*\d+%)?\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*([\d,.]+\s*(?:cr(?:ore)?s?|la[ck]hs?|lacs?|l|k)?)/i);
+  const parkingNoteMatch = text.match(/([^.\n,;]*(?:inclusive\s+of\s+)?(?:\d+\s*)?(?:covered\s+|open\s+)?parking[^.\n,;]*)/i);
+  if (parkingNoteMatch) unit.parking_note = parkingNoteMatch[1].trim();
+
+  if (stampMatch || regMatch || gstAmtMatch || gstCue.ratePct !== null || /agreement\s*value/i.test(text)) {
+    const cb = emptyCostBreakdown();
+    cb.agreement_value = /agreement\s*value/i.test(text) && priceMatch ? parseIndianMoney(priceMatch[1]) : null;
+    cb.stamp_duty = stampMatch ? parseIndianMoney(stampMatch[1]) : null;
+    cb.registration = regMatch ? parseIndianMoney(regMatch[1]) : null;
+    cb.gst = gstAmtMatch ? parseIndianMoney(gstAmtMatch[1]) : null;
+    cb.gst_rate_pct = gstCue.ratePct;
+    cb.gst_segment_cue = gstCue.cue;
+    cb.parking_note = unit.parking_note;
+    unit.cost_breakdown = cb;
+  }
+
+  // Only calculate gross yield when BOTH rent_monthly and asking_price exist
+  unit.gross_yield_pct = calculateGrossYieldPct(unit.rent_monthly, unit.asking_price);
+
+  if (kind === 'demand') {
+    unit.transaction_type = 'demand';
+  } else if (/\bpre[\s-]*leased\b/i.test(text) || (unit.rent_monthly && unit.asking_price)) {
+    unit.transaction_type = 'pre_leased';
+  } else if (unit.rent_monthly && !unit.asking_price) {
+    unit.transaction_type = 'lease';
+  } else if (unit.asking_price && !unit.rent_monthly) {
+    unit.transaction_type = 'sale';
+  }
+
+  unit.asset_type = detectAssetType(text);
+  unit.features = extractUnitFeatures(text);
+
+  return unit;
+}
+
+/**
+ * Splits stacked multi-unit flyer text (e.g., Unit 4 / Unit 2 / Unit 3) into unit blocks.
+ */
+export function splitMultiUnitBlocks(rawText: string): string[] {
+  const text = normalizeDigits(String(rawText || '')).trim();
+  if (!text) return [];
+  const headerRe = /^(?:[-*•]\s*)?(?:unit|office|shop|showroom|suite)\s*[:#\-]?\s*[A-Z]?\d{1,4}[A-Z]?\b/i;
+  const parts = text.split(/(?=(?:^|\n)\s*(?:[-*•]\s*)?(?:unit|office|shop|showroom|suite)\s*[:#\-]?\s*[A-Z]?\d{1,4}[A-Z]?\b)/i);
+  const meaningful = parts
+    .map((p) => p.trim())
+    .filter((p) => p.length >= 15 && headerRe.test(p));
+  return meaningful.length >= 2 ? meaningful : [];
+}
+
+/**
+ * Computes ONLY the required field keys missing from the parsed payload.
+ */
+export function computeParserMissingFields(
+  parsed: Pick<AiPropertyParsePayload, 'kind' | 'project' | 'units' | 'contacts_vault'>
+): string[] {
+  const missing: string[] = [];
+  if (!parsed.project.name?.trim()) missing.push('project.name');
+  if (!parsed.project.micro_market?.trim()) missing.push('project.micro_market');
+
+  if (parsed.kind !== 'demand' && !parsed.project.maharera?.trim()) {
+    missing.push('project.maharera');
+  }
+
+  if (parsed.kind === 'supply' || parsed.kind === 'floor_plan') {
+    const primary = parsed.units[0];
+    if (!primary?.unit_number?.trim()) missing.push('unit.unit_number');
+    if (primary?.area_sqft == null && !primary?.area_range_sqft) missing.push('unit.area_sqft');
+    if (!primary || primary.area_basis === 'unknown') missing.push('unit.area_basis');
+  }
+
+  if (!Array.isArray(parsed.contacts_vault) || parsed.contacts_vault.length === 0) {
+    missing.push('contacts_vault');
+  }
+
+  return missing;
+}
+
+/**
+ * Strips any base64 / data-URI payloads recursively from API responses
+ * to preserve PR #356 egress/caching guardrails.
+ */
+export function stripBase64FromResponse<T>(value: T): T {
+  if (value === null || value === undefined) return value;
+  if (typeof value === 'string') {
+    if (/^data:[^;]+;base64,/i.test(value)) return '[STRIPPED_BASE64]' as unknown as T;
+    if (value.length > 4096 && /^[A-Za-z0-9+/=\s]+$/.test(value)) {
+      return '[STRIPPED_BASE64]' as unknown as T;
+    }
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => stripBase64FromResponse(item)) as unknown as T;
+  }
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (k === 'base64Data' || k === 'base64' || k === 'pdfDataUrl') continue;
+      out[k] = stripBase64FromResponse(v);
+    }
+    return out as T;
+  }
+  return value;
+}
+
+/**
+ * Fast deterministic parser covering all 5 real TLC input families:
+ * 1) Single & multi-unit flyers (`units[]`)
+ * 2) Transposed cost sheets & agreement-value snippets
+ * 3) Range & mandate posters (`kind: "demand"` vs `"supply"`)
+ * 4) F&B / retail / whole-building flyers
+ * 5) PDF proposals & multi-floor CAD plans (`1 sq.m. = 10.7639 sq.ft.`)
+ */
+export function deterministicParsePropertyUpload(input: {
+  text?: string;
+  title?: string;
+  fileNames?: readonly string[];
+  hasPdf?: boolean;
+}): AiPropertyParsePayload {
+  const combinedText = [input.title, input.text]
+    .map((v) => String(v || '').trim())
+    .filter(Boolean)
+    .join('\n');
+  const normalized = normalizeDigits(combinedText);
+
+  const kind = detectListingKind(normalized, {
+    hasPdf: input.hasPdf,
+    fileNames: input.fileNames,
+  });
+  const brand = detectBrand(`${normalized} ${(input.fileNames || []).join(' ')}`);
+
+  const reraMatch = normalized.toUpperCase().match(/\bP5\d{9,11}\b/);
+  const lower = normalized.toLowerCase();
+  let microMarket: string | null = null;
+  for (const loc of CANONICAL_PUNE_LOCATIONS) {
+    if (lower.includes(loc.toLowerCase())) {
+      microMarket = loc;
+      break;
+    }
+  }
+
+  const phaseMatch = normalized.match(/\b((?:phase|tower|wing)\s*(?:[0-9]+|ix|viii|vii|vi|iv|v|iii|ii|i|[a-z])|free\s*zone)\b/i);
+  const firstLine = normalized
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find((l) => l.length >= 3 && !/^https?:\/\//i.test(l) && !/^(urgent|wanted|requirement|call|contact|mob)/i.test(l));
+
+  const project: ParsedProjectSummary = {
+    name: firstLine && firstLine.length <= 120 && kind !== 'demand' ? firstLine : null,
+    developer: null,
+    micro_market: microMarket,
+    maharera: reraMatch ? reraMatch[0] : null,
+    phase_or_tower: phaseMatch ? phaseMatch[1].trim() : null,
+  };
+
+  const contacts_vault = extractContactsVault(normalized);
+
+  // Try transposed cost sheet first, then multi-unit blocks, then single block
+  let units = parseTransposedCostSheetText(normalized);
+  if (units.length === 0) {
+    const blocks = splitMultiUnitBlocks(normalized);
+    if (blocks.length >= 2) {
+      units = blocks.map((b) => parseSingleBlockToUnit(b, kind));
+    } else if (normalized) {
+      units = [parseSingleBlockToUnit(normalized, kind)];
+    }
+  }
+
+  const partial = { kind, brand, project, units, contacts_vault };
+  return {
+    ...partial,
+    missing_fields: computeParserMissingFields(partial),
+    warnings: [],
+  };
+}
