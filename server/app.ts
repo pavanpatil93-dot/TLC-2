@@ -65,6 +65,12 @@ import { createDeveloperRouter } from './developerRoute.js';
 import { createDeveloperRepInviteRouter, createDeveloperRepSessionSigner, decodeDeveloperInviteLabel } from './developerRepInviteRoute.js';
 import { createLeadsRouter } from './leadsRoute.js';
 import { createBrochureRouter } from './brochureRoute.js';
+import {
+  createInMemoryWhatsAppIntakeQueueStore,
+  createMetaCloudMediaAdapter,
+  createPostgresWhatsAppIntakeQueueStore,
+  createWhatsAppIntakeRouter,
+} from './webhooks/whatsappIntake.js';
 import { classifyBrokerConnectSegments, inferPuneZoneFromLocality } from '../src/utils/developerRepInvite.js';
 import {
   buildCanonicalProjectSlug,
@@ -686,6 +692,17 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     next(err);
   });
 
+  const waIntakePool = db.getRawPool?.() ?? deps.pgPool;
+  const waIntakeQueueStore = waIntakePool
+    ? createPostgresWhatsAppIntakeQueueStore(waIntakePool)
+    : createInMemoryWhatsAppIntakeQueueStore();
+  app.use(
+    createWhatsAppIntakeRouter({
+      queueStore: waIntakeQueueStore,
+      mediaAdapter: createMetaCloudMediaAdapter({ serverConfig: config }),
+    })
+  );
+
   app.use('/api', express.json({ limit: '10mb' }));
   app.use('/api', attachPrincipal);
   const safeTextIntake = createSafeTextIntake();
@@ -707,6 +724,30 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       getExistingInventory: async () => (db.isConfigured() ? db.listProperties().catch(() => []) : []),
       getExistingProjects: async () => (db.isConfigured() ? db.listProjects().catch(() => []) : []),
     })
+  );
+
+  app.get(
+    '/api/admin/whatsapp-intake/queue',
+    requirePermission(
+      (p) => p.tokenVerified === true && p.status === 'Active' && isStaffRole(p.role),
+      'WhatsApp Intake Review Queue is restricted to authorized TLC staff.'
+    ),
+    async (req, res) => {
+      try {
+        const limit = Number(req.query.limit ?? 50);
+        const items = await waIntakeQueueStore.listRecent(Number.isFinite(limit) ? limit : 50);
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.json({ ok: true, items });
+      } catch (err) {
+        const code = (err as { code?: string })?.code;
+        if (code === '42P01') {
+          res.setHeader('Cache-Control', 'private, no-store');
+          res.json({ ok: true, items: [], migrationPending: true });
+          return;
+        }
+        res.status(500).json({ error: 'Failed to load WhatsApp intake queue.' });
+      }
+    }
   );
 
   if (deps.publicationCandidate) {

@@ -292,6 +292,12 @@ export const ADDITIVE_MIGRATION_MANIFEST: readonly AdditiveMigrationEntry[] = [
     ],
     rlsTables: [{ schema: 'public', table: 'tlc_developer_project_claims' }],
   },
+  {
+    order: 18,
+    file: '20261226120000_whatsapp_intake_queue.sql',
+    requiredTables: [{ schema: 'public', table: 'whatsapp_intake_queue' }],
+    rlsTables: [{ schema: 'public', table: 'whatsapp_intake_queue' }],
+  },
 ];
 
 export function evaluateAdditiveMigrationAudit(
