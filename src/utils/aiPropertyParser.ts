@@ -1,8 +1,17 @@
 import { CANONICAL_PUNE_LOCATIONS } from './matching.js';
 
 export type ParsedPropertyKind = 'supply' | 'demand' | 'project_proposal' | 'floor_plan';
-export type ParsedBrand = 'ascend' | 'aurea' | 'tlc';
+export type ParsedBrand = 'TLC';
 export type ParsedAreaBasis = 'carpet' | 'built_up' | 'saleable' | 'unknown';
+export type IntakeMode =
+  | 'add_project'
+  | 'add_project_units'
+  | 'add_individual_property'
+  | 'add_multiple_properties'
+  | 'add_photo_project'
+  | 'add_photo_property'
+  | 'demand_mandate';
+export type IntakeReviewStatus = 'Queued' | 'Extracted' | 'Draft Saved' | 'Needs Review';
 
 export interface ParsedProjectSummary {
   name: string | null;
@@ -182,11 +191,8 @@ export function calculateGrossYieldPct(
   return Math.round(((rentMonthly * 12) / askingPrice) * 10000) / 100;
 }
 
-export function detectBrand(text: string): ParsedBrand {
-  const low = (text || '').toLowerCase();
-  if (/\bascend\b/.test(low)) return 'ascend';
-  if (/\baurea\b/.test(low)) return 'aurea';
-  return 'tlc';
+export function detectBrand(_text?: string): ParsedBrand {
+  return 'TLC';
 }
 
 export function detectGstSegmentCue(text: string): {
@@ -705,10 +711,6 @@ export function computeParserMissingFields(
   if (!parsed.project.name?.trim()) missing.push('project.name');
   if (!parsed.project.micro_market?.trim()) missing.push('project.micro_market');
 
-  if (parsed.kind !== 'demand' && !parsed.project.maharera?.trim()) {
-    missing.push('project.maharera');
-  }
-
   if (parsed.kind === 'supply' || parsed.kind === 'floor_plan') {
     const primary = parsed.units[0];
     if (!primary?.unit_number?.trim()) missing.push('unit.unit_number');
@@ -929,6 +931,7 @@ export interface PublishGateItem {
   key: string;
   label: string;
   ok: boolean;
+  reason?: string;
   targetField?: string;
 }
 
@@ -941,25 +944,215 @@ export function computePublishGateChecklist(input: {
   areaBasis: ParsedAreaBasis;
   priceOrRent: number | null;
   hasSource: boolean;
+  availabilityStatus?: string | null;
+  archived?: boolean;
 }): PublishGateItem[] {
   const items: PublishGateItem[] = [
-    { key: 'project', label: 'Project', ok: Boolean(input.projectName?.trim()), targetField: 'project.name' },
-    { key: 'micro_market', label: 'Micro-Market', ok: Boolean(input.microMarket?.trim()), targetField: 'project.micro_market' },
-    { key: 'construction', label: 'Construction Status', ok: Boolean(input.constructionStatus?.trim()) },
+    {
+      key: 'project',
+      label: 'Project',
+      ok: Boolean(input.projectName?.trim()),
+      reason: 'Add project or building name',
+      targetField: 'project.name',
+    },
+    {
+      key: 'micro_market',
+      label: 'Micro-Market',
+      ok: Boolean(input.microMarket?.trim()),
+      reason: 'Add Pune micro-market / locality',
+      targetField: 'project.micro_market',
+    },
+    {
+      key: 'construction',
+      label: 'Construction Status',
+      ok: Boolean(input.constructionStatus?.trim()),
+      reason: 'Select construction status',
+    },
   ];
   if (input.draftMode === 'unit') {
+    const areaOk = Boolean(input.areaSqft && input.areaSqft > 0 && input.areaBasis !== 'unknown');
     items.push({
       key: 'area_basis',
       label: 'Area & Basis',
-      ok: Boolean(input.areaSqft && input.areaSqft > 0 && input.areaBasis !== 'unknown'),
+      ok: areaOk,
+      reason: !input.areaSqft ? 'Enter positive area (sq.ft)' : 'Lock Carpet / Built-up / Saleable',
       targetField: 'unit.area_basis',
     });
     items.push({
       key: 'price_rent',
       label: 'Price/Rent',
       ok: Boolean(input.priceOrRent && input.priceOrRent > 0),
+      reason: 'Enter rent or asking price > 0',
+    });
+    items.push({
+      key: 'availability',
+      label: 'Availability',
+      ok: !input.archived && (input.availabilityStatus ?? 'Available') !== 'Archived',
+      reason: 'Unit must be Available and not archived',
     });
   }
-  items.push({ key: 'source', label: 'Source', ok: input.hasSource });
+  items.push({
+    key: 'source',
+    label: 'Source',
+    ok: input.hasSource,
+    reason: 'Provide notes, file, or intake source',
+  });
   return items;
+}
+
+export const INTAKE_MODE_OPTIONS: ReadonlyArray<{
+  id: IntakeMode;
+  label: string;
+  shortLabel: string;
+  hint: string;
+}> = [
+  { id: 'add_project', label: 'Add Project', shortLabel: 'Project', hint: 'Create/update CP-XXXX project' },
+  { id: 'add_project_units', label: 'Add Project Units', shortLabel: 'Proj. Units', hint: 'Bulk units under one project' },
+  { id: 'add_individual_property', label: 'Add Individual Property', shortLabel: '1 Property', hint: 'Single unit + internal vault' },
+  { id: 'add_multiple_properties', label: 'Add Multiple Properties', shortLabel: 'Multi-Prop', hint: 'Batch of separate units' },
+  { id: 'add_photo_project', label: 'Add Photo to Existing Project', shortLabel: 'Proj. Photo', hint: 'Append facade/brochure photos' },
+  { id: 'add_photo_property', label: 'Add Photos to Existing Property', shortLabel: 'Unit Photo', hint: 'Append unit photos/plans' },
+  { id: 'demand_mandate', label: 'Demand / Mandate', shortLabel: 'Demand', hint: 'Route to Enquiries/Mandates' },
+];
+
+export function suggestIntakeMode(
+  parsed: Pick<AiPropertyParsePayload, 'kind' | 'units'>,
+  options: { hasOnlyImages?: boolean; hasPdf?: boolean; instruction?: string } = {}
+): IntakeMode {
+  const hint = (options.instruction || '').toLowerCase();
+  if (/\b(photo|image|facade|picture)s?\s+(only|to\s+existing)\b/.test(hint)) {
+    return /\b(unit|property|shop|office)\b/.test(hint) ? 'add_photo_property' : 'add_photo_project';
+  }
+  if (parsed.kind === 'demand' || /\b(requirement|mandate|wanted|demand)\b/.test(hint)) {
+    return 'demand_mandate';
+  }
+  if (parsed.kind === 'project_proposal') {
+    return parsed.units.length > 1 ? 'add_project_units' : 'add_project';
+  }
+  if (parsed.kind === 'floor_plan' && parsed.units.length > 1) {
+    return 'add_project_units';
+  }
+  if (parsed.units.length > 1) {
+    return 'add_multiple_properties';
+  }
+  if (options.hasOnlyImages && parsed.units.length === 0) {
+    return 'add_photo_project';
+  }
+  if (parsed.units.length === 1 && (parsed.units[0].unit_number || parsed.units[0].rent_monthly || parsed.units[0].asking_price)) {
+    return 'add_individual_property';
+  }
+  return options.hasPdf ? 'add_project' : 'add_individual_property';
+}
+
+/**
+ * Flags combined-unit / whole-floor entries listed alongside individual unit numbers
+ * in the same batch so TLC inventory is never double-counted.
+ */
+export function detectCombinedStockWarning(units: readonly ParsedPropertyUnit[]): string | null {
+  if (!Array.isArray(units) || units.length < 2) return null;
+  const hasCombined = units.some((u) => {
+    const label = `${u.unit_number || ''} ${u.label || ''}`.toLowerCase();
+    return /\+|&|\bcombined\b|\bmerged\b|\bwhole\s*floor\b|\bentire\s*floor\b/.test(label);
+  });
+  const hasIndividual = units.some((u) => {
+    const label = `${u.unit_number || ''} ${u.label || ''}`.toLowerCase();
+    return /\b\d+[a-z]?\b/.test(label) && !/\+|&|\bcombined\b|\bmerged\b|\bwhole\s*floor\b|\bentire\s*floor\b/.test(label);
+  });
+  if (hasCombined && hasIndividual) {
+    return 'Combined-unit / whole-floor entry detected alongside individual units — verify before publishing to avoid double-counting stock.';
+  }
+  return null;
+}
+
+/**
+ * Builds a clean WhatsApp-ready share snippet with ALL internal vault contacts strictly stripped.
+ */
+export function buildVaultStrippedShareText(input: {
+  projectName: string;
+  microMarket: string;
+  unit?: ParsedPropertyUnit | null;
+  metrics?: UnitLiveMetrics | null;
+}): string {
+  const u = input.unit;
+  const m = input.metrics ?? (u ? computeUnitLiveMetrics(u) : null);
+  const fmtMoney = (n?: number | null) => {
+    if (!n || n <= 0) return null;
+    if (n >= 10_000_000) return `₹${(n / 10_000_000).toFixed(n % 10_000_000 === 0 ? 0 : 2)} Cr`;
+    if (n >= 100_000) return `₹${(n / 100_000).toFixed(n % 100_000 === 0 ? 0 : 2)} Lac`;
+    return `₹${Math.round(n).toLocaleString('en-IN')}`;
+  };
+  const lines = [
+    `*The Leasing Company (TLC)* — Commercial Listing`,
+    `📍 ${input.projectName}${input.microMarket ? `, ${input.microMarket}` : ''}`,
+  ];
+  if (u?.unit_number || u?.floor || u?.wing) {
+    lines.push(
+      `🏢 ${[u.unit_number ? `Unit ${u.unit_number}` : '', u.floor ? `Floor ${u.floor}` : '', u.wing ? `Wing ${u.wing}` : ''].filter(Boolean).join(' · ')}`
+    );
+  }
+  if (m?.effectiveAreaSqft) {
+    lines.push(
+      `📐 ${m.effectiveAreaSqft.toLocaleString('en-IN')} sq.ft. (${u?.area_basis || 'carpet'})${m.areaSqmSubtle ? ` / ${m.areaSqmSubtle} sq.mt` : ''}`
+    );
+  }
+  if (u?.rent_monthly) lines.push(`💰 Rent: ${fmtMoney(u.rent_monthly)}/month`);
+  if (m?.allInTotal) lines.push(`🏷️ Price: ${fmtMoney(m.allInTotal)}`);
+  if (m?.grossYieldPct !== null && m?.grossYieldPct !== undefined) {
+    lines.push(`📈 Gross Yield: ${m.grossYieldPct}%`);
+  }
+  lines.push(`Enquire via The Leasing Company (TLC).`);
+  return lines.join('\n');
+}
+
+export interface ShareIntakeDraftRecord {
+  id: string;
+  createdAt: string;
+  status: IntakeReviewStatus;
+  intake_mode: IntakeMode;
+  selected_project_id: string;
+  selected_unit_id: string;
+  raw_instruction: string;
+  missing_fields: string[];
+  projectName: string;
+  microMarket: string;
+  parsed: AiPropertyParsePayload | null;
+}
+
+const REVIEW_DRAFTS_STORAGE_KEY = 'tlc_share_intake_review_drafts_v1';
+
+export function loadLocalReviewDrafts(): ShareIntakeDraftRecord[] {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(REVIEW_DRAFTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalReviewDraft(draft: ShareIntakeDraftRecord): ShareIntakeDraftRecord[] {
+  const existing = loadLocalReviewDrafts().filter((d) => d.id !== draft.id);
+  const next = [draft, ...existing].slice(0, 25);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(REVIEW_DRAFTS_STORAGE_KEY, JSON.stringify(next));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+  return next;
+}
+
+export function removeLocalReviewDraft(id: string): ShareIntakeDraftRecord[] {
+  const next = loadLocalReviewDrafts().filter((d) => d.id !== id);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(REVIEW_DRAFTS_STORAGE_KEY, JSON.stringify(next));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+  return next;
 }

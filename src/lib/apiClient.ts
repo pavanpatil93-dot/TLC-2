@@ -2951,6 +2951,7 @@ export const tlcApi = {
     title?: string;
     text?: string;
     url?: string;
+    instruction?: string;
     pdf?: { data: string; mimeType?: string; fileName?: string };
     images?: Array<{ data: string; mimeType?: string; fileName?: string }>;
   }) {

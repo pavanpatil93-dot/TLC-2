@@ -296,6 +296,7 @@ export function createAiRouter(deps: CreateAiRouterDeps = {}): Router {
         title: typeof body.title === 'string' ? body.title : undefined,
         text: typeof body.text === 'string' ? body.text : undefined,
         url: typeof body.url === 'string' ? body.url : undefined,
+        instruction: typeof body.instruction === 'string' ? body.instruction : undefined,
         pdf: pdfObj,
         images,
         config: resolveConfig(),

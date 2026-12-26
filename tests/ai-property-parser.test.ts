@@ -5,19 +5,23 @@ import test from 'node:test';
 import express from 'express';
 import {
   FLOOR_OPTIONS,
+  INTAKE_MODE_OPTIONS,
   SQM_TO_SQFT,
+  buildVaultStrippedShareText,
   calculateCadAreaFromDimensions,
   calculateGrossYieldPct,
   computeFileDedupeKey,
   computeParserMissingFields,
   computePublishGateChecklist,
   computeUnitLiveMetrics,
+  detectCombinedStockWarning,
   deterministicParsePropertyUpload,
   emptyUnit,
   normalizeUnitNumberPreservingFormat,
   parseIndianMoney,
   parseTransposedCostSheetText,
   stripBase64FromResponse,
+  suggestIntakeMode,
 } from '../src/utils/aiPropertyParser.js';
 import { extractShareIntakePackage } from '../server/ai/shareIntakeExtractor.js';
 import { createAiRouter } from '../server/ai/routes.js';
@@ -110,7 +114,7 @@ test('range & mandate posters are marked kind: "demand" without forcing a single
   const demandText = 'URGENT REQUIREMENT\nOffice space wanted in Baner\n600 - 5,000 sq.ft.\nBrand: Ascend';
   const parsed = deterministicParsePropertyUpload({ text: demandText });
   assert.equal(parsed.kind, 'demand');
-  assert.equal(parsed.brand, 'ascend');
+  assert.equal(parsed.brand, 'TLC');
   assert.equal(parsed.project.micro_market, 'Baner');
   assert.equal(parsed.units[0]?.area_range_sqft, '600 - 5,000 sq.ft.');
   assert.equal(parsed.units[0]?.transaction_type, 'demand');
@@ -122,7 +126,7 @@ test('F&B, retail, and whole-building flyers preserve features and asset types',
   const fnbText =
     'Aurea High Street\nKoregaon Park\n5-floor building lease with Loft, Mezzanine, Liquor Licence and 45 Workstations';
   const parsed = deterministicParsePropertyUpload({ text: fnbText });
-  assert.equal(parsed.brand, 'aurea');
+  assert.equal(parsed.brand, 'TLC');
   const feats = parsed.units[0]?.features || [];
   assert.ok(feats.includes('Loft'));
   assert.ok(feats.includes('Mezzanine'));
@@ -378,12 +382,74 @@ test('ShareIntakeScreen wires dynamic missing-field rendering, multi-unit checkl
   assert.deepEqual(missing, [
     'project.name',
     'project.micro_market',
-    'project.maharera',
     'unit.unit_number',
     'unit.area_sqft',
     'unit.area_basis',
     'contacts_vault',
   ]);
+});
+
+test('Single TLC brand, 6 modes + Demand/Mandate, combined stock warning, vault-stripped share copy, and Review Queue wiring', () => {
+  assert.equal(INTAKE_MODE_OPTIONS.length, 7);
+  assert.ok(INTAKE_MODE_OPTIONS.some((m) => m.id === 'add_project'));
+  assert.ok(INTAKE_MODE_OPTIONS.some((m) => m.id === 'add_project_units'));
+  assert.ok(INTAKE_MODE_OPTIONS.some((m) => m.id === 'add_individual_property'));
+  assert.ok(INTAKE_MODE_OPTIONS.some((m) => m.id === 'add_multiple_properties'));
+  assert.ok(INTAKE_MODE_OPTIONS.some((m) => m.id === 'add_photo_project'));
+  assert.ok(INTAKE_MODE_OPTIONS.some((m) => m.id === 'add_photo_property'));
+  assert.ok(INTAKE_MODE_OPTIONS.some((m) => m.id === 'demand_mandate'));
+
+  assert.equal(
+    suggestIntakeMode({ kind: 'demand', units: [] }),
+    'demand_mandate'
+  );
+  assert.equal(
+    suggestIntakeMode({ kind: 'supply', units: [] }, { hasOnlyImages: true }),
+    'add_photo_project'
+  );
+  assert.equal(
+    suggestIntakeMode(
+      { kind: 'supply', units: [emptyUnit(), emptyUnit()] },
+      { instruction: 'photo only to existing unit' }
+    ),
+    'add_photo_property'
+  );
+  assert.equal(
+    suggestIntakeMode({ kind: 'project_proposal', units: [emptyUnit(), emptyUnit()] }),
+    'add_project_units'
+  );
+
+  const u1 = emptyUnit();
+  u1.unit_number = '601';
+  u1.area_sqft = 1000;
+  u1.area_basis = 'carpet';
+  u1.rent_monthly = 100_000;
+  const uCombined = emptyUnit();
+  uCombined.unit_number = '601+602';
+  uCombined.label = 'Combined 601 & 602';
+  assert.match(detectCombinedStockWarning([u1, uCombined]) || '', /double-counting/i);
+  assert.equal(detectCombinedStockWarning([u1]), null);
+
+  const shareText = buildVaultStrippedShareText({
+    projectName: 'Omicron Commerz',
+    microMarket: 'Baner',
+    unit: u1,
+  });
+  assert.match(shareText, /The Leasing Company \(TLC\)/);
+  assert.match(shareText, /Omicron Commerz/);
+  assert.doesNotMatch(shareText, /98220/);
+
+  const screenSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/screens/ShareIntakeScreen.tsx'),
+    'utf8'
+  );
+  assert.match(screenSrc, /data-intake-mode-selector="true"/);
+  assert.match(screenSrc, /data-instruction-box="true"/);
+  assert.match(screenSrc, /data-batch-overrides="true"/);
+  assert.match(screenSrc, /data-review-queue="true"/);
+  assert.match(screenSrc, /data-copy-share-preview="true"/);
+  assert.match(screenSrc, /data-combined-stock-warning="true"/);
+  assert.doesNotMatch(screenSrc, /ascend|aurea/i);
 });
 
 test('UX & data-quality helpers preserve unit number format, include floor options, detect GST/package discrepancies, dedupe files, and compute publish-gate checklist', () => {

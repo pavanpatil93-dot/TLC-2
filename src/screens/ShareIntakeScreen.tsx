@@ -38,19 +38,29 @@ import {
 } from '../utils/projectDuplicateMatcher';
 import {
   type AiPropertyParsePayload,
+  type IntakeMode,
+  type IntakeReviewStatus,
   type ParsedAreaBasis,
   type ParsedPropertyUnit,
+  type ShareIntakeDraftRecord,
   FLOOR_OPTIONS,
+  INTAKE_MODE_OPTIONS,
+  buildVaultStrippedShareText,
   calculateGrossYieldPct,
   computeFileDedupeKey,
   computeParserMissingFields,
   computePublishGateChecklist,
   computeUnitLiveMetrics,
+  detectCombinedStockWarning,
   deterministicParsePropertyUpload,
   emptyUnit,
   extractContactsVault,
+  loadLocalReviewDrafts,
   normalizeUnitNumberPreservingFormat,
   parseIndianMoney,
+  removeLocalReviewDraft,
+  saveLocalReviewDraft,
+  suggestIntakeMode,
 } from '../utils/aiPropertyParser';
 
 function formatInrCompact(value: number | null | undefined): string {
@@ -213,6 +223,17 @@ export const ShareIntakeScreen: React.FC = () => {
   const [demandBudget, setDemandBudget] = useState('');
   const [demandLocalities, setDemandLocalities] = useState('');
   const [demandSizeRange, setDemandSizeRange] = useState('');
+  const [intakeMode, setIntakeMode] = useState<IntakeMode>('add_individual_property');
+  const [userOverrodeMode, setUserOverrodeMode] = useState(false);
+  const [rawInstruction, setRawInstruction] = useState('');
+  const [reviewDrafts, setReviewDrafts] = useState<ShareIntakeDraftRecord[]>(() =>
+    loadLocalReviewDrafts()
+  );
+  const [reviewStatus, setReviewStatus] = useState<IntakeReviewStatus>('Queued');
+  const [batchFloor, setBatchFloor] = useState('');
+  const [batchWing, setBatchWing] = useState('');
+  const [batchSource, setBatchSource] = useState('Mobile Share Intake');
+  const [sharePreviewCopied, setSharePreviewCopied] = useState(false);
 
   // Step 3: Segmented Attach vs. Create switcher
   const [step3Tab, setStep3Tab] = useState<Step3Tab>('attach');
@@ -504,6 +525,7 @@ export const ShareIntakeScreen: React.FC = () => {
         title: sharedTitle,
         text: sharedText,
         url: sharedUrl,
+        instruction: rawInstruction.trim() || undefined,
         pdf: pdfPayload,
         images: imagePayloads,
       });
@@ -537,15 +559,33 @@ export const ShareIntakeScreen: React.FC = () => {
         const c = nextParsed.contacts_vault[0];
         setContactInfo([c.name || c.firm, c.phone].filter(Boolean).join(' · '));
       }
-      if (nextParsed.units.length > 1 || (nextParsed.kind === 'supply' && nextParsed.units[0]?.unit_number)) {
-        setDraftMode('unit');
+      const suggestedMode = suggestIntakeMode(nextParsed, {
+        hasOnlyImages: !pdfItem && imageItems.length > 0,
+        hasPdf: Boolean(pdfItem),
+        instruction: rawInstruction,
+      });
+      if (!userOverrodeMode) {
+        setIntakeMode(suggestedMode);
+        if (suggestedMode === 'add_photo_project' || suggestedMode === 'add_photo_property') {
+          setSelectedTargetKind(suggestedMode === 'add_photo_property' ? 'unit' : 'project');
+          setStep3Tab('attach');
+        } else if (suggestedMode === 'add_project') {
+          setDraftMode('project');
+          setStep3Tab('create');
+        } else {
+          setDraftMode('unit');
+          setStep3Tab('create');
+        }
       } else {
-        setDraftMode('project');
+        setStep3Tab(
+          intakeMode === 'add_photo_project' || intakeMode === 'add_photo_property'
+            ? 'attach'
+            : 'create'
+        );
       }
+      setReviewStatus(nextParsed.missing_fields.length > 0 ? 'Needs Review' : 'Extracted');
       setHasRunAiExtract(true);
       setConfirmedNonDuplicate(false);
-      // Automatically open Create New Draft so extracted fields & duplicate warning appear immediately
-      setStep3Tab('create');
       if (nextExtracted.projectName || nextParsed.project.name) {
         setTargetSearch(nextExtracted.projectName || nextParsed.project.name || '');
       }
@@ -646,9 +686,124 @@ export const ShareIntakeScreen: React.FC = () => {
         extracted.askingRent ??
         extracted.askingPsf ??
         null,
-      hasSource: Boolean(sharedText.trim() || items.length > 0 || parsed),
+      hasSource: Boolean(batchSource.trim() || sharedText.trim() || items.length > 0 || parsed),
+      availabilityStatus: AvailabilityStatus.AVAILABLE,
+      archived: false,
     });
-  }, [draftMode, extracted, parsed, sharedText, items.length]);
+  }, [draftMode, extracted, parsed, batchSource, sharedText, items.length]);
+
+  const combinedStockWarning = useMemo(
+    () => (parsed ? detectCombinedStockWarning(parsed.units) : null),
+    [parsed]
+  );
+
+  const selectedExistingProject = useMemo(
+    () => (selectedTargetKind === 'project' ? projects.find((p) => p.id === selectedTargetId) ?? null : null),
+    [projects, selectedTargetKind, selectedTargetId]
+  );
+
+  const handleSelectIntakeMode = (mode: IntakeMode) => {
+    setUserOverrodeMode(true);
+    setIntakeMode(mode);
+    if (mode === 'add_photo_project') {
+      setSelectedTargetKind('project');
+      setStep3Tab('attach');
+    } else if (mode === 'add_photo_property') {
+      setSelectedTargetKind('unit');
+      setStep3Tab('attach');
+    } else if (mode === 'add_project') {
+      setDraftMode('project');
+      setStep3Tab('create');
+    } else if (mode === 'demand_mandate') {
+      setDraftMode('unit');
+      setStep3Tab('create');
+      setParsed((prev) =>
+        prev
+          ? { ...prev, kind: 'demand' }
+          : {
+              kind: 'demand',
+              brand: 'TLC',
+              project: {
+                name: extracted.projectName,
+                developer: extracted.developerName,
+                micro_market: extracted.microMarket,
+                maharera: extracted.mahareraNumber,
+                phase_or_tower: null,
+              },
+              units: [],
+              contacts_vault: [],
+              missing_fields: [],
+              warnings: [],
+            }
+      );
+    } else {
+      setDraftMode('unit');
+      setStep3Tab('create');
+    }
+  };
+
+  const handleApplyBatchOverrides = () => {
+    if (!parsed || selectedUnitIndices.length === 0) return;
+    updateParsed((prev) => ({
+      ...prev,
+      units: prev.units.map((u, idx) =>
+        selectedUnitIndices.includes(idx)
+          ? {
+              ...u,
+              ...(batchFloor ? { floor: batchFloor } : {}),
+              ...(batchWing.trim() ? { wing: batchWing.trim() } : {}),
+            }
+          : u
+      ),
+    }));
+  };
+
+  const handleOpenReviewDraft = (draft: ShareIntakeDraftRecord) => {
+    setIntakeMode(draft.intake_mode);
+    setUserOverrodeMode(true);
+    setSelectedTargetId(draft.selected_project_id || draft.selected_unit_id || '');
+    setRawInstruction(draft.raw_instruction || '');
+    setReviewStatus(draft.status);
+    if (draft.parsed) {
+      setParsed(draft.parsed);
+      setExtracted((prev) => ({
+        ...prev,
+        projectName: draft.parsed!.project.name ?? draft.projectName,
+        developerName: draft.parsed!.project.developer ?? prev.developerName,
+        microMarket: draft.parsed!.project.micro_market ?? draft.microMarket,
+        mahareraNumber: draft.parsed!.project.maharera ?? prev.mahareraNumber,
+      }));
+      setSelectedUnitIndices(draft.parsed.units.map((_, idx) => idx));
+    } else {
+      setExtracted((prev) => ({
+        ...prev,
+        projectName: draft.projectName || prev.projectName,
+        microMarket: draft.microMarket || prev.microMarket,
+      }));
+    }
+    setStep3Tab(
+      draft.intake_mode === 'add_photo_project' || draft.intake_mode === 'add_photo_property'
+        ? 'attach'
+        : 'create'
+    );
+    setDraftMode(draft.intake_mode === 'add_project' ? 'project' : 'unit');
+    setHasRunAiExtract(true);
+  };
+
+  const handleCopySharePreview = async () => {
+    const text = buildVaultStrippedShareText({
+      projectName: extracted.projectName || parsed?.project.name || 'Commercial Project',
+      microMarket: extracted.microMarket || parsed?.project.micro_market || 'Pune',
+      unit: parsed?.units[0] ?? null,
+    });
+    try {
+      await navigator.clipboard.writeText(text);
+      setSharePreviewCopied(true);
+      window.setTimeout(() => setSharePreviewCopied(false), 2000);
+    } catch {
+      setSaveMessage({ ok: true, text });
+    }
+  };
 
   const missingChecklist = useMemo(
     () => publishGateItems.filter((item) => !item.ok).map((item) => item.label),
@@ -662,6 +817,23 @@ export const ShareIntakeScreen: React.FC = () => {
     if (publishNow && isPublishBlockedByDuplicate) return;
     setSavingDraft(true);
     setSaveMessage(null);
+    if (!publishNow) {
+      const savedDraftRecord: ShareIntakeDraftRecord = {
+        id: `draft-${Date.now()}`,
+        createdAt: new Date().toISOString(),
+        status: (parsed?.missing_fields.length ?? 0) > 0 ? 'Needs Review' : 'Draft Saved',
+        intake_mode: intakeMode,
+        selected_project_id: selectedTargetKind === 'project' ? selectedTargetId : '',
+        selected_unit_id: selectedTargetKind === 'unit' ? selectedTargetId : '',
+        raw_instruction: rawInstruction,
+        missing_fields: parsed?.missing_fields ?? [],
+        projectName: extracted.projectName || parsed?.project.name || 'Untitled Draft',
+        microMarket: extracted.microMarket || parsed?.project.micro_market || 'Pune',
+        parsed,
+      };
+      setReviewDrafts(saveLocalReviewDraft(savedDraftRecord));
+      setReviewStatus(savedDraftRecord.status);
+    }
     try {
       if (draftMode === 'project') {
         const created = await tlcApi.createAdminProjectDraft({
@@ -790,7 +962,7 @@ export const ShareIntakeScreen: React.FC = () => {
               primaryVault?.firm ||
               'TLC Team Intake',
             ownerPhone: primaryVault?.phone || '',
-            source: 'Mobile Share Intake',
+            source: batchSource.trim() || 'Mobile Share Intake',
             remarks: detailNotes,
             images: [],
             availabilityStatus: AvailabilityStatus.AVAILABLE,
@@ -1046,6 +1218,23 @@ export const ShareIntakeScreen: React.FC = () => {
             className="w-full rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] p-2.5 text-sm text-[#202629] dark:text-[#F5F5F2] focus-visible:outline-2 focus-visible:outline-[#E96932]"
           />
         </div>
+
+        <div data-instruction-box="true">
+          <label
+            htmlFor="tlc-share-instruction"
+            className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1"
+          >
+            What to do with this file (optional)
+          </label>
+          <input
+            id="tlc-share-instruction"
+            type="text"
+            value={rawInstruction}
+            onChange={(e) => setRawInstruction(e.target.value)}
+            placeholder="e.g. only add 601 & 602, keep phone in vault, ignore RERA"
+            className="w-full min-h-10 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2] focus-visible:outline-2 focus-visible:outline-[#E96932]"
+          />
+        </div>
       </section>
 
       {/* STEP 2 — AI-First Action */}
@@ -1148,13 +1337,66 @@ export const ShareIntakeScreen: React.FC = () => {
         aria-label="Step 3: Attach to Existing or Create New Draft"
         className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-4 space-y-3.5"
       >
-        <div className="flex items-center gap-2">
-          <span className="h-6 w-6 rounded-full bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-[11px] font-bold inline-flex items-center justify-center shrink-0">
-            3
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="h-6 w-6 rounded-full bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-[11px] font-bold inline-flex items-center justify-center shrink-0">
+              3
+            </span>
+            <h2 className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+              Choose Action (TLC)
+            </h2>
+          </div>
+          <span
+            data-review-status-badge="true"
+            className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold ${
+              reviewStatus === 'Needs Review'
+                ? 'bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200'
+                : reviewStatus === 'Draft Saved'
+                  ? 'bg-blue-100 text-blue-900 dark:bg-blue-900/40 dark:text-blue-200'
+                  : reviewStatus === 'Extracted'
+                    ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-200'
+                    : 'bg-[#F4F2EE] text-[#525A5F] dark:bg-[#232A30] dark:text-[#B4BDC2]'
+            }`}
+          >
+            {reviewStatus}
           </span>
-          <h2 className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
-            Choose Destination
-          </h2>
+        </div>
+
+        {/* 6-Mode + Demand/Mandate 1-Tap Selector */}
+        <div
+          role="group"
+          aria-label="TLC Intake Mode Selector"
+          data-intake-mode-selector="true"
+          className="grid grid-cols-2 sm:grid-cols-4 gap-1.5"
+        >
+          {INTAKE_MODE_OPTIONS.map((opt) => {
+            const active = intakeMode === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => handleSelectIntakeMode(opt.id)}
+                title={opt.hint}
+                className={`min-h-10 px-2.5 py-1.5 rounded-xl text-left border transition-colors ${
+                  active
+                    ? 'bg-[#E96932] text-[#121619] border-[#E96932]'
+                    : 'bg-[#FAF9F6] dark:bg-[#121619] text-[#202629] dark:text-[#F5F5F2] border-[#DCD8D0] dark:border-[#2F373D]'
+                }`}
+              >
+                <span className="block text-[11px] font-bold leading-tight truncate">
+                  {opt.shortLabel}
+                </span>
+                <span
+                  className={`block text-[9.5px] leading-tight truncate ${
+                    active ? 'text-[#121619]/80' : 'text-[#646D72] dark:text-[#9AA3A8]'
+                  }`}
+                >
+                  {opt.label}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
         {/* Two-Tab Segmented Switcher */}
@@ -1232,21 +1474,42 @@ export const ShareIntakeScreen: React.FC = () => {
               className="w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
             />
 
-            <select
-              aria-label={`Select existing ${selectedTargetKind}`}
-              value={selectedTargetId}
-              onChange={(e) => setSelectedTargetId(e.target.value)}
-              className="w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
-            >
-              <option value="">Select {selectedTargetKind}…</option>
-              {filteredTargets.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {'officialName' in t
-                    ? `${t.officialName} (${formatProjectCodeLabel(t.id)} · ${t.locality})`
-                    : `${t.projectName || t.propertyCode} · ${t.unitNumber || t.location}`}
-                </option>
-              ))}
-            </select>
+            <div className="flex items-center gap-1.5">
+              <select
+                aria-label={`Select existing ${selectedTargetKind}`}
+                value={selectedTargetId}
+                onChange={(e) => setSelectedTargetId(e.target.value)}
+                className="flex-1 min-w-0 min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
+              >
+                <option value="">Select {selectedTargetKind}…</option>
+                {filteredTargets.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {'officialName' in t
+                      ? `${t.officialName} (${formatProjectCodeLabel(t.id)} · ${t.locality})`
+                      : `${t.projectName || t.propertyCode} · ${t.unitNumber || t.location}`}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  setDraftMode(selectedTargetKind);
+                  setIntakeMode(selectedTargetKind === 'project' ? 'add_project' : 'add_individual_property');
+                  setStep3Tab('create');
+                }}
+                className="min-h-11 px-3 rounded-xl border border-[#E96932] text-[#B84514] dark:text-[#F48A5D] text-xs font-bold whitespace-nowrap shrink-0"
+              >
+                + Add New
+              </button>
+            </div>
+
+            {selectedExistingProject &&
+              (selectedExistingProject.publicationState === 'Archived' ||
+                selectedExistingProject.mergedIntoProjectId) && (
+                <p className="rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-[#2C200B] px-2.5 py-1.5 text-[11px] font-semibold text-amber-950 dark:text-amber-200">
+                  ⚠ Matched project is Archived / missing from active Master Sheet. Double-check before attaching.
+                </p>
+              )}
 
             <button
               type="button"
@@ -1466,6 +1729,56 @@ export const ShareIntakeScreen: React.FC = () => {
                     </span>
                   )}
                 </div>
+
+                {combinedStockWarning && (
+                  <p
+                    data-combined-stock-warning="true"
+                    className="rounded-lg border border-amber-400 bg-amber-50 dark:bg-[#2C200B] px-2.5 py-1.5 text-[11px] font-semibold text-amber-950 dark:text-amber-200"
+                  >
+                    ⚠ {combinedStockWarning}
+                  </p>
+                )}
+
+                {parsed.units.length > 1 && (
+                  <div
+                    data-batch-overrides="true"
+                    className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-2 text-[11px]"
+                  >
+                    <span className="font-semibold text-[#525A5F]">Batch Apply:</span>
+                    <select
+                      aria-label="Batch floor"
+                      value={batchFloor}
+                      onChange={(e) => setBatchFloor(e.target.value)}
+                      className="h-8 px-1.5 rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-[11px]"
+                    >
+                      <option value="">Floor…</option>
+                      {FLOOR_OPTIONS.map((fl) => (
+                        <option key={fl} value={fl}>
+                          {fl}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      value={batchWing}
+                      onChange={(e) => setBatchWing(e.target.value)}
+                      placeholder="Wing"
+                      className="w-16 h-8 px-2 rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-[11px]"
+                    />
+                    <input
+                      value={batchSource}
+                      onChange={(e) => setBatchSource(e.target.value)}
+                      placeholder="Source"
+                      className="w-28 h-8 px-2 rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-[11px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleApplyBatchOverrides}
+                      className="h-8 px-2.5 rounded bg-[#202629] text-white dark:bg-[#F5F5F2] dark:text-[#121619] text-[10.5px] font-bold"
+                    >
+                      Apply ({selectedUnitIndices.length})
+                    </button>
+                  </div>
+                )}
 
                 <div className="space-y-2">
                   {parsed.units.map((u, idx) => {
@@ -2212,9 +2525,88 @@ export const ShareIntakeScreen: React.FC = () => {
                 {saveMessage.text}
               </p>
             )}
+
+            {parsed && parsed.kind !== 'demand' && (
+              <button
+                type="button"
+                data-copy-share-preview="true"
+                onClick={() => void handleCopySharePreview()}
+                className="min-h-10 w-full rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2]"
+              >
+                {sharePreviewCopied
+                  ? '✓ Copied Vault-Stripped Share Copy'
+                  : 'Copy Broker/Client Share Preview (No Private Phone)'}
+              </button>
+            )}
           </div>
         )}
       </section>
+
+      {/* Draft-First Review Queue */}
+      {reviewDrafts.length > 0 && (
+        <section
+          aria-label="Draft Review Queue"
+          data-review-queue="true"
+          className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-4 space-y-2.5 text-xs"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+              Review Queue ({reviewDrafts.length})
+            </h2>
+            <span className="text-[10.5px] text-[#646D72] dark:text-[#9AA3A8]">
+              Tap Resume to finish missing fields
+            </span>
+          </div>
+          <div className="space-y-1.5">
+            {reviewDrafts.slice(0, 6).map((draft) => (
+              <div
+                key={draft.id}
+                className="flex items-center justify-between gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#FAF9F6] dark:bg-[#121619] px-3 py-2"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-bold text-[#202629] dark:text-[#F5F5F2] truncate">
+                      {draft.projectName}
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-bold ${
+                        draft.status === 'Needs Review'
+                          ? 'bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200'
+                          : 'bg-blue-100 text-blue-900 dark:bg-blue-900/40 dark:text-blue-200'
+                      }`}
+                    >
+                      {draft.status}
+                    </span>
+                  </div>
+                  <p className="text-[10.5px] text-[#646D72] truncate">
+                    {draft.microMarket} · {draft.intake_mode.replace(/_/g, ' ')}
+                    {draft.missing_fields.length > 0
+                      ? ` · Missing: ${draft.missing_fields.length}`
+                      : ''}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenReviewDraft(draft)}
+                    className="h-8 px-2.5 rounded-lg bg-[#202629] text-white dark:bg-[#F5F5F2] dark:text-[#121619] text-[10.5px] font-bold"
+                  >
+                    Resume
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Remove draft"
+                    onClick={() => setReviewDrafts(removeLocalReviewDraft(draft.id))}
+                    className="h-8 w-8 rounded-lg border border-red-200 dark:border-red-900/60 text-red-600 inline-flex items-center justify-center"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 };
