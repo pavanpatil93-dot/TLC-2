@@ -64,6 +64,7 @@ import { createProjectManagementRouter } from './projectManagementRoute.js';
 import { createDeveloperRouter } from './developerRoute.js';
 import { createDeveloperRepInviteRouter, createDeveloperRepSessionSigner, decodeDeveloperInviteLabel } from './developerRepInviteRoute.js';
 import { createLeadsRouter } from './leadsRoute.js';
+import { createBrochureRouter } from './brochureRoute.js';
 import { classifyBrokerConnectSegments, inferPuneZoneFromLocality } from '../src/utils/developerRepInvite.js';
 import {
   buildCanonicalProjectSlug,
@@ -6898,6 +6899,14 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     createLeadsRouter({
       pool: crmPgPool,
       resolvePrincipal: async (req) => req.principal ?? null,
+    }),
+  );
+  app.use(
+    createBrochureRouter({
+      pool: crmPgPool,
+      config,
+      resolvePrincipal: async (req) => req.principal ?? null,
+      loadProjects: () => loadAllEffectiveCommercialProjectsForPortals(),
     }),
   );
 

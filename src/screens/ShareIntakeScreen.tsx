@@ -28,6 +28,7 @@ import {
   compressImageForUpload,
   readLatestShareBatch,
 } from '../utils/shareIntakeDb';
+import { renderPdfBrochurePagesToWebP } from '../utils/pdfBrochureRenderer';
 
 type ShareFileCategory =
   | 'Project Photos'
@@ -224,6 +225,17 @@ export const ShareIntakeScreen: React.FC = () => {
       let uploaded = 0;
       for (let i = 0; i < items.length; i += 1) {
         const item = items[i];
+        if (item.isPdf && selectedTargetKind === 'project') {
+          const base64 = await blobToBase64(item.blob);
+          const pdfDataUrl = `data:application/pdf;base64,${base64}`;
+          const renderedPages = await renderPdfBrochurePagesToWebP(item.blob);
+          const brochureRes = await tlcApi.uploadAdminProjectBrochure(selectedTargetId, {
+            pdfDataUrl,
+            pages: renderedPages,
+          });
+          if (brochureRes.ok) uploaded += 1;
+          continue;
+        }
         let dataUrl: string;
         if (item.isPdf) {
           const base64 = await blobToBase64(item.blob);
