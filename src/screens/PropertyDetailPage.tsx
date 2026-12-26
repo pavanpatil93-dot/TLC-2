@@ -1,6 +1,6 @@
 import { isPricePrivate } from '../utils/publicPrice';
 import { useTraffic } from '../lib/traffic';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -8,9 +8,14 @@ import {
   Bookmark,
   Briefcase,
   Building2,
+  Calendar,
+  Camera,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Copy,
+  Edit3,
   ExternalLink,
   GitCompare,
   MapPin,
@@ -19,17 +24,21 @@ import {
   ShieldAlert,
   ShieldCheck,
   Video,
+  X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {
   AreaRateBasis,
+  AvailabilityStatus,
   DirectoryProject,
   PropertyItem,
   PropertyMediaItem,
+  UserRole,
   VerificationStatus,
 } from '../types/tlc';
 import { tlcApi } from '../lib/apiClient';
 import {
-  calculateGrossYield,
   calculateRateForBasis,
   formatRateValue,
   formatIndianCurrency,
@@ -38,7 +47,11 @@ import {
   primaryAmountForProperty,
   maskPhoneNumber,
 } from '../utils/calculations';
-import { matchProjectForProperty, resolvePropertyMedia } from '../utils/projectMedia';
+import {
+  matchProjectForProperty,
+  normalizeMediaDisplayCategory,
+  resolvePropertyMedia,
+} from '../utils/projectMedia';
 import {
   sanitizePublicDeveloperName,
   sanitizePublicReraNumber,
@@ -50,10 +63,15 @@ import {
   resolvePrimaryPropertyCodeFromSlug,
   scrubSeoText,
 } from '../utils/seoUrls';
-import { selectPublicDetailResponse, selectRelatedPublicProperties, publicDetailMap } from '../utils/publicDetailDiscovery';
+import {
+  selectPublicDetailResponse,
+  selectRelatedPublicProperties,
+  publicDetailMap,
+} from '../utils/publicDetailDiscovery';
+import { canAccessRoute, isInternalStaffRole } from '../utils/permissions';
 import { useTlcStore } from '../store/useTlcStore';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
-import { ArchitecturalMediaShowcase } from '../components/ArchitecturalMediaShowcase';
+import { SlidingPhoto } from '../components/PhotoSlider';
 import { FinancialYieldBreakdown } from '../components/FinancialYieldBreakdown';
 import { StickyEnquiryBookingRail } from '../components/StickyEnquiryBookingRail';
 import {
@@ -67,6 +85,17 @@ interface PropertyDetailPageProps {
   onEditProperty?: (property: PropertyItem) => void;
 }
 
+interface HeroMediaSlide {
+  id: string;
+  url: string;
+  category: string;
+  caption?: string;
+  groupKey: 'UNIT' | 'PROJECT';
+  isInherited: boolean;
+  provenanceShortLabel: string;
+  towerName?: string;
+}
+
 function safeHttpsVideoUrl(raw?: string | null): string | null {
   const trimmed = (raw || '').trim();
   if (!trimmed) return null;
@@ -76,6 +105,14 @@ function safeHttpsVideoUrl(raw?: string | null): string | null {
   } catch {
     return null;
   }
+}
+
+function formatFloorBadge(rawFloor?: string | null): string | null {
+  const trimmed = (rawFloor || '').trim();
+  if (!trimmed || trimmed === '-') return null;
+  return /floor|ground|mezzanine|basement|rooftop|penthouse/i.test(trimmed)
+    ? trimmed
+    : `Floor ${trimmed}`;
 }
 
 export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
@@ -90,6 +127,8 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
     inventoryLoadError,
     activeReferral,
     myReferralToken,
+    activeAccount,
+    isAuthenticated,
     isStaffSession,
     portalView,
     canRevealPhones,
@@ -105,7 +144,14 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
     notify,
   } = useTlcStore();
 
-  const isStaff = isStaffSession && portalView === 'admin';
+  // Strictly gated to authenticated, active internal TLC staff in Admin view
+  const isStaff = Boolean(
+    isAuthenticated &&
+      isStaffSession &&
+      portalView === 'admin' &&
+      activeAccount.status === 'Active' &&
+      isInternalStaffRole(activeAccount.role)
+  );
 
   const [fetchedProperty, setFetchedProperty] = useState<PropertyItem | null>(null);
   const [fetchedProject, setFetchedProject] = useState<DirectoryProject | null>(null);
@@ -114,7 +160,17 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   const [notFoundError, setNotFoundError] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
 
-  // Staff Confidential Vault
+  // Hero carousel & fullscreen zoom lightbox state
+  const [heroScope, setHeroScope] = useState<'ALL' | 'UNIT' | 'PROJECT'>('ALL');
+  const [heroIndex, setHeroIndex] = useState(0);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [lightboxZoomed, setLightboxZoomed] = useState(false);
+  const [touchStartX, setTouchStartX] = useState<number | null>(null);
+  const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
+  const lightboxDialogRef = useRef<HTMLDivElement>(null);
+  const lightboxCloseRef = useRef<HTMLButtonElement>(null);
+
+  // Staff Confidential Vault (only loaded & rendered when `isStaff === true`)
   const [vaultDetails, setVaultDetails] = useState<{
     unitNumber: string;
     ownerName: string;
@@ -130,6 +186,11 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
     const slug = (selectedPropertySlug || '').trim();
     setNotFoundError(null);
     setVaultDetails(null);
+    setHeroScope('ALL');
+    setHeroIndex(0);
+    setLightboxOpen(false);
+    setLightboxZoomed(false);
+    setFailedUrls({});
 
     if (!slug) {
       setLoading(false);
@@ -190,7 +251,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
     const local = findPropertyInListBySlugOrCode(properties, selectedPropertySlug);
     return isStaff ? local ?? null : null;
   }, [fetchedProperty, selectedPropertySlug, properties, isStaff]);
-  useTraffic(property ? "property-detail" : "",isStaffSession,property?.id);
+  useTraffic(property ? 'property-detail' : '', isStaffSession, property?.id);
 
   // Upgrade legacy /properties/:code or short /property/:code URL in browser bar to full descriptive SEO URL & sync client SEO metadata
   useEffect(() => {
@@ -223,8 +284,11 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
     const cleanProj = scrubSeoText(property.projectName);
     const cleanType = scrubSeoText(property.propertyType || property.tab) || 'Commercial Space';
     const cleanLoc = scrubSeoText(property.location) || 'Pune';
-    const isPreLeased = property.tab === 'Pre - Leased' || /pre[\s-]*leased/i.test(property.transactionType || '');
-    const txHeading = isPreLeased ? `Pre-Leased ${cleanType}` : `${cleanType} for ${isLeaseTx ? 'Lease' : 'Sale'}`;
+    const isPreLeased =
+      property.tab === 'Pre - Leased' || /pre[\s-]*leased/i.test(property.transactionType || '');
+    const txHeading = isPreLeased
+      ? `Pre-Leased ${cleanType}`
+      : `${cleanType} for ${isLeaseTx ? 'Lease' : 'Sale'}`;
     const pageTitle = `${cleanProj ? `${cleanProj} — ${txHeading}` : txHeading} in ${cleanLoc}, Pune (${property.propertyCode}) | The Leasing Company`;
     const areaText =
       property.builtUpAreaSqFt != null && property.builtUpAreaSqFt > 0
@@ -232,7 +296,14 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
         : property.carpetAreaSqFt > 0
           ? `${formatNumber(property.carpetAreaSqFt)} sq.ft Carpet`
           : '';
-    const pageDesc = [cleanProj, txHeading, `${cleanLoc}, Pune`, areaText, scrubSeoText(property.furnishing), priceText]
+    const pageDesc = [
+      cleanProj,
+      txHeading,
+      `${cleanLoc}, Pune`,
+      areaText,
+      scrubSeoText(property.furnishing),
+      priceText,
+    ]
       .filter(Boolean)
       .join(' · ');
 
@@ -262,11 +333,21 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
         else if (prevCanonicalHref) canonicalLink.href = prevCanonicalHref;
       }
     };
-  }, [property?.id, property?.propertyCode, property?.projectName, property?.location, property?.propertyType, property?.tab]);
+  }, [
+    property?.id,
+    property?.propertyCode,
+    property?.projectName,
+    property?.location,
+    property?.propertyType,
+    property?.tab,
+  ]);
 
   useEffect(() => {
     let active = true;
-    if (!property?.id || !isStaff) return;
+    if (!property?.id || !isStaff) {
+      setVaultDetails(null);
+      return;
+    }
     void fetchConfidentialVault(property.id).then((res) => {
       if (active && res.ok && res.vault) {
         setVaultDetails({
@@ -305,6 +386,115 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
     if (!property) return fetchedProject;
     return fetchedProject || matchProjectForProperty(property, effectiveProjects);
   }, [property, fetchedProject, effectiveProjects]);
+
+  const resolvedMedia = useMemo(() => {
+    if (!property) return null;
+    return resolvePropertyMedia(property, effectiveCentralMedia, effectiveProjects, isStaff);
+  }, [property, effectiveCentralMedia, effectiveProjects, isStaff]);
+
+  const allHeroSlides: HeroMediaSlide[] = useMemo(() => {
+    if (!resolvedMedia) return [];
+    const unitSlides: HeroMediaSlide[] = resolvedMedia.actualUnitPhotos.map((item) => ({
+      id: item.id,
+      url: item.url,
+      category: normalizeMediaDisplayCategory({
+        category: item.category,
+        scope: 'UNIT',
+        caption: item.caption,
+        url: item.url,
+        id: item.id,
+      }),
+      caption: item.caption,
+      groupKey: 'UNIT',
+      isInherited: false,
+      provenanceShortLabel: 'Unit Photo',
+      towerName: item.towerName,
+    }));
+    const buildingSlides: HeroMediaSlide[] = resolvedMedia.projectBuildingPhotos.map((item) => ({
+      id: item.id,
+      url: item.url,
+      category: normalizeMediaDisplayCategory({
+        category: item.category,
+        scope: item.scope || 'PROJECT',
+        caption: item.caption,
+        url: item.url,
+        id: item.id,
+        isProjectCover: item.isProjectCover,
+      }),
+      caption: item.caption,
+      groupKey: 'PROJECT',
+      isInherited: true,
+      provenanceShortLabel:
+        item.inheritedBadgeText === "Artist's impression" ? "Artist's Impression" : 'Building Photo',
+      towerName: item.towerName,
+    }));
+    return [...unitSlides, ...buildingSlides];
+  }, [resolvedMedia]);
+
+  const heroSlides = useMemo(() => {
+    if (heroScope === 'ALL') return allHeroSlides;
+    const scoped = allHeroSlides.filter((s) => s.groupKey === heroScope);
+    return scoped.length > 0 ? scoped : allHeroSlides;
+  }, [allHeroSlides, heroScope]);
+
+  const safeHeroIndex =
+    heroSlides.length > 0 ? Math.min(heroIndex, heroSlides.length - 1) : 0;
+  const activeHeroSlide = heroSlides[safeHeroIndex] ?? null;
+
+  useEffect(() => {
+    setLightboxZoomed(false);
+  }, [activeHeroSlide?.id]);
+
+  useEffect(() => {
+    if (!lightboxOpen) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    lightboxCloseRef.current?.focus();
+
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setLightboxOpen(false);
+        setLightboxZoomed(false);
+      } else if (e.key === 'ArrowLeft' && heroSlides.length > 1) {
+        e.preventDefault();
+        setHeroIndex((i) => (i - 1 + heroSlides.length) % heroSlides.length);
+      } else if (e.key === 'ArrowRight' && heroSlides.length > 1) {
+        e.preventDefault();
+        setHeroIndex((i) => (i + 1) % heroSlides.length);
+      } else if (e.key === 'Tab' && lightboxDialogRef.current) {
+        const controls = Array.from(
+          lightboxDialogRef.current.querySelectorAll<HTMLButtonElement>('button:not([disabled])')
+        );
+        if (!controls.length) return;
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (
+          e.shiftKey &&
+          (document.activeElement === first ||
+            !lightboxDialogRef.current.contains(document.activeElement))
+        ) {
+          e.preventDefault();
+          last.focus();
+        } else if (
+          !e.shiftKey &&
+          (document.activeElement === last ||
+            !lightboxDialogRef.current.contains(document.activeElement))
+        ) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKey, true);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKey, true);
+      previous?.focus();
+    };
+  }, [lightboxOpen, heroSlides.length]);
 
   if (loading && !property) {
     return (
@@ -348,34 +538,30 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
     );
   }
 
-  const computedYield = isPricePrivate(property) ? null :
-    property.rent && property.priceSale
-      ? calculateGrossYield(property.rent, property.priceSale)
-      : property.roiPercent;
-
-  const resolvedMedia = resolvePropertyMedia(
-    property,
-    effectiveCentralMedia,
-    effectiveProjects,
-    isStaff
-  );
-
-  const askingAmount = primaryAmountForProperty(property);
+  const priceIsPrivate = isPricePrivate(property);
+  const askingAmount = !priceIsPrivate ? primaryAmountForProperty(property) : 0;
   const isLease = isRentalTab(property.tab);
-  const builtUpRate = calculateRateForBasis(property, AreaRateBasis.BUILT_UP);
+  const builtUpRate = !priceIsPrivate ? calculateRateForBasis(property, AreaRateBasis.BUILT_UP) : null;
   const hasCarpet = Number.isFinite(property.carpetAreaSqFt) && property.carpetAreaSqFt > 0;
-  const hasBuiltUp = property.builtUpAreaSqFt != null && Number.isFinite(property.builtUpAreaSqFt) && property.builtUpAreaSqFt > 0;
+  const hasBuiltUp =
+    property.builtUpAreaSqFt != null &&
+    Number.isFinite(property.builtUpAreaSqFt) &&
+    property.builtUpAreaSqFt > 0;
 
   const shareRefToken = myReferralToken || activeReferral?.refToken || undefined;
   const canonicalUrl = getCanonicalPropertyUrl(property, shareRefToken);
   const videoWalkthroughUrl = safeHttpsVideoUrl(property.videoUrl);
 
-  const similarProperties = isStaff?[]:selectRelatedPublicProperties(property,properties,inventoryLoadError);
-  const deskLink = `https://wa.me/919766880099?text=${encodeURIComponent(buildWaEnquiryMessage({
-    canonicalUrl,
-    propertyCode: property.propertyCode,
-    projectName: property.projectName || property.propertyType,
-  }))}`;
+  const similarProperties = isStaff
+    ? []
+    : selectRelatedPublicProperties(property, properties, inventoryLoadError);
+  const deskLink = `https://wa.me/919766880099?text=${encodeURIComponent(
+    buildWaEnquiryMessage({
+      canonicalUrl,
+      propertyCode: property.propertyCode,
+      projectName: property.projectName || property.propertyType,
+    })
+  )}`;
   const contactPhoneDigits =
     activeReferral?.contactSharingEnabled && activeReferral.phone
       ? activeReferral.phone.replace(/\D/g, '').slice(-10)
@@ -384,10 +570,12 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
     contactPhoneDigits.length === 10 ? `tel:+91${contactPhoneDigits}` : 'tel:+919766880099';
 
   const mapsQuery = encodeURIComponent(`${property.projectName} ${property.location} Pune`);
-  const safeMap=isStaff?null:publicDetailMap(property,properties,inventoryLoadError);
-  const mapsUrl=isStaff?(property.googleMapsUrl || `https://www.google.com/maps/search/?api=1&query=${mapsQuery}`):safeMap?.url??null;
-  const mapsLabel=isStaff?'Open Micro-Market on Google Maps':safeMap?.label;
+  const safeMap = isStaff ? null : publicDetailMap(property, properties, inventoryLoadError);
+  const mapsUrl = isStaff
+    ? property.googleMapsUrl || `https://www.google.com/maps/search/?api=1&query=${mapsQuery}`
+    : safeMap?.url ?? null;
 
+  // Physical & architectural unit specs only (areas & financial lease/sale terms live once in FinancialYieldBreakdown)
   const specRows: { label: string; value: string }[] = [];
   if (property.propertyType) specRows.push({ label: 'Property Type', value: property.propertyType });
   if (property.transactionType) specRows.push({ label: 'Transaction', value: property.transactionType });
@@ -396,12 +584,6 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   if (property.floor && property.floor !== '-') specRows.push({ label: 'Floor', value: property.floor });
   if (property.possession) specRows.push({ label: 'Possession', value: property.possession });
   if (property.parking) specRows.push({ label: 'Parking', value: property.parking });
-  if (!isPricePrivate(property) && (property.depositText || property.deposit)) {
-    specRows.push({
-      label: 'Security Deposit',
-      value: property.depositText || formatIndianCurrency(property.deposit || 0),
-    });
-  }
   if (property.workstations != null && property.workstations > 0) {
     specRows.push({ label: 'Workstations / Seats', value: `${property.workstations}` });
   }
@@ -428,37 +610,49 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
     specRows.push({ label: 'Frontage', value: `${property.frontageFt} ft` });
   }
   const safeDeveloperName = sanitizePublicDeveloperName(property.developerName);
-  const safeParentDeveloper = parentProject ? sanitizePublicDeveloperName(parentProject.developerName) : null;
+  const safeParentDeveloper = parentProject
+    ? sanitizePublicDeveloperName(parentProject.developerName)
+    : null;
   const safeParentRera = parentProject ? sanitizePublicReraNumber(parentProject.reraNumber) : null;
   if (property.buildingGrade) specRows.push({ label: 'Building Grade', value: property.buildingGrade });
   if (safeDeveloperName) specRows.push({ label: 'Developer', value: safeDeveloperName });
-  if (computedYield != null && computedYield > 0) {
-    specRows.push({ label: 'Gross ROI / Yield', value: `${computedYield.toFixed(2)}% p.a.` });
-  }
-  if (property.lockInMonths != null && property.lockInMonths > 0) {
-    specRows.push({ label: 'Lock-in Period', value: `${property.lockInMonths} Months` });
-  }
-  if (property.leaseTenureMonths != null && property.leaseTenureMonths > 0) {
-    specRows.push({ label: 'Lease Tenure', value: `${property.leaseTenureMonths} Months` });
-  }
-  if (property.escalationText) specRows.push({ label: 'Rent Escalation', value: property.escalationText });
-  if (property.maintenanceText) specRows.push({ label: 'Maintenance', value: property.maintenanceText });
-  if (!isPricePrivate(property) && property.gstApplicable != null) {
-    specRows.push({
-      label: 'GST',
-      value: !property.gstApplicable
-        ? 'Not Applicable'
-        : property.gstIncluded === true
-          ? 'Included in Asking Amount'
-          : property.gstIncluded === false
-            ? 'Extra (Plus GST)'
-            : 'Applicable (Inclusion Not Confirmed)',
-    });
-  }
-  if (property.tenantName) specRows.push({ label: 'Sitting Tenant', value: property.tenantName });
 
-  const isShortlisted = property ? shortlistIds.includes(property.id) : false;
-  const isCompared = property ? compareIds.includes(property.id) : false;
+  const isShortlisted = shortlistIds.includes(property.id);
+  const isCompared = compareIds.includes(property.id);
+  const canEditUnit = Boolean(
+    onEditProperty &&
+      isAuthenticated &&
+      activeAccount.status === 'Active' &&
+      activeAccount.role !== UserRole.READ_ONLY &&
+      (isStaff ||
+        (canAccessRoute(activeAccount.role, 'upload') &&
+          Boolean(
+            activeAccount.id &&
+              property.submittedById &&
+              property.submittedById === activeAccount.id
+          )))
+  );
+
+  const floorBadge = formatFloorBadge(property.floor);
+  const heroPrimaryAreaLabel = hasBuiltUp
+    ? `${formatNumber(property.builtUpAreaSqFt)} sq.ft Built-up`
+    : hasCarpet
+      ? `${formatNumber(property.carpetAreaSqFt)} sq.ft Carpet`
+      : null;
+
+  const markUrlFailed = (url: string) => {
+    setFailedUrls((prev) => (prev[url] ? prev : { ...prev, [url]: true }));
+  };
+
+  const goPrevSlide = () => {
+    if (heroSlides.length <= 1) return;
+    setHeroIndex((i) => (i - 1 + heroSlides.length) % heroSlides.length);
+  };
+
+  const goNextSlide = () => {
+    if (heroSlides.length <= 1) return;
+    setHeroIndex((i) => (i + 1) % heroSlides.length);
+  };
 
   const handleCopyCanonicalUrl = async () => {
     try {
@@ -471,8 +665,11 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
     }
   };
 
+  const unitPhotoCount = resolvedMedia?.actualUnitPhotos.length ?? 0;
+  const buildingPhotoCount = resolvedMedia?.projectBuildingPhotos.length ?? 0;
+
   return (
-    <div className={`max-w-6xl mx-auto space-y-3 sm:space-y-5${!isStaff ? ' pb-24 lg:pb-0' : ''}`}>
+    <div className={`max-w-6xl mx-auto space-y-3 sm:space-y-4${!isStaff ? ' pb-24 lg:pb-0' : ''}`}>
       {/* Branded Print / PDF Brochure Masthead (Q023) */}
       <div className="hidden print:flex items-center justify-between border-b-2 border-[#E96932] pb-3 mb-2 text-xs">
         <div>
@@ -484,91 +681,351 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
           <div className="text-[11px] text-[#525A5F] break-all">{canonicalUrl}</div>
         </div>
       </div>
-      {/* Top Navigation & Share Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 print:hidden">
-        <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5 text-xs sm:w-auto sm:gap-2">
-          <button
-            type="button"
-            onClick={() => setRoute('explore')}
-            className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to Inventory</span>
-          </button>
 
-          {parentProject && (
+      {/* 1. Photo-First Top Hero Card */}
+      <section
+        aria-label="Property photo hero"
+        className="rounded-2xl overflow-hidden border border-[#DFDBD2] dark:border-[#2A3238] bg-[#121619] shadow-[0_14px_34px_-12px_rgba(18,22,25,0.32)] print:border-[#DCD8D0]"
+      >
+        <div
+          onTouchStart={(e) => setTouchStartX(e.touches[0]?.clientX ?? null)}
+          onTouchCancel={() => setTouchStartX(null)}
+          onTouchEnd={(e) => {
+            if (touchStartX == null || heroSlides.length <= 1) {
+              setTouchStartX(null);
+              return;
+            }
+            const endX = e.changedTouches[0]?.clientX ?? touchStartX;
+            const delta = endX - touchStartX;
+            if (delta > 36) goPrevSlide();
+            else if (delta < -36) goNextSlide();
+            setTouchStartX(null);
+          }}
+          className="relative w-full min-h-[380px] sm:min-h-[440px] lg:min-h-[480px] aspect-[4/5] sm:aspect-[16/10] lg:aspect-[16/9] select-none touch-pan-y overflow-hidden bg-gradient-to-br from-[#1E252B] via-[#151A1F] to-[#0E1216]"
+        >
+          {activeHeroSlide && !failedUrls[activeHeroSlide.url] ? (
+            <SlidingPhoto
+              key={activeHeroSlide.url}
+              src={activeHeroSlide.url}
+              alt={
+                activeHeroSlide.caption ||
+                `${property.projectName || property.propertyType} — ${activeHeroSlide.category}`
+              }
+              referrerPolicy="no-referrer"
+              decoding="async"
+              onError={() => markUrlFailed(activeHeroSlide.url)}
+              onClick={() => setLightboxOpen(true)}
+              className="w-full h-full object-cover cursor-zoom-in motion-safe:transition-transform motion-safe:duration-300"
+            />
+          ) : (
+            <div className="w-full h-full flex flex-col items-center justify-center px-6 pb-28 pt-16 text-center text-white/75 bg-gradient-to-br from-[#232B32] via-[#171D22] to-[#0F1317]">
+              <div className="w-12 h-12 rounded-2xl bg-white/8 border border-white/15 flex items-center justify-center mb-2.5">
+                <Camera className="w-5 h-5 text-[#F48A5D]" aria-hidden="true" />
+              </div>
+              <div className="text-xs font-semibold text-white/90">Photos on Request</div>
+              <div className="text-[11px] text-white/60 max-w-xs mt-0.5">
+                Verified interior photography is shared directly during a guided TLC inspection.
+              </div>
+            </div>
+          )}
+
+          {/* Subtle top & bottom gradient scrims for high-contrast legibility */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/75 via-black/30 to-transparent"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-68 sm:h-64 bg-gradient-to-t from-[#0A0D10]/95 via-[#0A0D10]/72 to-transparent"
+          />
+
+          {/* Floating Top Actions: Back | Edit (role/owner-gated) | Shortlist | Zoom */}
+          <div className="absolute top-3 inset-x-3 sm:top-4 sm:inset-x-4 z-20 flex items-center justify-between gap-2 print:hidden">
             <button
               type="button"
-              onClick={() => openProjectPage(parentProject)}
-              className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] font-medium hover:border-[#E96932]"
+              onClick={() => setRoute('explore')}
+              className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-md border border-white/18 text-white text-xs font-semibold shadow-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
             >
-              <Building2 className="w-3.5 h-3.5 text-[#E96932]" />
-              <span className="sm:hidden">Project page</span><span className="hidden sm:inline">{parentProject.officialName} Project Page</span>
+              <ArrowLeft className="w-4 h-4 shrink-0" />
+              <span>Back</span>
             </button>
+
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              {canEditUnit && onEditProperty && (
+                <button
+                  type="button"
+                  onClick={() => onEditProperty(property)}
+                  aria-label="Edit unit listing"
+                  className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-md border border-white/18 text-white text-xs font-semibold shadow-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
+                >
+                  <Edit3 className="w-3.5 h-3.5 text-[#F48A5D] shrink-0" />
+                  <span>Edit</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                aria-pressed={isShortlisted}
+                aria-label={isShortlisted ? 'Remove from shortlist' : 'Add to shortlist'}
+                onClick={() => toggleShortlist(property.id)}
+                className={`inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-full backdrop-blur-md border text-xs font-semibold shadow-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932] ${
+                  isShortlisted
+                    ? 'bg-[#E96932] border-[#E96932] text-[#121619]'
+                    : 'bg-black/55 hover:bg-black/75 border-white/18 text-white'
+                }`}
+              >
+                <Bookmark
+                  className="w-3.5 h-3.5 shrink-0"
+                  fill={isShortlisted ? 'currentColor' : 'none'}
+                />
+                <span>{isShortlisted ? 'Saved' : 'Shortlist'}</span>
+              </button>
+
+              {activeHeroSlide && !failedUrls[activeHeroSlide.url] && (
+                <button
+                  type="button"
+                  onClick={() => setLightboxOpen(true)}
+                  aria-label="Zoom and inspect full photograph"
+                  className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-md border border-white/18 text-white shadow-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
+                >
+                  <ZoomIn className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Prev / Next Carousel Arrows (Tablet/Desktop + Accessible Tap Controls) */}
+          {heroSlides.length > 1 && (
+            <>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  goPrevSlide();
+                }}
+                aria-label="Previous photograph"
+                className="hidden sm:flex absolute left-3 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-black/55 hover:bg-black/80 border border-white/15 text-white items-center justify-center transition-colors print:hidden focus-visible:outline-2 focus-visible:outline-[#E96932]"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  goNextSlide();
+                }}
+                aria-label="Next photograph"
+                className="hidden sm:flex absolute right-3 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-black/55 hover:bg-black/80 border border-white/15 text-white items-center justify-center transition-colors print:hidden focus-visible:outline-2 focus-visible:outline-[#E96932]"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </>
           )}
+
+          {/* Lower Hero Overlay: Category + Counter + Availability + Headline + Micro-Market/Floor + Primary Price/Rent */}
+          <div className="absolute inset-x-0 bottom-0 z-20 p-3.5 sm:p-5 space-y-2">
+            {/* Category Pill + Availability + Photo Counter */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                <span
+                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold backdrop-blur-xs border ${
+                    property.availabilityStatus === AvailabilityStatus.AVAILABLE
+                      ? 'bg-[#15803D]/90 border-[#22C55E]/40 text-white'
+                      : 'bg-white/15 border-white/20 text-white'
+                  }`}
+                >
+                  <span>{property.availabilityStatus}</span>
+                </span>
+
+                {activeHeroSlide && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-black/60 backdrop-blur-xs border border-white/15 text-white/95 text-[11px] font-medium truncate max-w-[220px] sm:max-w-none">
+                    <span className="text-[#F48A5D] font-semibold">
+                      {activeHeroSlide.provenanceShortLabel}
+                    </span>
+                    <span aria-hidden="true" className="text-white/45">
+                      ·
+                    </span>
+                    <span className="truncate">{activeHeroSlide.category}</span>
+                  </span>
+                )}
+
+                {property.verificationStatus === VerificationStatus.VERIFIED && (
+                  <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-black/60 backdrop-blur-xs border border-white/15 text-[#86EFAC] text-[11px] font-semibold">
+                    <CheckCircle2 className="w-3 h-3" />
+                    <span>TLC Verified</span>
+                  </span>
+                )}
+              </div>
+
+              {heroSlides.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setLightboxOpen(true)}
+                  aria-label={`Photo ${safeHeroIndex + 1} of ${heroSlides.length}. Tap to zoom`}
+                  className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-xs border border-white/18 text-white text-[11px] font-mono-num font-semibold print:hidden focus-visible:outline-2 focus-visible:outline-[#E96932]"
+                >
+                  <span>
+                    {safeHeroIndex + 1} / {heroSlides.length}
+                  </span>
+                </button>
+              )}
+            </div>
+
+            {/* Headline Title & Micro-Market / Floor */}
+            <div>
+              <h1 className="text-xl sm:text-3xl font-bold tracking-tight text-white leading-tight break-words drop-shadow-xs">
+                {property.projectName || property.propertyType}
+              </h1>
+              <p className="mt-1 text-xs text-white/85 flex flex-wrap items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5 text-[#F48A5D] shrink-0" />
+                <span>
+                  {property.location}, Pune
+                  {property.towerName ? ` · ${property.towerName}` : ''}
+                  {floorBadge ? ` · ${floorBadge}` : ''}
+                  {` · ${property.propertyType || property.tab}`}
+                  {` · ${property.propertyCode}`}
+                </span>
+              </p>
+            </div>
+
+            {/* Primary Price / Rent Overlay Bar */}
+            <div className="pt-2 border-t border-white/15 flex flex-wrap items-end justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[10px] sm:text-[11px] uppercase tracking-wider font-semibold text-white/65">
+                  {isLease ? 'Monthly Asking Rent' : 'Asking Sale Price'}
+                </div>
+                <div className="mt-0.5 text-2xl sm:text-3xl font-extrabold tracking-tight font-mono-num text-white leading-none">
+                  {askingAmount > 0 ? formatIndianCurrency(askingAmount, isLease) : 'Price on Request'}
+                </div>
+              </div>
+
+              <div className="text-right">
+                {builtUpRate != null && Number.isFinite(builtUpRate) && builtUpRate > 0 && (
+                  <div className="text-xs sm:text-sm font-bold font-mono-num text-[#FDBA9B]">
+                    {formatRateValue(builtUpRate)}/sq.ft{isLease ? '/mo' : ''}
+                  </div>
+                )}
+                {heroPrimaryAreaLabel && (
+                  <div className="text-[11px] text-white/75 font-medium">{heroPrimaryAreaLabel}</div>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
 
-        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
-          <button
-            type="button"
-            aria-pressed={isShortlisted}
-            onClick={() => toggleShortlist(property.id)}
-            className={`inline-flex min-h-11 items-center justify-center gap-1.5 px-3 rounded-lg border text-xs font-medium ${
-              isShortlisted
-                ? 'border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] text-[#B84514] dark:text-[#F48A5D]'
-                : 'border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]'
-            }`}
-          >
-            <Bookmark className="w-3.5 h-3.5" fill={isShortlisted ? 'currentColor' : 'none'} />
-            <span>{isShortlisted ? 'Shortlisted' : 'Shortlist'}</span>
-          </button>
-          <button
-            type="button"
-            aria-pressed={isCompared}
-            onClick={() => toggleCompare(property.id)}
-            className={`inline-flex min-h-11 items-center justify-center gap-1.5 px-3 rounded-lg border text-xs font-medium ${
-              isCompared
-                ? 'border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] text-[#B84514] dark:text-[#F48A5D]'
-                : 'border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]'
-            }`}
-          >
-            <GitCompare className="w-3.5 h-3.5" />
-            <span>{isCompared ? 'In Compare' : 'Compare'}</span>
-          </button>
-          {!isStaff && compareIds.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setRoute('compare')}
-              className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3 rounded-lg border border-[#E96932]/50 bg-[#FFF8F5] dark:bg-[#2B201B] text-xs font-semibold text-[#B84514] dark:text-[#F48A5D] hover:border-[#E96932]"
-            >
-              <span>Compare ({compareIds.length})</span>
-            </button>
+        {/* Compact Thumbnail & Scope Strip (only when multiple photos exist) */}
+        {allHeroSlides.length > 1 && (
+          <div className="px-3 py-2 bg-[#161C21] border-t border-white/10 flex items-center justify-between gap-2 overflow-x-auto print:hidden">
+            {unitPhotoCount > 0 && buildingPhotoCount > 0 && (
+              <div className="inline-flex items-center gap-1 shrink-0 pr-2 border-r border-white/10">
+                {(
+                  [
+                    { key: 'ALL', label: `All (${allHeroSlides.length})` },
+                    { key: 'UNIT', label: `Unit (${unitPhotoCount})` },
+                    { key: 'PROJECT', label: `Building (${buildingPhotoCount})` },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    aria-pressed={heroScope === tab.key}
+                    onClick={() => {
+                      setHeroScope(tab.key);
+                      setHeroIndex(0);
+                    }}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                      heroScope === tab.key
+                        ? 'bg-[#E96932] text-[#121619]'
+                        : 'bg-white/8 text-white/75 hover:text-white'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-center gap-1.5 overflow-x-auto">
+              {heroSlides.map((slide, idx) => (
+                <button
+                  key={slide.id}
+                  type="button"
+                  aria-label={`View photo ${idx + 1}: ${slide.category}`}
+                  aria-pressed={idx === safeHeroIndex}
+                  onClick={() => setHeroIndex(idx)}
+                  className={`relative h-11 w-16 rounded-lg overflow-hidden border-2 shrink-0 transition-all bg-[#0F1317] ${
+                    idx === safeHeroIndex
+                      ? 'border-[#E96932] opacity-100'
+                      : 'border-transparent opacity-65 hover:opacity-100'
+                  }`}
+                >
+                  {!failedUrls[slide.url] ? (
+                    <img
+                      src={slide.url}
+                      alt={slide.caption || slide.category}
+                      referrerPolicy="no-referrer"
+                      loading="lazy"
+                      decoding="async"
+                      onError={() => markUrlFailed(slide.url)}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-[9px] text-white/50">
+                      N/A
+                    </div>
+                  )}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* 2. Single Compact Action Row: WhatsApp | Site Visit | Brochure | Copy Link */}
+      <div
+        aria-label="Quick property actions"
+        className="grid grid-cols-4 gap-1.5 sm:gap-2.5 print:hidden"
+      >
+        <a
+          href={deskLink}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="min-h-11 rounded-xl bg-[#157A3D] hover:bg-[#116631] text-white px-2 py-2 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold shadow-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
+        >
+          <WhatsAppIcon className="w-4 h-4 shrink-0" />
+          <span className="truncate">WhatsApp</span>
+        </a>
+
+        <a
+          href="#tlc-property-enquiry"
+          className="min-h-11 rounded-xl bg-[#E96932] hover:bg-[#D85A24] text-[#121619] px-2 py-2 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold shadow-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
+        >
+          <Calendar className="w-4 h-4 shrink-0" />
+          <span className="truncate">Site Visit</span>
+        </a>
+
+        <button
+          type="button"
+          onClick={() => window.print()}
+          aria-label="Print / Brochure"
+          className="min-h-11 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] px-2 py-2 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
+        >
+          <Printer className="w-4 h-4 text-[#E96932] shrink-0" />
+          <span className="truncate">Brochure</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handleCopyCanonicalUrl}
+          className="min-h-11 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] px-2 py-2 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
+        >
+          {copiedLink ? (
+            <Check className="w-4 h-4 text-[#16A34A] shrink-0" />
+          ) : (
+            <Copy className="w-4 h-4 text-[#646D72] dark:text-[#9AA3A8] shrink-0" />
           )}
-          <button
-            type="button"
-            onClick={handleCopyCanonicalUrl}
-            className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
-          >
-            {copiedLink ? <Check className="w-3.5 h-3.5 text-[#16A34A]" /> : <Copy className="w-3.5 h-3.5" />}
-            <span>{copiedLink ? 'Link Copied' : 'Copy link'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            <span>Print / Brochure</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onShareWhatsApp(property)}
-            className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3.5 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white text-xs font-semibold"
-          >
-            <WhatsAppIcon className="w-3.5 h-3.5" />
-            <span>Share on WhatsApp</span>
-          </button>
-        </div>
+          <span className="truncate">{copiedLink ? 'Copied' : 'Copy Link'}</span>
+        </button>
       </div>
 
       {/* Server-Verified Partner Branding Banner */}
@@ -608,169 +1065,9 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
         </div>
       )}
 
-      {/* Editorial 2-Column Layout */}
+      {/* Editorial 2-Column Body */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-5 items-start">
-        <div className="min-w-0 lg:col-span-8 space-y-3 sm:space-y-5">
-          {/* Property Architectural Masthead */}
-          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 space-y-2.5 sm:space-y-3">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                  <span className="font-mono-num font-bold text-[#202629] dark:text-[#F5F5F2]">
-                    {property.propertyCode}
-                  </span>
-                  <span className="text-[#C8C2B8]">·</span>
-                  <span className="text-[#646D72] dark:text-[#9AA3A8]">{property.portfolio}</span>
-                  <span className="text-[#C8C2B8]">·</span>
-                  <span className="text-[#646D72] dark:text-[#9AA3A8]">
-                    {property.propertyType || property.tab}
-                  </span>
-                  <span className="text-[#C8C2B8]">·</span>
-                  <span
-                    className={`inline-flex items-center gap-1 font-semibold ${
-                      property.verificationStatus === VerificationStatus.VERIFIED
-                        ? 'text-[#15803D] dark:text-[#4ADE80]'
-                        : 'text-[#B45309] dark:text-[#FBBF24]'
-                    }`}
-                  >
-                    {property.verificationStatus === VerificationStatus.VERIFIED ? (
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                    ) : (
-                      <ShieldAlert className="w-3.5 h-3.5" />
-                    )}
-                    <span>
-                      {property.verificationStatus === VerificationStatus.VERIFIED
-                        ? 'TLC Verified'
-                        : 'Availability subject to confirmation'}
-                    </span>
-                  </span>
-                </div>
-
-                <h1 className="mt-1.5 text-2xl leading-tight sm:text-3xl font-bold tracking-tight break-words text-[#202629] dark:text-[#F5F5F2]">
-                  {property.projectName || property.propertyType}
-                </h1>
-
-                <p className="mt-1 text-xs text-[#646D72] dark:text-[#9AA3A8] flex flex-wrap items-center gap-1.5">
-                  <MapPin className="w-3.5 h-3.5 text-[#E96932] shrink-0" />
-                  <span>
-                    {property.location}, Pune
-                    {property.towerName ? ` · ${property.towerName}` : ''}
-                    {isStaff && (vaultDetails?.unitNumber || property.unitNumber)
-                      ? ` · Unit ${vaultDetails?.unitNumber || property.unitNumber}`
-                      : ''}
-                    {property.floor && property.floor !== '-' ? ` · ${property.floor} Floor` : ''}
-                  </span>
-                </p>
-
-                {isStaff && (vaultDetails?.ownerPhone || property.ownerPhone) && (
-                  <div className="mt-3 rounded-xl border border-[#E96932]/40 bg-[#FFF8F5] dark:bg-[#241B17] p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="min-w-0">
-                      <div className="font-semibold text-[#202629] dark:text-[#F5F5F2] truncate">
-                        Source CP: {vaultDetails?.ownerName || property.ownerName || 'Unlisted'}
-                      </div>
-                      <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] font-mono-num">
-                        {vaultDetails?.ownerPhone || property.ownerPhone}
-                        {property.lastUpdated
-                          ? ` · Last Posted: ${formatRelativeLastPosted(property.lastUpdated)}`
-                          : ''}
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                      <a
-                        href={`tel:${(vaultDetails?.ownerPhone || property.ownerPhone).replace(/[^+\d]/g, '')}`}
-                        className="min-h-10 inline-flex items-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] font-semibold text-[#202629] dark:text-[#F5F5F2]"
-                      >
-                        <Phone className="w-3.5 h-3.5 text-[#E96932]" />
-                        <span>Call CP</span>
-                      </a>
-                      <a
-                        href={buildSourceCpConfirmUrl({
-                          phone: vaultDetails?.ownerPhone || property.ownerPhone,
-                          propertyCode: property.propertyCode,
-                          projectName: property.projectName,
-                          canonicalUrl: getCanonicalPropertyUrl(property),
-                        })}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="min-h-10 inline-flex items-center gap-1.5 px-3 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white font-semibold"
-                      >
-                        <WhatsAppIcon className="w-3.5 h-3.5" />
-                        <span>WhatsApp CP to Confirm Availability</span>
-                      </a>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2">
-                <span className="px-2.5 py-1 rounded-md bg-[#F4F2EE] dark:bg-[#20272C] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2]">
-                  {property.availabilityStatus}
-                </span>
-                {isStaff && onEditProperty && (
-                  <button
-                    type="button"
-                    onClick={() => onEditProperty(property)}
-                    className="px-3 py-1 rounded-md border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
-                  >
-                    Edit Unit
-                  </button>
-                )}
-              </div>
-            </div>
-            {/* Key decision information, sourced from the same listing as the full financial breakdown. */}
-            <div className="rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FFF5EF] dark:bg-[#28201C] p-3 sm:p-4">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-xs font-medium text-[#646D72] dark:text-[#9AA3A8]">{isLease ? 'Monthly asking rent' : 'Asking sale price'}</div>
-                  <div className="mt-1 text-[clamp(1.5rem,7vw,1.875rem)] sm:text-4xl font-bold tracking-tight font-mono-num text-[#202629] dark:text-[#F5F5F2] break-words">{askingAmount > 0 ? formatIndianCurrency(askingAmount, isLease) : 'Price on Request'}</div>
-                </div>
-                {builtUpRate != null && Number.isFinite(builtUpRate) && builtUpRate > 0 && <div className="text-xs font-semibold text-[#525A5F] dark:text-[#B4BDC2]">{formatRateValue(builtUpRate)}/sq.ft{isLease ? '/month' : ''} <span className="block font-normal">Built-up basis</span></div>}
-              </div>
-              <dl className="mt-3 grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-3 border-t border-[#E6E3DD] dark:border-[#2F373D] pt-3">
-                <div className="min-w-0"><dt className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Carpet area</dt><dd className="mt-1 text-sm font-semibold">{hasCarpet ? `${formatNumber(property.carpetAreaSqFt)} sq.ft` : 'Not provided'}</dd></div>
-                <div className="min-w-0"><dt className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Built-up area</dt><dd className="mt-1 text-sm font-semibold">{hasBuiltUp ? `${formatNumber(property.builtUpAreaSqFt)} sq.ft` : 'Not provided'}</dd></div>
-                <div className="min-w-0 col-span-2 sm:col-span-1"><dt className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Furnishing / Fit-out</dt><dd className="mt-1 text-sm font-semibold break-words">{property.furnishing || 'Not provided'}</dd></div>
-              </dl>
-            </div>
-          </section>
-
-          {!isStaff && (
-            <div aria-label="Property contact actions" className="grid grid-cols-3 gap-1.5 lg:hidden">
-              <a
-                href={callHref}
-                className="flex items-center justify-center gap-1 rounded-lg min-h-12 px-2 border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-[#202629] dark:text-[#F5F5F2] font-semibold text-xs sm:text-sm"
-              >
-                <Phone className="w-3.5 h-3.5 text-[#E96932] shrink-0" />
-                <span>Call</span>
-              </a>
-              <a
-                href={deskLink}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center justify-center gap-1 rounded-lg min-h-12 px-2 bg-[#166534] text-white font-semibold text-xs sm:text-sm"
-              >
-                <WhatsAppIcon className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">WhatsApp</span>
-              </a>
-              <a
-                href="#tlc-property-enquiry"
-                className="flex items-center justify-center rounded-lg min-h-12 px-2 bg-[#E96932] text-[#121619] font-semibold text-xs sm:text-sm text-center"
-              >
-                Site visit
-              </a>
-            </div>
-          )}
-          {/* Interactive Multi-Photo Gallery + Fullscreen Lightbox */}
-          <ArchitecturalMediaShowcase
-            mode="property"
-            title={property.projectName || property.propertyType}
-            subtitle={`${property.location}, Pune`}
-            propertyCode={property.propertyCode}
-            actualUnitPhotos={resolvedMedia.actualUnitPhotos}
-            projectBuildingPhotos={resolvedMedia.projectBuildingPhotos}
-            aspectClassName="aspect-[4/3] sm:aspect-[16/9]"
-          />
-
+        <div className="min-w-0 lg:col-span-8 space-y-3 sm:space-y-4">
           {videoWalkthroughUrl && (
             <section
               aria-label="Property video walkthrough"
@@ -801,50 +1098,86 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
             </section>
           )}
 
-          {/* Interactive Pricing, Rate Per Sq.Ft. & Yield Breakdown */}
+          {/* Single Authoritative Area, Pricing, Rate Per Sq.Ft. & Commercial Terms Breakdown */}
           <FinancialYieldBreakdown
             property={property}
-            initialAreaBasis={property.portfolio === 'Commercial' ? AreaRateBasis.BUILT_UP : filter.areaBasis}
+            initialAreaBasis={
+              property.portfolio === 'Commercial' ? AreaRateBasis.BUILT_UP : filter.areaBasis
+            }
             isStaff={isStaff}
           />
 
-          {/* Verified Specifications Grid */}
-          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 space-y-3.5">
-            <h2 className="text-base sm:text-sm font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">
-              {property.verificationStatus === VerificationStatus.VERIFIED ? 'Verified Specifications & Commercial Terms' : 'Advertised Specifications & Commercial Terms'}
-            </h2>
-            <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-2 sm:gap-x-3 gap-y-0">
+          {/* Verified Unit Specifications Grid (Deduplicated: physical & building specs only, no duplicate Google Maps link) */}
+          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base sm:text-sm font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">
+                {property.verificationStatus === VerificationStatus.VERIFIED
+                  ? 'Verified Unit Specifications'
+                  : 'Advertised Unit Specifications'}
+              </h2>
+
+              <div className="flex items-center gap-1.5 print:hidden">
+                <button
+                  type="button"
+                  aria-pressed={isCompared}
+                  onClick={() => toggleCompare(property.id)}
+                  className={`inline-flex min-h-9 items-center gap-1 px-2.5 rounded-lg border text-xs font-medium transition-colors ${
+                    isCompared
+                      ? 'border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] text-[#B84514] dark:text-[#F48A5D]'
+                      : 'border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-[#525A5F] dark:text-[#B4BDC2] hover:bg-[#F4F2EE]'
+                  }`}
+                >
+                  <GitCompare className="w-3.5 h-3.5" />
+                  <span>{isCompared ? 'In Compare' : 'Compare'}</span>
+                </button>
+                {!isStaff && compareIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setRoute('compare')}
+                    className="inline-flex min-h-9 items-center px-2.5 rounded-lg border border-[#E96932]/50 bg-[#FFF8F5] dark:bg-[#2B201B] text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]"
+                  >
+                    <span>Compare ({compareIds.length})</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-2.5 sm:gap-x-4 gap-y-0">
               {specRows.map((row) => (
-                <div key={row.label} className="min-w-0 py-2.5 border-b border-[#ECE9E3] dark:border-[#252C32]">
+                <div
+                  key={row.label}
+                  className="min-w-0 py-2.5 border-b border-[#ECE9E3] dark:border-[#252C32]"
+                >
                   <dt className="text-xs text-[#646D72] dark:text-[#9AA3A8]">{row.label}</dt>
-                  <dd className="mt-1 text-sm font-semibold break-words text-[#202629] dark:text-[#F5F5F2]">{row.value}</dd>
+                  <dd className="mt-0.5 text-sm font-semibold break-words text-[#202629] dark:text-[#F5F5F2]">
+                    {row.value}
+                  </dd>
                 </div>
               ))}
             </dl>
-            {!specRows.length && <p className="text-sm text-[#646D72] dark:text-[#9AA3A8]">Additional specifications are available on request.</p>}
+            {!specRows.length && (
+              <p className="text-sm text-[#646D72] dark:text-[#9AA3A8]">
+                Additional specifications are available on request.
+              </p>
+            )}
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#ECE9E3] dark:border-[#252C32] text-xs">
-              <div className="flex items-center gap-1.5 text-[#646D72] dark:text-[#9AA3A8]">
-                <ShieldCheck className="w-3.5 h-3.5 text-[#16A34A]" />
-                <span>
-                  {property.verificationStatus === VerificationStatus.VERIFIED ? 'Verified via The Leasing Company' : 'Advertised details and availability subject to confirmation'} (Owner contacts &amp; unit door numbers masked publicly)
-                </span>
-              </div>
-              {mapsUrl&&<a
-                href={mapsUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-11 items-center gap-1 font-semibold text-[#B84514] dark:text-[#F48A5D] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932] rounded"
-              >
-                <span>{mapsLabel}</span>
-                <ExternalLink className="w-3 h-3" />
-              </a>}
+            <div className="flex items-center gap-1.5 pt-2 text-xs text-[#646D72] dark:text-[#9AA3A8]">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
+              <span>
+                {property.verificationStatus === VerificationStatus.VERIFIED
+                  ? 'Verified via The Leasing Company'
+                  : 'Advertised details and availability subject to confirmation'}{' '}
+                (Owner contacts &amp; unit door numbers masked publicly)
+              </span>
             </div>
           </section>
 
-          {/* Location & Approximate Micro-Market Context (Privacy-Safe) */}
+          {/* Single Deduplicated Location & Approximate Micro-Market Context (Privacy-Safe) */}
           {mapsUrl && (
-            <section aria-label="Location and micro-market context" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 space-y-2.5">
+            <section
+              aria-label="Location and micro-market context"
+              className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 space-y-2.5"
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-bold flex items-center gap-2 text-[#202629] dark:text-[#F5F5F2]">
                   <MapPin className="w-4 h-4 text-[#E96932]" aria-hidden="true" />
@@ -854,7 +1187,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
                   href={mapsUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex min-h-11 items-center gap-1.5 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932] rounded print:hidden"
+                  className="inline-flex min-h-11 items-center gap-1 font-semibold text-xs text-[#B84514] dark:text-[#F48A5D] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932] rounded print:hidden"
                 >
                   <span>Open Approximate Zone</span>
                   <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
@@ -877,16 +1210,22 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
 
           {/* Parent Building Editorial Summary */}
           {parentProject && (
-            <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
-              <div className="space-y-1">
+            <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+              <div className="space-y-1 min-w-0">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-[#737C82] dark:text-[#8E989E]">
                   Parent Project Overview
                 </div>
-                <h3 className="text-base font-bold text-[#202629] dark:text-[#F5F5F2]">
-                  {parentProject.officialName}
+                <h3 className="text-base font-bold text-[#202629] dark:text-[#F5F5F2] flex items-center gap-1.5">
+                  <Building2 className="w-4 h-4 text-[#E96932] shrink-0" />
+                  <span className="truncate">{parentProject.officialName}</span>
                 </h3>
                 <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-                  {[safeParentDeveloper, parentProject.locality, parentProject.constructionStatus, safeParentRera ? `RERA ${safeParentRera}` : '']
+                  {[
+                    safeParentDeveloper,
+                    parentProject.locality,
+                    parentProject.constructionStatus,
+                    safeParentRera ? `RERA ${safeParentRera}` : '',
+                  ]
                     .filter(Boolean)
                     .join(' · ')}
                 </p>
@@ -894,7 +1233,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
               <button
                 type="button"
                 onClick={() => openProjectPage(parentProject)}
-                className="inline-flex min-h-11 items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-semibold shrink-0 hover:opacity-90"
+                className="inline-flex min-h-11 items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-semibold shrink-0 hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
               >
                 <span>Open Project Page</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />
@@ -902,8 +1241,93 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
             </section>
           )}
 
+          {/* Strictly Authenticated Staff/Admin-Only Confidential Vault */}
+          {isStaff && (
+            <section
+              aria-label="TLC Confidential Staff Vault"
+              className="rounded-xl border border-[#E96932]/40 bg-[#FFF8F5] dark:bg-[#1E1917] p-4 sm:p-5 space-y-3 text-xs print:hidden"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold text-[#B84514] dark:text-[#F48A5D]">
+                  TLC Confidential Staff Vault (Admin View Only)
+                </div>
+                {property.lastUpdated && (
+                  <span className="text-[11px] font-mono-num text-[#646D72] dark:text-[#9AA3A8]">
+                    Last Posted: {formatRelativeLastPosted(property.lastUpdated)}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <span className="text-[#646D72]">Exact Unit No:</span>{' '}
+                  <strong className="font-mono-num">
+                    {vaultDetails?.unitNumber || property.unitNumber || '—'}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-[#646D72]">Owner POC:</span>{' '}
+                  <strong>{vaultDetails?.ownerName || property.ownerName || '—'}</strong> (
+                  {maskPhoneNumber(
+                    vaultDetails?.ownerPhone || property.ownerPhone,
+                    canRevealPhones
+                  )}
+                  )
+                </div>
+                <div>
+                  <span className="text-[#646D72]">Source / Broker:</span>{' '}
+                  <strong>
+                    {vaultDetails?.brokerName ||
+                      property.brokerName ||
+                      vaultDetails?.source ||
+                      property.source ||
+                      '—'}
+                  </strong>{' '}
+                  (
+                  {maskPhoneNumber(
+                    vaultDetails?.brokerPhone || property.brokerPhone,
+                    canRevealPhones
+                  )}
+                  )
+                </div>
+              </div>
+
+              {(vaultDetails?.remarks || property.remarks) && (
+                <div className="pt-1 text-[#444D52] dark:text-[#C5CDD2]">
+                  <strong>Internal Remarks:</strong> {vaultDetails?.remarks || property.remarks}
+                </div>
+              )}
+
+              {(vaultDetails?.ownerPhone || property.ownerPhone) && (
+                <div className="pt-2 border-t border-[#E96932]/20 flex flex-wrap items-center gap-2">
+                  <a
+                    href={`tel:${(vaultDetails?.ownerPhone || property.ownerPhone).replace(/[^+\d]/g, '')}`}
+                    className="min-h-10 inline-flex items-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] font-semibold text-[#202629] dark:text-[#F5F5F2]"
+                  >
+                    <Phone className="w-3.5 h-3.5 text-[#E96932]" />
+                    <span>Call CP</span>
+                  </a>
+                  <a
+                    href={buildSourceCpConfirmUrl({
+                      phone: vaultDetails?.ownerPhone || property.ownerPhone,
+                      propertyCode: property.propertyCode,
+                      projectName: property.projectName,
+                      canonicalUrl: getCanonicalPropertyUrl(property),
+                    })}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-10 inline-flex items-center gap-1.5 px-3 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white font-semibold"
+                  >
+                    <WhatsAppIcon className="w-3.5 h-3.5" />
+                    <span>WhatsApp CP to Confirm Availability</span>
+                  </a>
+                </div>
+              )}
+            </section>
+          )}
+
           {!isStaff && (
-            <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden">
+            <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden">
               <div className="space-y-1">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-[#737C82] dark:text-[#8E989E]">
                   Post-Lease &amp; Fit-Out Desk
@@ -934,70 +1358,72 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
               </div>
             </section>
           )}
-
-          {/* Staff Confidential Vault */}
-          {isStaff && (
-            <section className="rounded-xl border border-[#E96932]/40 bg-[#FFF8F5] dark:bg-[#1E1917] p-5 space-y-2 text-xs">
-              <div className="font-bold text-[#B84514] dark:text-[#F48A5D]">
-                TLC Confidential Staff Vault (Admin View Only)
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                <div>
-                  <span className="text-[#646D72]">Exact Unit No:</span>{' '}
-                  <strong className="font-mono-num">
-                    {vaultDetails?.unitNumber || property.unitNumber || '—'}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-[#646D72]">Owner POC:</span>{' '}
-                  <strong>{vaultDetails?.ownerName || property.ownerName || '—'}</strong> (
-                  {maskPhoneNumber(vaultDetails?.ownerPhone || property.ownerPhone, canRevealPhones)})
-                </div>
-                <div>
-                  <span className="text-[#646D72]">Source / Broker:</span>{' '}
-                  <strong>
-                    {vaultDetails?.brokerName ||
-                      property.brokerName ||
-                      vaultDetails?.source ||
-                      property.source ||
-                      '—'}
-                  </strong>{' '}
-                  ({maskPhoneNumber(vaultDetails?.brokerPhone || property.brokerPhone, canRevealPhones)})
-                </div>
-              </div>
-              {(vaultDetails?.remarks || property.remarks) && (
-                <div className="pt-1 text-[#444D52] dark:text-[#C5CDD2]">
-                  <strong>Internal Remarks:</strong> {vaultDetails?.remarks || property.remarks}
-                </div>
-              )}
-            </section>
-          )}
         </div>
 
-        {/* Sticky Right Enquiry & Site-Visit Column */}
-        <div id="tlc-property-enquiry" className="min-w-0 lg:col-span-4 lg:sticky lg:top-20 space-y-3 scroll-mt-24 print:hidden">
+        {/* Right Enquiry & Site-Visit Column (hideMobileStickyBar prevents double-stacked fixed bars above mobile nav; mapsUrl={null} avoids duplicate Google Maps button) */}
+        <div
+          id="tlc-property-enquiry"
+          className="min-w-0 lg:col-span-4 lg:sticky lg:top-20 space-y-3 scroll-mt-24 print:hidden"
+        >
           <StickyEnquiryBookingRail
             mode="property"
             property={property}
             project={parentProject}
             sticky={false}
+            hideMobileStickyBar
             onShareWhatsApp={() => onShareWhatsApp(property)}
-            mapsUrl={mapsUrl}
-            mapsLabel={mapsLabel}
+            mapsUrl={null}
             canonicalUrl={canonicalUrl}
           />
-          <p className="px-2 pb-2 lg:pb-0 text-[11px] text-center text-[#646D72] dark:text-[#9AA3A8]">Availability and visit timing are subject to confirmation.</p>
+          <p className="px-2 pb-2 lg:pb-0 text-[11px] text-center text-[#646D72] dark:text-[#9AA3A8]">
+            Availability and visit timing are subject to confirmation.
+          </p>
         </div>
       </div>
+
+      {!isStaff && similarProperties.length > 0 && (
+        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3 print:hidden">
+          <h2 className="text-base font-bold">Similar properties in {property.location}</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {similarProperties.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => {
+                  openPropertyPage(p);
+                  window.scrollTo({ top: 0 });
+                }}
+                className="min-h-11 text-left rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3 hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
+              >
+                <div className="font-semibold text-sm">{p.projectName || p.propertyType}</div>
+                <div className="mt-1 text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                  {p.carpetAreaSqFt > 0 ? `${formatNumber(p.carpetAreaSqFt)} sq.ft carpet · ` : ''}
+                  {p.propertyType}
+                </div>
+                <div className="mt-1 flex justify-between gap-2 text-xs font-semibold">
+                  <span>
+                    {primaryAmountForProperty(p) > 0
+                      ? formatIndianCurrency(primaryAmountForProperty(p), isRentalTab(p.tab))
+                      : 'Price on request'}
+                  </span>
+                  <span className="text-[#B84514] dark:text-[#F48A5D]">View details →</span>
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Clean In-Flow Mobile Contact Footer (no fixed bar double-stacked above AppShell bottom navigation; safe-area bottom spacing preserved) */}
       {!isStaff && (
         <div
           aria-label="Sticky mobile property actions"
-          className="fixed inset-x-0 bottom-16 z-30 border-t border-[#E6E3DD] dark:border-[#272E34] bg-white/95 dark:bg-[#171C20]/95 backdrop-blur-xs px-2.5 py-2 lg:hidden print:hidden"
+          className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-2.5 mb-[env(safe-area-inset-bottom,0px)] lg:hidden print:hidden"
         >
-          <div className="max-w-lg mx-auto grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-3 gap-1.5">
             <a
               href={callHref}
-              className="flex items-center justify-center gap-1 rounded-lg min-h-11 px-2 border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-[#202629] dark:text-[#F5F5F2] font-semibold text-xs"
+              className="flex items-center justify-center gap-1 rounded-lg min-h-11 px-2 border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-[#202629] dark:text-[#F5F5F2] font-semibold text-xs"
             >
               <Phone className="w-3.5 h-3.5 text-[#E96932] shrink-0" />
               <span>Call TLC</span>
@@ -1020,19 +1446,158 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
           </div>
         </div>
       )}
-      {!isStaff && similarProperties.length > 0 && (
-        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3 print:hidden">
-          <h2 className="text-base font-bold">Similar properties in {property.location}</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {similarProperties.map((p) => (
-              <button key={p.id} type="button" onClick={() => { openPropertyPage(p); window.scrollTo({ top: 0 }); }} className="min-h-11 text-left rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3 hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]">
-                <div className="font-semibold text-sm">{p.projectName || p.propertyType}</div>
-                <div className="mt-1 text-xs text-[#646D72] dark:text-[#9AA3A8]">{p.carpetAreaSqFt > 0 ? `${formatNumber(p.carpetAreaSqFt)} sq.ft carpet · ` : ''}{p.propertyType}</div>
-                <div className="mt-1 flex justify-between gap-2 text-xs font-semibold"><span>{primaryAmountForProperty(p) > 0 ? formatIndianCurrency(primaryAmountForProperty(p), isRentalTab(p.tab)) : 'Price on request'}</span><span className="text-[#B84514] dark:text-[#F48A5D]">View details →</span></div>
+
+      {/* Fullscreen Zoomable Photo Lightbox */}
+      {lightboxOpen && activeHeroSlide && (
+        <div
+          ref={lightboxDialogRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${property.projectName || property.propertyType} photography viewer`}
+          className="fixed inset-0 z-[70] bg-[#0B0E11]/95 backdrop-blur-sm flex flex-col justify-between p-3 sm:p-5 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] no-print"
+        >
+          <div className="flex items-center justify-between gap-3 text-white">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="px-2.5 py-0.5 rounded-full bg-white/12 text-[#F48A5D] font-semibold">
+                  {activeHeroSlide.provenanceShortLabel}
+                </span>
+                <span className="text-white/90 font-medium">{activeHeroSlide.category}</span>
+                <span className="font-mono-num text-white/60">
+                  {safeHeroIndex + 1} / {heroSlides.length}
+                </span>
+              </div>
+              <div className="mt-1 text-sm font-semibold truncate">
+                {property.projectName || property.propertyType}
+                <span className="text-white/60 font-normal"> · {property.location}, Pune</span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setLightboxZoomed((z) => !z)}
+                aria-label={lightboxZoomed ? 'Fit photo to screen' : 'Zoom photo'}
+                aria-pressed={lightboxZoomed}
+                disabled={Boolean(failedUrls[activeHeroSlide.url])}
+                className="inline-flex min-h-11 min-w-11 justify-center items-center gap-1.5 px-3 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-medium transition-colors"
+              >
+                {lightboxZoomed ? (
+                  <ZoomOut className="w-4 h-4" />
+                ) : (
+                  <ZoomIn className="w-4 h-4" />
+                )}
+                <span className="hidden sm:inline">{lightboxZoomed ? 'Fit' : 'Zoom 1.5x'}</span>
               </button>
-            ))}
+              <button
+                type="button"
+                ref={lightboxCloseRef}
+                onClick={() => {
+                  setLightboxOpen(false);
+                  setLightboxZoomed(false);
+                }}
+                aria-label="Close fullscreen gallery"
+                className="inline-flex items-center justify-center w-11 h-11 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
           </div>
-        </section>
+
+          <div
+            onTouchStart={(e) => setTouchStartX(e.touches[0]?.clientX ?? null)}
+            onTouchCancel={() => setTouchStartX(null)}
+            onTouchEnd={(e) => {
+              if (touchStartX == null || heroSlides.length <= 1) {
+                setTouchStartX(null);
+                return;
+              }
+              const endX = e.changedTouches[0]?.clientX ?? touchStartX;
+              const delta = endX - touchStartX;
+              if (delta > 36) goPrevSlide();
+              else if (delta < -36) goNextSlide();
+              setTouchStartX(null);
+            }}
+            className="relative min-h-0 flex-1 my-3 flex items-center justify-center overflow-hidden select-none"
+          >
+            {!failedUrls[activeHeroSlide.url] ? (
+              <img
+                src={activeHeroSlide.url}
+                alt={
+                  activeHeroSlide.caption ||
+                  `${property.projectName || property.propertyType} — ${activeHeroSlide.category}`
+                }
+                referrerPolicy="no-referrer"
+                onError={() => markUrlFailed(activeHeroSlide.url)}
+                onClick={() => setLightboxZoomed((z) => !z)}
+                className={`max-h-full max-w-full rounded-lg object-contain motion-safe:transition-transform motion-safe:duration-300 cursor-pointer ${
+                  lightboxZoomed ? 'scale-150' : 'scale-100'
+                }`}
+              />
+            ) : (
+              <div className="flex flex-col items-center justify-center text-white/75 space-y-2">
+                <Building2 className="w-10 h-10 text-[#E96932]" />
+                <p className="text-xs">Photograph temporarily unavailable</p>
+              </div>
+            )}
+
+            {heroSlides.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  onClick={goPrevSlide}
+                  aria-label="Previous photo"
+                  className="absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/60 hover:bg-black/85 text-white flex items-center justify-center border border-white/15"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={goNextSlide}
+                  aria-label="Next photo"
+                  className="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/60 hover:bg-black/85 text-white flex items-center justify-center border border-white/15"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+              </>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            {activeHeroSlide.caption && (
+              <div className="text-center text-xs text-white/85">{activeHeroSlide.caption}</div>
+            )}
+            {heroSlides.length > 1 && (
+              <div className="flex items-center gap-2 overflow-x-auto py-1">
+                {heroSlides.map((slide, idx) => (
+                  <button
+                    key={slide.id}
+                    type="button"
+                    aria-label={`View photo ${idx + 1}: ${slide.category}`}
+                    aria-pressed={idx === safeHeroIndex}
+                    onClick={() => setHeroIndex(idx)}
+                    className={`relative h-12 w-20 rounded-md overflow-hidden border-2 shrink-0 transition-all ${
+                      idx === safeHeroIndex
+                        ? 'border-[#E96932] opacity-100'
+                        : 'border-transparent opacity-50 hover:opacity-90'
+                    }`}
+                  >
+                    {!failedUrls[slide.url] ? (
+                      <img
+                        src={slide.url}
+                        alt={slide.category}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full bg-white/10" />
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );
