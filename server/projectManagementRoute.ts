@@ -175,15 +175,22 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
     return commercial;
   }
 
-  async function loadInventoryContext(): Promise<{
+  async function loadInventoryContext(options?: { approvedMediaOnly?: boolean }): Promise<{
     projects: DirectoryProject[];
     properties: PropertyItem[];
     centralMedia: PropertyMediaItem[];
   }> {
+    const loadMedia = () => {
+      if (!deps.db.isConfigured()) return Promise.resolve([] as PropertyMediaItem[]);
+      if (options?.approvedMediaOnly && typeof deps.db.listApprovedCentralMedia === 'function') {
+        return deps.db.listApprovedCentralMedia().catch(() => [] as PropertyMediaItem[]);
+      }
+      return deps.db.listCentralMedia().catch(() => [] as PropertyMediaItem[]);
+    };
     const [projects, properties, centralMedia] = await Promise.all([
       loadEffectiveProjects(),
       deps.db.isConfigured() ? deps.db.listProperties().catch(() => [] as PropertyItem[]) : Promise.resolve([] as PropertyItem[]),
-      deps.db.isConfigured() ? deps.db.listCentralMedia().catch(() => [] as PropertyMediaItem[]) : Promise.resolve([] as PropertyMediaItem[]),
+      loadMedia(),
     ]);
     return { projects, properties, centralMedia };
   }
@@ -361,14 +368,23 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
     }
   }
 
+  const publicProjectSearchCache = new Map<
+    string,
+    { epochKey: string; expiresAt: number; payload: Record<string, unknown> }
+  >();
+  const PUBLIC_PROJECT_SEARCH_CACHE_MAX = 100;
+
   // =========================================================================
   // 1. PUBLIC / STAFF PROJECT SEARCH & FILTERS: GET /api/projects/search
   // =========================================================================
   publicRouter.get('/search', async (req, res) => {
-    res.set('Cache-Control', 'private, no-store');
     try {
       const principal = getActivePrincipal(req);
       const staffViewer = Boolean(principal && deps.isStaffRole(principal.role));
+      res.set(
+        'Cache-Control',
+        staffViewer ? 'private, no-store' : 'public, max-age=60, stale-while-revalidate=300'
+      );
 
       const offset = req.query.offset !== undefined ? Number(req.query.offset) : 0;
       const limit = req.query.limit !== undefined ? Number(req.query.limit) : 50;
@@ -385,6 +401,7 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
         (minCompleteness !== undefined && (!Number.isFinite(minCompleteness) || minCompleteness < 0 || minCompleteness > 100)) ||
         !['name', 'completeness', 'units'].includes(sortRaw)
       ) {
+        res.set('Cache-Control', 'no-store');
         res.status(400).json({ ok: false, code: 'INVALID_SEARCH_PARAMS', message: 'Invalid search pagination or filter parameters.' });
         return;
       }
@@ -400,7 +417,39 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
             ? false
             : undefined;
 
-      const { projects, properties, centralMedia } = await loadInventoryContext();
+      const canCache = !staffViewer && typeof deps.db.getEgressCacheEpoch === 'function';
+      const readSearchEpoch = () =>
+        `${deps.db.getEgressCacheEpoch!('projects')}:${deps.db.getEgressCacheEpoch!('properties')}:${deps.db.getEgressCacheEpoch!('central_media')}`;
+      const cacheKey = canCache
+        ? JSON.stringify([
+            strParam('q') || '',
+            strParam('locality') || '',
+            strParam('zone') || '',
+            strParam('developer') || '',
+            strParam('constructionStatus') || '',
+            strParam('verificationStatus') || '',
+            strParam('developerStockStatus') || '',
+            hasApprovedMedia ?? '',
+            minCompleteness ?? '',
+            sortRaw,
+            offset,
+            limit,
+          ])
+        : '';
+      const startEpoch = canCache ? readSearchEpoch() : '';
+      if (canCache) {
+        const cached = publicProjectSearchCache.get(cacheKey);
+        if (cached && cached.epochKey === startEpoch && Date.now() < cached.expiresAt) {
+          publicProjectSearchCache.delete(cacheKey);
+          publicProjectSearchCache.set(cacheKey, cached);
+          res.json(cached.payload);
+          return;
+        }
+      }
+
+      const { projects, properties, centralMedia } = await loadInventoryContext({
+        approvedMediaOnly: !staffViewer,
+      });
       const visibleProperties = staffViewer
         ? properties
         : properties.filter((prop) => isVerifiedPublicAvailable(prop));
@@ -440,14 +489,28 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
         };
       });
 
-      res.json({
+      const payload = {
         ok: true,
         items: safeItems,
         total: result.total,
         offset: result.offset,
         limit: result.limit,
-      });
+      };
+      if (canCache && readSearchEpoch() === startEpoch) {
+        if (publicProjectSearchCache.size >= PUBLIC_PROJECT_SEARCH_CACHE_MAX) {
+          const oldest = publicProjectSearchCache.keys().next().value;
+          if (oldest !== undefined) publicProjectSearchCache.delete(oldest);
+        }
+        publicProjectSearchCache.set(cacheKey, {
+          epochKey: startEpoch,
+          expiresAt: Date.now() + 120_000,
+          payload,
+        });
+      }
+
+      res.json(payload);
     } catch {
+      res.set('Cache-Control', 'no-store');
       res.status(503).json({
         ok: false,
         code: 'PROJECT_SEARCH_UNAVAILABLE',

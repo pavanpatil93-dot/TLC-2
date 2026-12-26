@@ -527,9 +527,9 @@ export interface TlcDataRepository {
   getEgressTelemetryCollector?(): EgressTelemetryCollector;
   resetEgressTelemetry?(): void;
   invalidateEgressCache?(
-    scope?: 'all' | 'projects' | 'properties' | 'central_media' | 'user_profiles'
+    scope?: 'all' | 'projects' | 'properties' | 'central_media' | 'brokers' | 'user_profiles'
   ): void;
-  getEgressCacheEpoch?(scope: 'projects' | 'properties' | 'central_media'): number;
+  getEgressCacheEpoch?(scope: 'projects' | 'properties' | 'central_media' | 'brokers'): number;
   listBrokerRequirements(): Promise<BrokerRequirement[]>;
   upsertBrokerRequirement(req: BrokerRequirement): Promise<BrokerRequirement>;
   listReverificationRequests(): Promise<ReverificationRequest[]>;
@@ -620,6 +620,7 @@ export interface PostgresRepositoryOptions {
   projectCacheTtlMs?: number;
   inventoryCacheTtlMs?: number;
   mediaCacheTtlMs?: number;
+  brokerCacheTtlMs?: number;
   userProfileCacheTtlMs?: number;
   onUserProfileMutated?: (userId: string, email?: string) => void;
 }
@@ -680,20 +681,23 @@ export function createPostgresRepository(
   const telemetry = new EgressTelemetryCollector();
   const projectTtlMs =
     options.projectCacheTtlMs ??
-    Math.max(0, Number(process.env.TLC_PROJECT_CACHE_TTL_MS ?? 60_000) || 60_000);
+    Math.max(0, Number(process.env.TLC_PROJECT_CACHE_TTL_MS ?? 300_000) || 300_000);
   const inventoryTtlMs =
     options.inventoryCacheTtlMs ??
-    Math.max(0, Number(process.env.TLC_INVENTORY_CACHE_TTL_MS ?? 30_000) || 30_000);
+    Math.max(0, Number(process.env.TLC_INVENTORY_CACHE_TTL_MS ?? 180_000) || 180_000);
   const mediaTtlMs =
     options.mediaCacheTtlMs ??
-    Math.max(0, Number(process.env.TLC_MEDIA_CACHE_TTL_MS ?? 60_000) || 60_000);
+    Math.max(0, Number(process.env.TLC_MEDIA_CACHE_TTL_MS ?? 300_000) || 300_000);
+  const brokerTtlMs =
+    options.brokerCacheTtlMs ??
+    Math.max(0, Number(process.env.TLC_BROKER_CACHE_TTL_MS ?? 300_000) || 300_000);
   const userProfileTtlMs =
     options.userProfileCacheTtlMs ??
     Math.max(0, Number(process.env.TLC_USER_PROFILE_CACHE_TTL_MS ?? 20_000) || 20_000);
 
   const projectsCache = new BoundedSingleflightCache<DirectoryProject[]>({
     ttlMs: projectTtlMs,
-    maxTtlMs: 300_000,
+    maxTtlMs: 600_000,
     bucket: 'projects',
     telemetry,
   });
@@ -706,32 +710,50 @@ export function createPostgresRepository(
     }>
   >({
     ttlMs: projectTtlMs,
-    maxTtlMs: 300_000,
+    maxTtlMs: 600_000,
     bucket: 'project_edits',
+    telemetry,
+  });
+  const developersCache = new BoundedSingleflightCache<DeveloperProfile[]>({
+    ttlMs: projectTtlMs,
+    maxTtlMs: 600_000,
+    bucket: 'projects',
     telemetry,
   });
   const propertiesCache = new BoundedSingleflightCache<PropertyItem[]>({
     ttlMs: inventoryTtlMs,
-    maxTtlMs: 180_000,
+    maxTtlMs: 600_000,
     bucket: 'properties',
     telemetry,
   });
   const publicPublicationRowsCache = new BoundedSingleflightCache<RecoveryPublicationRow[]>({
     ttlMs: inventoryTtlMs,
-    maxTtlMs: 180_000,
+    maxTtlMs: 600_000,
     bucket: 'properties_public',
     telemetry,
   });
   const centralMediaCache = new BoundedSingleflightCache<PropertyMediaItem[]>({
     ttlMs: mediaTtlMs,
-    maxTtlMs: 300_000,
+    maxTtlMs: 600_000,
     bucket: 'central_media',
     telemetry,
   });
   const approvedCentralMediaCache = new BoundedSingleflightCache<PropertyMediaItem[]>({
     ttlMs: mediaTtlMs,
-    maxTtlMs: 300_000,
+    maxTtlMs: 600_000,
     bucket: 'central_media',
+    telemetry,
+  });
+  const brokersCache = new BoundedSingleflightCache<BrokerProfile[]>({
+    ttlMs: brokerTtlMs,
+    maxTtlMs: 600_000,
+    bucket: 'brokers',
+    telemetry,
+  });
+  const adminStatsCache = new BoundedSingleflightCache<Awaited<ReturnType<TlcDataRepository['getAdminDashboardStats']>>>({
+    ttlMs: 30_000,
+    maxTtlMs: 60_000,
+    bucket: 'other',
     telemetry,
   });
   const userProfilesCache = new BoundedKeyedSingleflightCache<UserProfileRecord | null>({
@@ -744,16 +766,24 @@ export function createPostgresRepository(
   function invalidateProjectCaches(): void {
     projectsCache.invalidate();
     projectEditsCache.invalidate();
+    developersCache.invalidate();
+    adminStatsCache.invalidate();
   }
 
   function invalidatePropertyCaches(): void {
     propertiesCache.invalidate();
     publicPublicationRowsCache.invalidate();
+    adminStatsCache.invalidate();
   }
 
   function invalidateMediaCaches(): void {
     centralMediaCache.invalidate();
     approvedCentralMediaCache.invalidate();
+  }
+
+  function invalidateBrokerCaches(): void {
+    brokersCache.invalidate();
+    adminStatsCache.invalidate();
   }
 
   function invalidateUserProfileEntry(userId: string, email?: string): void {
@@ -763,6 +793,7 @@ export function createPostgresRepository(
     if (email && email.trim()) {
       userProfilesCache.invalidateByTag(`email:${email.trim().toLowerCase()}`);
     }
+    adminStatsCache.invalidate();
     options.onUserProfileMutated?.(userId, email);
   }
 
@@ -868,12 +899,21 @@ export function createPostgresRepository(
       if (scope === 'all' || scope === 'projects') invalidateProjectCaches();
       if (scope === 'all' || scope === 'properties') invalidatePropertyCaches();
       if (scope === 'all' || scope === 'central_media') invalidateMediaCaches();
-      if (scope === 'all' || scope === 'user_profiles') userProfilesCache.clearAll();
+      if (scope === 'all' || scope === 'brokers') invalidateBrokerCaches();
+      if (scope === 'all' || scope === 'user_profiles') {
+        userProfilesCache.clearAll();
+        adminStatsCache.invalidate();
+      }
     },
     getEgressCacheEpoch(scope) {
-      if (scope === 'projects') return projectsCache.getEpoch() + projectEditsCache.getEpoch();
+      if (scope === 'projects') {
+        return projectsCache.getEpoch() + projectEditsCache.getEpoch() + developersCache.getEpoch();
+      }
       if (scope === 'properties') {
         return propertiesCache.getEpoch() + publicPublicationRowsCache.getEpoch();
+      }
+      if (scope === 'brokers') {
+        return brokersCache.getEpoch();
       }
       return centralMediaCache.getEpoch() + approvedCentralMediaCache.getEpoch();
     },
@@ -1345,21 +1385,32 @@ export function createPostgresRepository(
     async findPublicPropertyCandidates(key: string): Promise<PropertyItem[]> {
       // Include every row sharing a candidate's canonical code or exact ID,
       // even if it is not eligible for publication, to preserve ambiguity checks.
-      const rows = await safeQuery<{payload: PropertyItem}>(
-        `WITH candidates AS (
-          SELECT payload FROM tlc_properties
-          WHERE lower(payload->>'id')=$1 OR lower(btrim(payload->>'propertyCode'))=$1
-        )
-        SELECT p.payload FROM tlc_properties p WHERE EXISTS (
-          SELECT 1 FROM tlc_properties unusual WHERE
-            (unusual.payload->>'id') COLLATE "C" ~ '[^ -~]' OR
-            (unusual.payload->>'propertyCode') COLLATE "C" ~ '[^ -~]'
-        ) OR EXISTS (
-          SELECT 1 FROM candidates c WHERE
-          btrim(p.payload->>'id')=btrim(c.payload->>'id') OR
-          upper(btrim(p.payload->>'propertyCode'))=upper(btrim(c.payload->>'propertyCode'))
-        )`, [key]);
-      return rows.map(r=>r.payload);
+      // Evaluated against singleflight-cached listProperties() to eliminate 3x full-table sequential scans per slug token.
+      const cleanKey = String(key ?? '').toLowerCase();
+      const all = await this.listProperties();
+      const hasUnusualAscii = all.some(
+        (row) =>
+          /[^\x20-\x7E]/.test(String(row.id ?? '')) ||
+          /[^\x20-\x7E]/.test(String(row.propertyCode ?? ''))
+      );
+      if (hasUnusualAscii) {
+        return all;
+      }
+      const candidates = all.filter(
+        (row) =>
+          String(row.id ?? '').toLowerCase() === cleanKey ||
+          String(row.propertyCode ?? '').trim().toLowerCase() === cleanKey
+      );
+      if (candidates.length === 0) return [];
+      const candidateIds = new Set(candidates.map((c) => String(c.id ?? '').trim()));
+      const candidateCodes = new Set(
+        candidates.map((c) => String(c.propertyCode ?? '').trim().toUpperCase())
+      );
+      return all.filter(
+        (p) =>
+          candidateIds.has(String(p.id ?? '').trim()) ||
+          candidateCodes.has(String(p.propertyCode ?? '').trim().toUpperCase())
+      );
     },
 
     async getPropertyByIdOrCode(idOrCode: string): Promise<PropertyItem | null> {
@@ -1830,6 +1881,7 @@ export function createPostgresRepository(
              revision=revision+1,updated_at=now()
              WHERE project_id=$1 AND source_name=$2 AND source_locality=$3 AND revision=$6 RETURNING revision,contacts`,
         change.revision===0 ? values : [...values,change.revision]);
+      if (saved) invalidateProjectCaches();
       return saved ?? null;
     },
 
@@ -2326,49 +2378,57 @@ export function createPostgresRepository(
     },
 
     async listDevelopers(): Promise<DeveloperProfile[]> {
-      try {
-        const rows = await safeQuery<{
-          id: string;
-          name: string;
-          canonical_slug: string | null;
-          developer_group: string;
-          specialization: string;
-          hq_city: string;
-          address: string;
-          website_url: string;
-          logo_url: string;
-          description: string;
-          verification_status: string;
-          archive_status: 'Active' | 'Archived';
-          authorized_reps: DeveloperProfile['authorizedReps'];
-          merged_into_developer_id: string | null;
-          payload: Record<string, unknown>;
-          created_at: string;
-          updated_at: string;
-        }>(`SELECT * FROM tlc_developers ORDER BY name ASC`);
-        return rows.map((r) => ({
-          id: r.id,
-          name: r.name,
-          ...(r.canonical_slug ? { canonicalSlug: r.canonical_slug } : {}),
-          group: r.developer_group || '',
-          specialization: r.specialization || '',
-          hqCity: r.hq_city || 'Pune',
-          address: r.address || '',
-          websiteUrl: r.website_url || '',
-          ...(r.logo_url ? { logoUrl: r.logo_url } : {}),
-          ...(r.description ? { description: r.description } : {}),
-          verificationStatus: r.verification_status || 'Needs Review',
-          archiveStatus: r.archive_status || 'Active',
-          ...(r.merged_into_developer_id ? { mergedIntoDeveloperId: r.merged_into_developer_id } : {}),
-          authorizedReps: Array.isArray(r.authorized_reps) ? r.authorized_reps : [],
-          createdAt: r.created_at ? new Date(r.created_at).toISOString() : undefined,
-          updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : undefined,
-        }));
-      } catch (err: unknown) {
-        const pgCode = (err as { code?: string })?.code;
-        if (pgCode === '42P01') return [];
-        throw err;
-      }
+      return developersCache.getOrLoad(async () => {
+        try {
+          const rows = await safeQuery<{
+            id: string;
+            name: string;
+            canonical_slug: string | null;
+            developer_group: string;
+            specialization: string;
+            hq_city: string;
+            address: string;
+            website_url: string;
+            logo_url: string;
+            description: string;
+            verification_status: string;
+            archive_status: 'Active' | 'Archived';
+            authorized_reps: DeveloperProfile['authorizedReps'];
+            merged_into_developer_id: string | null;
+            created_at: string;
+            updated_at: string;
+          }>(
+            `SELECT
+               id, name, canonical_slug, developer_group, specialization, hq_city, address,
+               website_url, logo_url, description, verification_status, archive_status,
+               authorized_reps, merged_into_developer_id, created_at, updated_at
+             FROM tlc_developers
+             ORDER BY name ASC`
+          );
+          return rows.map((r) => ({
+            id: r.id,
+            name: r.name,
+            ...(r.canonical_slug ? { canonicalSlug: r.canonical_slug } : {}),
+            group: r.developer_group || '',
+            specialization: r.specialization || '',
+            hqCity: r.hq_city || 'Pune',
+            address: r.address || '',
+            websiteUrl: r.website_url || '',
+            ...(r.logo_url ? { logoUrl: r.logo_url } : {}),
+            ...(r.description ? { description: r.description } : {}),
+            verificationStatus: r.verification_status || 'Needs Review',
+            archiveStatus: r.archive_status || 'Active',
+            ...(r.merged_into_developer_id ? { mergedIntoDeveloperId: r.merged_into_developer_id } : {}),
+            authorizedReps: Array.isArray(r.authorized_reps) ? r.authorized_reps : [],
+            createdAt: r.created_at ? new Date(r.created_at).toISOString() : undefined,
+            updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : undefined,
+          }));
+        } catch (err: unknown) {
+          const pgCode = (err as { code?: string })?.code;
+          if (pgCode === '42P01') return [];
+          throw err;
+        }
+      });
     },
 
     async upsertDeveloper(developer: DeveloperProfile): Promise<DeveloperProfile> {
@@ -2417,6 +2477,7 @@ export function createPostgresRepository(
           JSON.stringify(developer),
         ]
       );
+      developersCache.invalidate();
       return developer;
     },
 
@@ -2436,6 +2497,7 @@ export function createPostgresRepository(
         [id, archiveStatus, mergedIntoDeveloperId || null]
       );
       if (!rows.length) return null;
+      developersCache.invalidate();
       return {
         ...rows[0].payload,
         archiveStatus,
@@ -2446,7 +2508,18 @@ export function createPostgresRepository(
     async listCentralMedia(): Promise<PropertyMediaItem[]> {
       return centralMediaCache.getOrLoad(async () => {
         const rows = await safeQuery<{ payload: PropertyMediaItem }>(
-          `SELECT payload FROM tlc_central_media
+          `SELECT
+             CASE
+               WHEN approval_status = 'Approved'
+                AND COALESCE((payload->>'approvedForPublic')::boolean, false) = true
+                AND COALESCE(payload->>'scope', 'PROJECT') IN ('PROJECT', 'TOWER')
+                AND COALESCE(payload->>'propertyId', '') = ''
+                AND COALESCE(payload->>'propertyCode', '') = ''
+                AND COALESCE(payload->>'url', '') LIKE 'data:image/%'
+               THEN jsonb_set(payload, '{url}', to_jsonb('/api/public/central-media/' || id))
+               ELSE payload
+             END AS payload
+           FROM tlc_central_media
            ORDER BY
              COALESCE((payload->>'isProjectCover')::boolean, false) DESC,
              COALESCE((payload->>'displayOrder')::int, 999999) ASC,
@@ -2459,7 +2532,16 @@ export function createPostgresRepository(
     async listApprovedCentralMedia(): Promise<PropertyMediaItem[]> {
       return approvedCentralMediaCache.getOrLoad(async () => {
         const rows = await safeQuery<{ payload: PropertyMediaItem }>(
-          `SELECT payload FROM tlc_central_media
+          `SELECT
+             CASE
+               WHEN COALESCE(payload->>'scope', 'PROJECT') IN ('PROJECT', 'TOWER')
+                AND COALESCE(payload->>'propertyId', '') = ''
+                AND COALESCE(payload->>'propertyCode', '') = ''
+                AND COALESCE(payload->>'url', '') LIKE 'data:image/%'
+               THEN jsonb_set(payload, '{url}', to_jsonb('/api/public/central-media/' || id))
+               ELSE payload
+             END AS payload
+           FROM tlc_central_media
            WHERE approval_status = 'Approved'
              AND COALESCE((payload->>'approvedForPublic')::boolean, false) = true
            ORDER BY
@@ -2511,7 +2593,18 @@ export function createPostgresRepository(
       const offsetIdx = params.length;
 
       const rows = await safeQuery<{ payload: PropertyMediaItem; total_count: number | string }>(
-        `SELECT payload, COUNT(*) OVER()::int AS total_count
+        `SELECT
+           CASE
+             WHEN approval_status = 'Approved'
+              AND COALESCE((payload->>'approvedForPublic')::boolean, false) = true
+              AND COALESCE(payload->>'scope', 'PROJECT') IN ('PROJECT', 'TOWER')
+              AND COALESCE(payload->>'propertyId', '') = ''
+              AND COALESCE(payload->>'propertyCode', '') = ''
+              AND COALESCE(payload->>'url', '') LIKE 'data:image/%'
+             THEN jsonb_set(payload, '{url}', to_jsonb('/api/public/central-media/' || id))
+             ELSE payload
+           END AS payload,
+           COUNT(*) OVER()::int AS total_count
          FROM tlc_central_media
          ${whereSql}
          ORDER BY
@@ -2550,7 +2643,12 @@ export function createPostgresRepository(
            project_id = EXCLUDED.project_id,
            scope = EXCLUDED.scope,
            approval_status = EXCLUDED.approval_status,
-           payload = EXCLUDED.payload,
+           payload = CASE
+             WHEN COALESCE(EXCLUDED.payload->>'url', '') LIKE '/api/public/central-media/%'
+              AND COALESCE(tlc_central_media.payload->>'url', '') LIKE 'data:image/%'
+             THEN jsonb_set(EXCLUDED.payload, '{url}', to_jsonb(tlc_central_media.payload->>'url'))
+             ELSE EXCLUDED.payload
+           END,
            updated_at = NOW()`,
         [
           media.id,
@@ -2634,10 +2732,12 @@ export function createPostgresRepository(
     },
 
     async listBrokerProfiles(): Promise<BrokerProfile[]> {
-      const rows = await safeQuery<{ payload: BrokerProfile }>(
-        `SELECT payload FROM tlc_broker_profiles ORDER BY updated_at DESC`
-      );
-      return rows.map((r) => r.payload);
+      return brokersCache.getOrLoad(async () => {
+        const rows = await safeQuery<{ payload: BrokerProfile }>(
+          `SELECT payload FROM tlc_broker_profiles ORDER BY updated_at DESC`
+        );
+        return rows.map((r) => r.payload);
+      });
     },
 
     async getBrokerProfilesForAccount(
@@ -2789,6 +2889,7 @@ export function createPostgresRepository(
           JSON.stringify(profile),
         ]
       );
+      invalidateBrokerCaches();
       return profile;
     },
 
@@ -2846,6 +2947,7 @@ export function createPostgresRepository(
         );
         total += chunk.length;
       }
+      invalidateBrokerCaches();
       return total;
     },
 
@@ -2917,6 +3019,7 @@ export function createPostgresRepository(
           [activeIds]
         );
         await client.query('COMMIT');
+        invalidateBrokerCaches();
         return profiles.length;
       } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
@@ -2929,7 +3032,9 @@ export function createPostgresRepository(
     async deleteBrokerProfile(id: string): Promise<boolean> {
       const p = requirePool();
       const result = await p.query(`DELETE FROM tlc_broker_profiles WHERE id = $1`, [id]);
-      return (result.rowCount ?? 0) > 0;
+      const deleted = (result.rowCount ?? 0) > 0;
+      if (deleted) invalidateBrokerCaches();
+      return deleted;
     },
 
     async listBrokerRequirements(): Promise<BrokerRequirement[]> {
@@ -2966,12 +3071,14 @@ export function createPostgresRepository(
          VALUES ($1, $2, $3, $4::jsonb, NOW())`,
         [req.id, req.propertyId, req.status, JSON.stringify(req)]
       );
+      adminStatsCache.invalidate();
       return req;
     },
 
     async resolveReverificationRequestsForProperty(propertyId: string, resolvedBy: string) {
       const all = await this.listReverificationRequests();
       const nowIso = new Date().toISOString();
+      let changed = false;
       for (const req of all) {
         if (req.propertyId === propertyId && req.status === 'Requested') {
           const updated: ReverificationRequest = {
@@ -2986,8 +3093,10 @@ export function createPostgresRepository(
              WHERE id = $1`,
             [req.id, updated.status, JSON.stringify(updated)]
           );
+          changed = true;
         }
       }
+      if (changed) adminStatsCache.invalidate();
     },
 
     async listEnquiries(): Promise<PropertyEnquiry[]> {
@@ -3010,13 +3119,17 @@ export function createPostgresRepository(
       if (!enquiry.retryFingerprint) {
         await safeQuery(`INSERT INTO tlc_enquiries (id, property_id, requester_id, status, payload, created_at)
          VALUES ($1, $2, $3, $4, $5::jsonb, NOW())`, args);
+        adminStatsCache.invalidate();
         return enquiry;
       }
       // PostgreSQL primary key serializes concurrent retries without a migration.
       const inserted = await safeQuery<{payload: PropertyEnquiry}>(
         `INSERT INTO tlc_enquiries (id, property_id, requester_id, status, payload, created_at)
          VALUES ($1, $2, $3, $4, $5::jsonb, NOW()) ON CONFLICT (id) DO NOTHING RETURNING payload`, args);
-      if (inserted[0]) return inserted[0].payload;
+      if (inserted[0]) {
+        adminStatsCache.invalidate();
+        return inserted[0].payload;
+      }
       // Separate statement observes the committed winner under normal read-committed isolation.
       const existing = await safeQuery<{payload: PropertyEnquiry}>(`SELECT payload FROM tlc_enquiries WHERE id = $1 AND requester_id = $2`, [enquiry.id, enquiry.requesterId]);
       if (!existing[0] || !sameEnquiryReplay(existing[0].payload, enquiry)) throw new EnquiryRetryConflict();
@@ -3082,6 +3195,7 @@ export function createPostgresRepository(
         );
         if (result.rowCount !== 1) { await client.query('ROLLBACK'); return null; }
         await client.query('COMMIT');
+        adminStatsCache.invalidate();
         return result.rows[0].payload;
       } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
@@ -3182,6 +3296,7 @@ export function createPostgresRepository(
           };
         }
 
+        const warmProperties = propertiesCache.peek();
         const [resolvedRows, existingCodeRows] = await Promise.all([
           safeQuery<{ resource_id: string }>(
             `SELECT resource_id
@@ -3190,7 +3305,9 @@ export function createPostgresRepository(
                AND created_at >= $1`,
             [latest.created_at]
           ),
-          safeQuery<{ property_code: string }>(`SELECT property_code FROM tlc_properties`),
+          warmProperties
+            ? Promise.resolve(warmProperties.map((p) => ({ property_code: p.propertyCode })))
+            : safeQuery<{ property_code: string }>(`SELECT property_code FROM tlc_properties`),
         ]);
 
         const resolvedIds = new Set(resolvedRows.map((r) => String(r.resource_id || '').trim()).filter(Boolean));
@@ -3226,165 +3343,167 @@ export function createPostgresRepository(
     },
 
     async getAdminDashboardStats() {
-      const [propStats, projStats, acctStats, brokerStats, enqStats, revStats, incompleteState] =
-        await Promise.all([
-          safeQuery<{
-            total: string;
-            published: string;
-            verified_unpublished: string;
-            reverification: string;
-            source_missing: string;
-            closed: string;
-          }>(
-            `SELECT
-               COUNT(*)::text AS total,
-               COUNT(*) FILTER (
-                 WHERE verification_status = 'Verified'
-                   AND COALESCE(payload->>'portfolio', '') = 'Commercial'
-                   AND COALESCE(payload->>'tab', '') IN ('Off Lease', 'Off Out', 'Shop Lease', 'Shop Out', 'Pre - Leased')
-                   AND COALESCE(payload->>'approvalStatus', '') = 'Approved'
-                   AND availability_status IN ('Available', 'Under Negotiation', 'On Hold', 'Token Received')
-                   AND COALESCE(payload->>'archiveStatus', 'Active') != 'Archived'
-                   AND COALESCE((payload->>'sourceMissingFromMasterSheet')::boolean, false) = false
-                   AND property_code !~* '^TEST[-_\\s]'
-                   AND COALESCE(payload->>'projectName', '') !~* '^\\s*TEST\\s+SAMPLE\\y'
-                   AND COALESCE(payload->>'remarks', '') !~* '(DUMMY\\s+TEST\\s+LISTING|SAFE\\s+TO\\s+DELETE)'
-                   AND COALESCE(TRIM(payload->>'projectName'), '') != ''
-                   AND COALESCE(TRIM(payload->>'location'), '') != ''
-                   AND (
-                     COALESCE((payload->>'carpetAreaSqFt')::numeric, 0) > 0
-                     OR COALESCE((payload->>'builtUpAreaSqFt')::numeric, 0) > 0
-                     OR COALESCE((payload->>'saleableAreaSqFt')::numeric, 0) > 0
-                   )
-                   AND COALESCE((payload->>'priceOrRent')::numeric, 0) > 0
-               )::text AS published,
-               COUNT(*) FILTER (
-                 WHERE verification_status = 'Verified'
-                   AND COALESCE(payload->>'archiveStatus', 'Active') != 'Archived'
-                   AND availability_status NOT IN ('Sold', 'Leased', 'Withdrawn', 'Not Available')
-                   AND property_code !~* '^TEST[-_\\s]'
-                   AND COALESCE(payload->>'projectName', '') !~* '^\\s*TEST\\s+SAMPLE\\y'
-                   AND COALESCE(payload->>'remarks', '') !~* '(DUMMY\\s+TEST\\s+LISTING|SAFE\\s+TO\\s+DELETE)'
-                   AND NOT (
-                     COALESCE(payload->>'approvalStatus', '') = 'Approved'
+      return adminStatsCache.getOrLoad(async () => {
+        const [propStats, projStats, acctStats, brokerStats, enqStats, revStats, incompleteState] =
+          await Promise.all([
+            safeQuery<{
+              total: string;
+              published: string;
+              verified_unpublished: string;
+              reverification: string;
+              source_missing: string;
+              closed: string;
+            }>(
+              `SELECT
+                 COUNT(*)::text AS total,
+                 COUNT(*) FILTER (
+                   WHERE verification_status = 'Verified'
+                     AND COALESCE(payload->>'portfolio', '') = 'Commercial'
+                     AND COALESCE(payload->>'tab', '') IN ('Off Lease', 'Off Out', 'Shop Lease', 'Shop Out', 'Pre - Leased')
+                     AND COALESCE(payload->>'approvalStatus', '') = 'Approved'
                      AND availability_status IN ('Available', 'Under Negotiation', 'On Hold', 'Token Received')
+                     AND COALESCE(payload->>'archiveStatus', 'Active') != 'Archived'
                      AND COALESCE((payload->>'sourceMissingFromMasterSheet')::boolean, false) = false
-                   )
-               )::text AS verified_unpublished,
-               COUNT(*) FILTER (
-                 WHERE verification_status != 'Verified'
-                   AND availability_status NOT IN ('Sold', 'Leased', 'Withdrawn', 'Not Available')
-                   AND COALESCE(payload->>'archiveStatus', 'Active') != 'Archived'
-                   AND COALESCE((payload->>'sourceMissingFromMasterSheet')::boolean, false) = false
-                   AND property_code !~* '^TEST[-_\\s]'
-                   AND COALESCE(payload->>'projectName', '') !~* '^\\s*TEST\\s+SAMPLE\\y'
-                   AND COALESCE(payload->>'remarks', '') !~* '(DUMMY\\s+TEST\\s+LISTING|SAFE\\s+TO\\s+DELETE)'
-               )::text AS reverification,
-               COUNT(*) FILTER (
-                 WHERE COALESCE((payload->>'sourceMissingFromMasterSheet')::boolean, false) = true
-                   AND COALESCE(payload->>'archiveStatus', 'Active') != 'Archived'
-                   AND availability_status NOT IN ('Sold', 'Leased', 'Withdrawn', 'Not Available')
-               )::text AS source_missing,
-               COUNT(*) FILTER (
-                 WHERE availability_status IN ('Sold', 'Leased', 'Withdrawn', 'Not Available')
-                    OR COALESCE(payload->>'archiveStatus', 'Active') = 'Archived'
-               )::text AS closed
-             FROM tlc_properties`
-          ),
-          safeQuery<{
-            total: string;
-            commercial: string;
-            residential: string;
-          }>(
-            `SELECT
-               COUNT(*)::text AS total,
-               COUNT(*) FILTER (WHERE COALESCE(payload->>'division', 'Commercial') = 'Commercial')::text AS commercial,
-               COUNT(*) FILTER (WHERE payload->>'division' = 'Residential')::text AS residential
-             FROM tlc_projects`
-          ),
-          safeQuery<{
-            total: string;
-            active: string;
-            pending: string;
-            suspended: string;
-            brokers: string;
-            owners: string;
-            clients: string;
-          }>(
-            `SELECT
-               COUNT(*)::text AS total,
-               COUNT(*) FILTER (WHERE status = 'Active')::text AS active,
-               COUNT(*) FILTER (WHERE status = 'Pending Approval')::text AS pending,
-               COUNT(*) FILTER (WHERE status = 'Suspended')::text AS suspended,
-               COUNT(*) FILTER (WHERE LOWER(role) = 'broker')::text AS brokers,
-               COUNT(*) FILTER (WHERE LOWER(role) IN ('property owner', 'owner', 'developer'))::text AS owners,
-               COUNT(*) FILTER (WHERE LOWER(role) IN ('client', 'tenant', 'buyer'))::text AS clients
-             FROM tlc_user_profiles`
-          ),
-          safeQuery<{ total: string }>(`SELECT COUNT(*)::text AS total FROM tlc_broker_profiles`),
-          safeQuery<{
-            total: string;
-            open: string;
-          }>(
-            `SELECT
-               COUNT(*)::text AS total,
-               COUNT(*) FILTER (WHERE status != 'Closed')::text AS open
-             FROM tlc_enquiries`
-          ),
-          safeQuery<{ open: string }>(
-            `SELECT COUNT(*) FILTER (WHERE status = 'Requested')::text AS open
-             FROM tlc_reverification_requests`
-          ),
-          this.getIncompleteInventoryState(),
-        ]);
+                     AND property_code !~* '^TEST[-_\\s]'
+                     AND COALESCE(payload->>'projectName', '') !~* '^\\s*TEST\\s+SAMPLE\\y'
+                     AND COALESCE(payload->>'remarks', '') !~* '(DUMMY\\s+TEST\\s+LISTING|SAFE\\s+TO\\s+DELETE)'
+                     AND COALESCE(TRIM(payload->>'projectName'), '') != ''
+                     AND COALESCE(TRIM(payload->>'location'), '') != ''
+                     AND (
+                       COALESCE((payload->>'carpetAreaSqFt')::numeric, 0) > 0
+                       OR COALESCE((payload->>'builtUpAreaSqFt')::numeric, 0) > 0
+                       OR COALESCE((payload->>'saleableAreaSqFt')::numeric, 0) > 0
+                     )
+                     AND COALESCE((payload->>'priceOrRent')::numeric, 0) > 0
+                 )::text AS published,
+                 COUNT(*) FILTER (
+                   WHERE verification_status = 'Verified'
+                     AND COALESCE(payload->>'archiveStatus', 'Active') != 'Archived'
+                     AND availability_status NOT IN ('Sold', 'Leased', 'Withdrawn', 'Not Available')
+                     AND property_code !~* '^TEST[-_\\s]'
+                     AND COALESCE(payload->>'projectName', '') !~* '^\\s*TEST\\s+SAMPLE\\y'
+                     AND COALESCE(payload->>'remarks', '') !~* '(DUMMY\\s+TEST\\s+LISTING|SAFE\\s+TO\\s+DELETE)'
+                     AND NOT (
+                       COALESCE(payload->>'approvalStatus', '') = 'Approved'
+                       AND availability_status IN ('Available', 'Under Negotiation', 'On Hold', 'Token Received')
+                       AND COALESCE((payload->>'sourceMissingFromMasterSheet')::boolean, false) = false
+                     )
+                 )::text AS verified_unpublished,
+                 COUNT(*) FILTER (
+                   WHERE verification_status != 'Verified'
+                     AND availability_status NOT IN ('Sold', 'Leased', 'Withdrawn', 'Not Available')
+                     AND COALESCE(payload->>'archiveStatus', 'Active') != 'Archived'
+                     AND COALESCE((payload->>'sourceMissingFromMasterSheet')::boolean, false) = false
+                     AND property_code !~* '^TEST[-_\\s]'
+                     AND COALESCE(payload->>'projectName', '') !~* '^\\s*TEST\\s+SAMPLE\\y'
+                     AND COALESCE(payload->>'remarks', '') !~* '(DUMMY\\s+TEST\\s+LISTING|SAFE\\s+TO\\s+DELETE)'
+                 )::text AS reverification,
+                 COUNT(*) FILTER (
+                   WHERE COALESCE((payload->>'sourceMissingFromMasterSheet')::boolean, false) = true
+                     AND COALESCE(payload->>'archiveStatus', 'Active') != 'Archived'
+                     AND availability_status NOT IN ('Sold', 'Leased', 'Withdrawn', 'Not Available')
+                 )::text AS source_missing,
+                 COUNT(*) FILTER (
+                   WHERE availability_status IN ('Sold', 'Leased', 'Withdrawn', 'Not Available')
+                      OR COALESCE(payload->>'archiveStatus', 'Active') = 'Archived'
+                 )::text AS closed
+               FROM tlc_properties`
+            ),
+            safeQuery<{
+              total: string;
+              commercial: string;
+              residential: string;
+            }>(
+              `SELECT
+                 COUNT(*)::text AS total,
+                 COUNT(*) FILTER (WHERE COALESCE(payload->>'division', 'Commercial') = 'Commercial')::text AS commercial,
+                 COUNT(*) FILTER (WHERE payload->>'division' = 'Residential')::text AS residential
+               FROM tlc_projects`
+            ),
+            safeQuery<{
+              total: string;
+              active: string;
+              pending: string;
+              suspended: string;
+              brokers: string;
+              owners: string;
+              clients: string;
+            }>(
+              `SELECT
+                 COUNT(*)::text AS total,
+                 COUNT(*) FILTER (WHERE status = 'Active')::text AS active,
+                 COUNT(*) FILTER (WHERE status = 'Pending Approval')::text AS pending,
+                 COUNT(*) FILTER (WHERE status = 'Suspended')::text AS suspended,
+                 COUNT(*) FILTER (WHERE LOWER(role) = 'broker')::text AS brokers,
+                 COUNT(*) FILTER (WHERE LOWER(role) IN ('property owner', 'owner', 'developer'))::text AS owners,
+                 COUNT(*) FILTER (WHERE LOWER(role) IN ('client', 'tenant', 'buyer'))::text AS clients
+               FROM tlc_user_profiles`
+            ),
+            safeQuery<{ total: string }>(`SELECT COUNT(*)::text AS total FROM tlc_broker_profiles`),
+            safeQuery<{
+              total: string;
+              open: string;
+            }>(
+              `SELECT
+                 COUNT(*)::text AS total,
+                 COUNT(*) FILTER (WHERE status != 'Closed')::text AS open
+               FROM tlc_enquiries`
+            ),
+            safeQuery<{ open: string }>(
+              `SELECT COUNT(*) FILTER (WHERE status = 'Requested')::text AS open
+               FROM tlc_reverification_requests`
+            ),
+            this.getIncompleteInventoryState(),
+          ]);
 
-      const p = propStats[0] || {
-        total: '0',
-        published: '0',
-        verified_unpublished: '0',
-        reverification: '0',
-        source_missing: '0',
-        closed: '0',
-      };
-      const prj = projStats[0] || { total: '0', commercial: '0', residential: '0' };
-      const acc = acctStats[0] || {
-        total: '0',
-        active: '0',
-        pending: '0',
-        suspended: '0',
-        brokers: '0',
-        owners: '0',
-        clients: '0',
-      };
-      const brk = brokerStats[0] || { total: '0' };
-      const enq = enqStats[0] || { total: '0', open: '0' };
-      const rev = revStats[0] || { open: '0' };
-      const publishedCount = Number(p.published) || 0;
+        const p = propStats[0] || {
+          total: '0',
+          published: '0',
+          verified_unpublished: '0',
+          reverification: '0',
+          source_missing: '0',
+          closed: '0',
+        };
+        const prj = projStats[0] || { total: '0', commercial: '0', residential: '0' };
+        const acc = acctStats[0] || {
+          total: '0',
+          active: '0',
+          pending: '0',
+          suspended: '0',
+          brokers: '0',
+          owners: '0',
+          clients: '0',
+        };
+        const brk = brokerStats[0] || { total: '0' };
+        const enq = enqStats[0] || { total: '0', open: '0' };
+        const rev = revStats[0] || { open: '0' };
+        const publishedCount = Number(p.published) || 0;
 
-      return {
-        propertiesTotal: Number(p.total) || 0,
-        propertiesPublished: publishedCount,
-        propertiesVerifiedUnpublished: Number(p.verified_unpublished) || 0,
-        propertiesConfirmedAvailable: publishedCount,
-        propertiesReverification: Number(p.reverification) || 0,
-        propertiesSourceMissing: Number(p.source_missing) || 0,
-        propertiesClosedOrArchived: Number(p.closed) || 0,
-        incompleteInventoryCount: incompleteState.incompleteRecords.length,
-        projectsTotal: Number(prj.total) || 0,
-        projectsCommercial: Number(prj.commercial) || 0,
-        projectsResidential: Number(prj.residential) || 0,
-        brokersDirectoryTotal: Number(brk.total) || 0,
-        registeredBrokersCount: Number(acc.brokers) || 0,
-        registeredOwnersCount: Number(acc.owners) || 0,
-        registeredClientsCount: Number(acc.clients) || 0,
-        accountsTotal: Number(acc.total) || 0,
-        accountsActive: Number(acc.active) || 0,
-        accountsPendingApproval: Number(acc.pending) || 0,
-        accountsSuspended: Number(acc.suspended) || 0,
-        enquiriesTotal: Number(enq.total) || 0,
-        enquiriesOpen: Number(enq.open) || 0,
-        reverificationRequestsOpen: Number(rev.open) || 0,
-      };
+        return {
+          propertiesTotal: Number(p.total) || 0,
+          propertiesPublished: publishedCount,
+          propertiesVerifiedUnpublished: Number(p.verified_unpublished) || 0,
+          propertiesConfirmedAvailable: publishedCount,
+          propertiesReverification: Number(p.reverification) || 0,
+          propertiesSourceMissing: Number(p.source_missing) || 0,
+          propertiesClosedOrArchived: Number(p.closed) || 0,
+          incompleteInventoryCount: incompleteState.incompleteRecords.length,
+          projectsTotal: Number(prj.total) || 0,
+          projectsCommercial: Number(prj.commercial) || 0,
+          projectsResidential: Number(prj.residential) || 0,
+          brokersDirectoryTotal: Number(brk.total) || 0,
+          registeredBrokersCount: Number(acc.brokers) || 0,
+          registeredOwnersCount: Number(acc.owners) || 0,
+          registeredClientsCount: Number(acc.clients) || 0,
+          accountsTotal: Number(acc.total) || 0,
+          accountsActive: Number(acc.active) || 0,
+          accountsPendingApproval: Number(acc.pending) || 0,
+          accountsSuspended: Number(acc.suspended) || 0,
+          enquiriesTotal: Number(enq.total) || 0,
+          enquiriesOpen: Number(enq.open) || 0,
+          reverificationRequestsOpen: Number(rev.open) || 0,
+        };
+      });
     },
 
     async recordAuditLog(entry: AuditLogEntry): Promise<void> {

@@ -83,16 +83,52 @@ export function createDeveloperRouter(deps: DeveloperRouterDeps): {
     return p;
   }
 
+  let publicDevelopersCache: {
+    epochKey: string;
+    expiresAt: number;
+    payload: { ok: true; developers: ReturnType<typeof sanitizeDeveloperForPublic>[] };
+  } | null = null;
+
+  adminRouter.use((req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
+      publicDevelopersCache = null;
+      res.on('finish', () => {
+        publicDevelopersCache = null;
+      });
+    }
+    next();
+  });
+
   // Public developer directory (active only, non-PII)
   publicRouter.get('/', async (_req, res) => {
-    res.set('Cache-Control', 'private, no-store');
+    res.set('Cache-Control', 'public, max-age=120, stale-while-revalidate=600');
     try {
+      const canCache = typeof deps.db.getEgressCacheEpoch === 'function';
+      const epochKey = canCache ? String(deps.db.getEgressCacheEpoch!('projects')) : '';
+      if (
+        canCache &&
+        publicDevelopersCache &&
+        publicDevelopersCache.epochKey === epochKey &&
+        Date.now() < publicDevelopersCache.expiresAt
+      ) {
+        res.json(publicDevelopersCache.payload);
+        return;
+      }
       const all = await loadDevelopers();
       const developers = all
         .filter((d) => d.archiveStatus !== 'Archived')
         .map(sanitizeDeveloperForPublic);
-      res.json({ ok: true, developers });
+      const payload = { ok: true as const, developers };
+      if (canCache && String(deps.db.getEgressCacheEpoch!('projects')) === epochKey) {
+        publicDevelopersCache = {
+          epochKey,
+          expiresAt: Date.now() + 120_000,
+          payload,
+        };
+      }
+      res.json(payload);
     } catch {
+      res.set('Cache-Control', 'no-store');
       res.status(503).json({ ok: false, code: 'DEVELOPERS_UNAVAILABLE', developers: [] });
     }
   });
