@@ -2993,6 +2993,30 @@ export const tlcApi = {
     });
   },
 
+  async getDuplicateProjectsAudit() {
+    return apiRequest<{
+      ok: boolean;
+      report: import('../utils/projectDuplicateAudit').DuplicateProjectAuditReport;
+    }>('/api/admin/projects/duplicates-audit', { cache: 'no-store' });
+  },
+
+  async executeProjectMerge(payload: {
+    duplicateId: string;
+    masterId: string;
+    reason?: string;
+  }) {
+    return apiRequest<{
+      ok: boolean;
+      duplicateId: string;
+      masterId: string;
+      propertiesRepointed: number;
+      mediaRepointed: number;
+    }>('/api/admin/projects/merge-execute', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   async getPublicProjectBrochurePages(slugOrId: string) {
     return apiRequest<{
       ok: boolean;

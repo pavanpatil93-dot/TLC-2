@@ -132,9 +132,15 @@ export function normalizeMahaRera(raw?: string | null): string {
   const cleaned = String(raw || '')
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, '');
-  if (!cleaned || cleaned.length < 8) return '';
-  if (/^(NA|NONE|EXEMPT|PENDING|PRERERA|NOTAPPLICABLE|TBD)/.test(cleaned)) return '';
-  return cleaned;
+  if (!cleaned || cleaned.length < 11) return '';
+  if (
+    /^(NA|NONE|EXEMPT|PENDING|PRERERA|NOTAPPLICABLE|TBD|ONREQUEST|VERIFICATIONPENDING|UNDERPROCESS|APPLIED|NOTREGISTERED|TOBEAPPLIED|WILLBEUPDATED)/.test(
+      cleaned
+    )
+  ) {
+    return '';
+  }
+  return /^P\d{10,12}$/.test(cleaned) ? cleaned : '';
 }
 
 export interface PhaseTowerSignature {

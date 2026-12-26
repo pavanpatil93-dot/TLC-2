@@ -5,6 +5,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  GitMerge,
   LayoutGrid,
   List as ListIcon,
   MapPin,
@@ -37,6 +38,9 @@ const LazyDeveloperInviteModal = React.lazy(() =>
 );
 const LazyProjectCompareDrawer = React.lazy(
   () => import('../components/ProjectCompareDrawer')
+);
+const LazyDuplicateMergeModal = React.lazy(
+  () => import('../components/DuplicateMergeModal')
 );
 
 export type AdminProjectQueueFilter =
@@ -140,6 +144,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
   }, []);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [duplicateMergeOpen, setDuplicateMergeOpen] = useState(false);
 
   // Directory filters
   const [search, setSearch] = useState('');
@@ -609,17 +614,28 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
 
             <div className="flex items-center gap-2 shrink-0 ml-auto">
               {!publicViewMode && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingProject(null);
-                    setCreatingProject(true);
-                  }}
-                  className="h-9 px-3 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-white text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>+ Add Project</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setDuplicateMergeOpen(true)}
+                    className="h-9 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#FAF9F6] text-[#202629] dark:text-[#F5F5F2] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <GitMerge className="w-3.5 h-3.5 text-[#E96932]" />
+                    <span className="hidden sm:inline">Merge Duplicates</span>
+                    <span className="sm:hidden">Dupes</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingProject(null);
+                      setCreatingProject(true);
+                    }}
+                    className="h-9 px-3 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-white text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>+ Add Project</span>
+                  </button>
+                </>
               )}
               <button
                 type="button"
@@ -1173,6 +1189,15 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
               developerName: inviteProject.developerName,
             }}
             onClose={() => setInviteProject(null)}
+          />
+        </Suspense>
+      )}
+
+      {duplicateMergeOpen && (
+        <Suspense fallback={null}>
+          <LazyDuplicateMergeModal
+            open={duplicateMergeOpen}
+            onClose={() => setDuplicateMergeOpen(false)}
           />
         </Suspense>
       )}
