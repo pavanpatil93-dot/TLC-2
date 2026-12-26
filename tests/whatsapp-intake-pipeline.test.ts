@@ -99,7 +99,7 @@ function makeCompleteExtraction(overrides?: {
     },
     parsed: {
       kind: 'supply',
-      brand: 'tlc',
+      brand: 'TLC',
       project: {
         name: 'Epitome Business Centre',
         developer: 'Epitome Group',
