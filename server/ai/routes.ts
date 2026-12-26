@@ -12,6 +12,7 @@ import {
   extractWhatsAppPropertyMessages,
 } from './propertyExtractor.js';
 import { extractShareIntakePackage } from './shareIntakeExtractor.js';
+import { stripBase64FromResponse } from '../../src/utils/aiPropertyParser.js';
 import {
   type AiRateLimiter,
   createAiRateLimiter,
@@ -300,7 +301,8 @@ export function createAiRouter(deps: CreateAiRouterDeps = {}): Router {
         config: resolveConfig(),
         clientOverride: deps.clientOverride,
       });
-      res.json({ ok: true, result });
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.json({ ok: true, result: stripBase64FromResponse(result) });
     } catch (err) {
       handleAiRouteError(res, err);
     }

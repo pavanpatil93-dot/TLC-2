@@ -2983,6 +2983,7 @@ export const tlcApi = {
         };
         missingForProject: Array<{ field: string; label: string; requiredFor: 'project' | 'unit' | 'both' }>;
         missingForUnit: Array<{ field: string; label: string; requiredFor: 'project' | 'unit' | 'both' }>;
+        parsed?: import('../utils/aiPropertyParser').AiPropertyParsePayload;
         usedAi: boolean;
         warnings: string[];
       };

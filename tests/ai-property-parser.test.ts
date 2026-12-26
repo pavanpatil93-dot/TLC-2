@@ -1,0 +1,381 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import express from 'express';
+import {
+  SQM_TO_SQFT,
+  calculateCadAreaFromDimensions,
+  calculateGrossYieldPct,
+  computeParserMissingFields,
+  deterministicParsePropertyUpload,
+  parseIndianMoney,
+  parseTransposedCostSheetText,
+  stripBase64FromResponse,
+} from '../src/utils/aiPropertyParser.js';
+import { extractShareIntakePackage } from '../server/ai/shareIntakeExtractor.js';
+import { createAiRouter } from '../server/ai/routes.js';
+import type { GeminiInteractionsClient } from '../server/ai/client.js';
+
+test('parseIndianMoney parses Lac, Lakh, Cr, Crore, formatted INR commas, and rejects unknown values without returning 0', () => {
+  assert.equal(parseIndianMoney('1.5 Lac'), 150_000);
+  assert.equal(parseIndianMoney('₹2.25 Lakhs'), 225_000);
+  assert.equal(parseIndianMoney('3.2 Cr'), 32_000_000);
+  assert.equal(parseIndianMoney('Rs. 1.05 Crore'), 10_500_000);
+  assert.equal(parseIndianMoney('₹1,12,00,000'), 11_200_000);
+  assert.equal(parseIndianMoney('85K'), 85_000);
+  assert.equal(parseIndianMoney('On Request'), null);
+  assert.equal(parseIndianMoney('N/A'), null);
+  assert.equal(parseIndianMoney(''), null);
+  assert.equal(parseIndianMoney(0), null);
+});
+
+test('multi-unit stacked flyer parses units[] array and separates contacts_vault[]', () => {
+  const flyerText = [
+    'Platinum Capital',
+    'Kharadi, Pune | MahaRERA: P52100028491',
+    'Unit 4: 1,200 sq.ft carpet | Rent: ₹1.2 Lac | Asking Price: ₹2.4 Cr',
+    'Unit 2: 950 sq.ft carpet | Rent: ₹95,000 | Pre-Leased',
+    'Unit 3: 1,500 sq.ft built-up | Asking Price: ₹3 Cr',
+    'Broker: Rajesh Sharma Realty +91 98220 44112',
+  ].join('\n');
+
+  const parsed = deterministicParsePropertyUpload({ text: flyerText });
+  assert.equal(parsed.kind, 'supply');
+  assert.equal(parsed.project.micro_market, 'Kharadi');
+  assert.equal(parsed.project.maharera, 'P52100028491');
+  assert.ok(parsed.units.length >= 3, `Expected >= 3 units, got ${parsed.units.length}`);
+
+  const u4 = parsed.units.find((u) => u.unit_number === '4');
+  assert.ok(u4);
+  assert.equal(u4.carpet_sqft, 1200);
+  assert.equal(u4.area_basis, 'carpet');
+  assert.equal(u4.rent_monthly, 120_000);
+  assert.equal(u4.asking_price, 24_000_000);
+  assert.equal(u4.gross_yield_pct, 6);
+
+  const u2 = parsed.units.find((u) => u.unit_number === '2');
+  assert.ok(u2);
+  assert.equal(u2.rent_monthly, 95_000);
+  assert.equal(u2.asking_price, null);
+  assert.equal(u2.gross_yield_pct, null);
+
+  assert.equal(parsed.contacts_vault.length, 1);
+  assert.equal(parsed.contacts_vault[0].phone, '9822044112');
+});
+
+test('transposed cost sheet parses columns as units, embedded parking note, and separates 12% commercial vs 5% residential GST cues', () => {
+  const commercialSheet = [
+    'Particulars | Unit 601 | Unit 602',
+    'Carpet Area | 1,000 | 1,250',
+    'Saleable Area | 1,400 | 1,750',
+    'PSF Rate | 12,000 | 12,500',
+    'Agreement Value | ₹1,68,00,000 (incl. 1 covered parking) | ₹2,18,75,000 (incl. 2 covered parking)',
+    'Stamp Duty | ₹11,76,000 | ₹15,31,250',
+    'GST (12%) | ₹20,16,000 | ₹26,25,000',
+    'Registration | ₹30,000 | ₹30,000',
+  ].join('\n');
+
+  const units = parseTransposedCostSheetText(commercialSheet);
+  assert.equal(units.length, 2);
+  assert.equal(units[0].unit_number, '601');
+  assert.equal(units[0].carpet_sqft, 1000);
+  assert.equal(units[0].saleable_sqft, 1400);
+  assert.equal(units[0].cost_breakdown?.psf, 12000);
+  assert.equal(units[0].cost_breakdown?.agreement_value, 16_800_000);
+  assert.equal(units[0].cost_breakdown?.stamp_duty, 1_176_000);
+  assert.equal(units[0].cost_breakdown?.gst, 2_016_000);
+  assert.equal(units[0].cost_breakdown?.gst_rate_pct, 12);
+  assert.equal(units[0].cost_breakdown?.gst_segment_cue, 'commercial');
+  assert.equal(units[0].cost_breakdown?.registration, 30_000);
+  assert.match(units[0].parking_note || '', /1 covered parking/i);
+
+  const residentialSheet = [
+    'Particulars | Flat 301 | Flat 302',
+    'Carpet | 850 | 950',
+    'GST (5%) | ₹4,50,000 | ₹5,00,000',
+  ].join('\n');
+  const resUnits = parseTransposedCostSheetText(residentialSheet);
+  assert.equal(resUnits[0].cost_breakdown?.gst_rate_pct, 5);
+  assert.equal(resUnits[0].cost_breakdown?.gst_segment_cue, 'residential');
+});
+
+test('range & mandate posters are marked kind: "demand" without forcing a single supply unit', () => {
+  const demandText = 'URGENT REQUIREMENT\nOffice space wanted in Baner\n600 - 5,000 sq.ft.\nBrand: Ascend';
+  const parsed = deterministicParsePropertyUpload({ text: demandText });
+  assert.equal(parsed.kind, 'demand');
+  assert.equal(parsed.brand, 'ascend');
+  assert.equal(parsed.project.micro_market, 'Baner');
+  assert.equal(parsed.units[0]?.area_range_sqft, '600 - 5,000 sq.ft.');
+  assert.equal(parsed.units[0]?.transaction_type, 'demand');
+  assert.ok(!parsed.missing_fields.includes('unit.unit_number'));
+  assert.ok(!parsed.missing_fields.includes('project.maharera'));
+});
+
+test('F&B, retail, and whole-building flyers preserve features and asset types', () => {
+  const fnbText =
+    'Aurea High Street\nKoregaon Park\n5-floor building lease with Loft, Mezzanine, Liquor Licence and 45 Workstations';
+  const parsed = deterministicParsePropertyUpload({ text: fnbText });
+  assert.equal(parsed.brand, 'aurea');
+  const feats = parsed.units[0]?.features || [];
+  assert.ok(feats.includes('Loft'));
+  assert.ok(feats.includes('Mezzanine'));
+  assert.ok(feats.includes('Liquor Licence'));
+  assert.ok(feats.includes('45 Workstations'));
+  assert.ok(feats.includes('Whole Building'));
+  assert.equal(parsed.units[0]?.asset_type, 'Whole Building');
+});
+
+test('CAD plan math uses exact 1 sq.m. = 10.7639 sq.ft. conversion and preserves Existing vs Proposed labels', () => {
+  assert.equal(SQM_TO_SQFT, 10.7639);
+  const cad = calculateCadAreaFromDimensions(10, 12, 'm', 35);
+  assert.equal(cad.areaSqm, 120);
+  assert.equal(cad.areaSqft, Math.round(120 * 10.7639 * 100) / 100);
+  assert.equal(cad.estimatedBuiltUpSqft, Math.round(cad.areaSqft * 1.35 * 100) / 100);
+
+  const planText = 'Omicron Commerz\nUnit 601 Proposed Floor Plan\n10m x 12m\nBaner';
+  const parsed = deterministicParsePropertyUpload({ text: planText });
+  assert.equal(parsed.kind, 'floor_plan');
+  assert.equal(parsed.units[0]?.plan_status, 'Proposed');
+  assert.equal(parsed.units[0]?.carpet_sqft, cad.areaSqft);
+  assert.match(parsed.units[0]?.dimensions_label || '', /120 sq\.m\./);
+
+  const existingPlan = deterministicParsePropertyUpload({ text: 'Unit 602 Existing layout 8m × 10m' });
+  assert.equal(existingPlan.units[0]?.plan_status, 'Existing');
+});
+
+test('gross_yield_pct only calculates when both monthly rent and asking price exist', () => {
+  assert.equal(calculateGrossYieldPct(100_000, 15_000_000), 8);
+  assert.equal(calculateGrossYieldPct(100_000, null), null);
+  assert.equal(calculateGrossYieldPct(null, 15_000_000), null);
+  assert.equal(calculateGrossYieldPct(0, 15_000_000), null);
+});
+
+test('stripBase64FromResponse removes base64 payloads and data URLs recursively', () => {
+  const dirty = {
+    ok: true,
+    base64Data: 'AAAA',
+    pdfDataUrl: 'data:application/pdf;base64,JVBERi0x',
+    nested: {
+      preview: 'data:image/webp;base64,UklGR',
+      safe: 'Platinum Capital',
+    },
+  };
+  const clean = stripBase64FromResponse(dirty) as Record<string, unknown>;
+  assert.equal('base64Data' in clean, false);
+  assert.equal('pdfDataUrl' in clean, false);
+  assert.equal((clean.nested as Record<string, unknown>).preview, '[STRIPPED_BASE64]');
+  assert.equal((clean.nested as Record<string, unknown>).safe, 'Platinum Capital');
+});
+
+test('extractShareIntakePackage keeps raw phones out of Gemini prompt while populating contacts_vault[] and parsed.units[]', async () => {
+  let capturedPromptText = '';
+  const mockClient: GeminiInteractionsClient = {
+    interactions: {
+      create: async (req) => {
+        const parts = Array.isArray(req.input) ? req.input : [];
+        capturedPromptText = parts
+          .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
+          .map((p) => p.text)
+          .join('\n');
+        return {
+          output_text: JSON.stringify({
+            kind: 'supply',
+            brand: 'tlc',
+            phaseOrTower: 'Phase 2',
+            projectName: 'Omicron Commerz',
+            developerName: 'Omicron Group',
+            mahareraNumber: 'P52100099999',
+            microMarket: 'Baner',
+            address: null,
+            totalTowers: null,
+            totalFloors: null,
+            totalUnits: null,
+            possessionStatus: 'Ready to Move',
+            possessionDate: null,
+            unitSizes: null,
+            typicalFloorPlate: null,
+            carpetAreaSqft: 1100,
+            loadingPercent: null,
+            parkingRatio: null,
+            powerBackup: null,
+            floorHeight: null,
+            askingPsf: 110,
+            askingRent: null,
+            amenities: [],
+            highlights: [],
+            description: 'Corner offices on Baner main road.',
+            units: [
+              {
+                unit_number: '601',
+                floor: '6th Floor',
+                label: 'Unit 601',
+                asset_type: 'Office',
+                transaction_type: 'pre_leased',
+                area_sqft: 1100,
+                area_basis: 'carpet',
+                carpet_sqft: 1100,
+                usable_sqft: null,
+                built_up_sqft: null,
+                saleable_sqft: null,
+                area_range_sqft: null,
+                dimensions_label: null,
+                plan_status: 'Existing',
+                rent_monthly: 100_000,
+                deposit: 600_000,
+                maintenance: null,
+                cam: null,
+                escalation: '5% p.a.',
+                lock_in_years: 3,
+                lease_years: 5,
+                asking_price: 15_000_000,
+                parking_note: '1 covered parking',
+                features: ['Pre-Leased'],
+                tenant_name: null,
+                cost_breakdown: null,
+              },
+              {
+                unit_number: '602',
+                floor: '6th Floor',
+                label: 'Unit 602',
+                asset_type: 'Office',
+                transaction_type: 'sale',
+                area_sqft: 1200,
+                area_basis: 'carpet',
+                carpet_sqft: 1200,
+                usable_sqft: null,
+                built_up_sqft: null,
+                saleable_sqft: null,
+                area_range_sqft: null,
+                dimensions_label: null,
+                plan_status: 'Proposed',
+                rent_monthly: null,
+                deposit: null,
+                maintenance: null,
+                cam: null,
+                escalation: null,
+                lock_in_years: null,
+                lease_years: null,
+                asking_price: 0,
+                parking_note: null,
+                features: [],
+                tenant_name: null,
+                cost_breakdown: null,
+              },
+            ],
+          }),
+        };
+      },
+    },
+  };
+
+  const result = await extractShareIntakePackage({
+    text: 'Omicron Commerz Phase 2 Baner\nCall Broker Amit 9822011223',
+    clientOverride: mockClient,
+  });
+
+  // Raw phone must NEVER appear in Gemini prompt
+  assert.equal(capturedPromptText.includes('9822011223'), false);
+  // Vault must still capture the phone strictly separated
+  assert.equal(result.parsed.contacts_vault.length, 1);
+  assert.equal(result.parsed.contacts_vault[0].phone, '9822011223');
+  assert.equal(result.parsed.units.length, 2);
+  assert.equal(result.parsed.units[0].gross_yield_pct, 8);
+  // Zero must never be persisted for unknown asking_price
+  assert.equal(result.parsed.units[1].asking_price, null);
+  assert.equal(result.parsed.units[1].gross_yield_pct, null);
+  assert.equal(result.parsed.project.phase_or_tower, 'Phase 2');
+  assert.equal(result.extracted.projectName, 'Omicron Commerz');
+});
+
+test('POST /api/ai/assistant/extract-share-intake sets Cache-Control: private, no-store', async () => {
+  const app = express();
+  app.use(
+    '/api/ai/assistant',
+    createAiRouter({
+      clientOverride: {
+        interactions: {
+          create: async () => ({
+            output_text: JSON.stringify({
+              projectName: 'PKC Shops',
+              developerName: null,
+              mahareraNumber: null,
+              microMarket: 'Viman Nagar',
+              address: null,
+              totalTowers: null,
+              totalFloors: null,
+              totalUnits: null,
+              possessionStatus: null,
+              possessionDate: null,
+              unitSizes: null,
+              typicalFloorPlate: null,
+              carpetAreaSqft: null,
+              loadingPercent: null,
+              parkingRatio: null,
+              powerBackup: null,
+              floorHeight: null,
+              askingPsf: null,
+              askingRent: null,
+              amenities: [],
+              highlights: [],
+              description: null,
+            }),
+          }),
+        },
+      },
+    })
+  );
+
+  const server = app.listen(0);
+  const addr = server.address();
+  const port = typeof addr === 'object' && addr ? addr.port : 0;
+
+  try {
+    const resp = await fetch(`http://127.0.0.1:${port}/api/ai/assistant/extract-share-intake`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'PKC Shops Viman Nagar' }),
+    });
+    assert.equal(resp.status, 200);
+    assert.equal(resp.headers.get('cache-control'), 'private, no-store');
+    const json = (await resp.json()) as {
+      ok: boolean;
+      result: { parsed?: { missing_fields: string[] } };
+    };
+    assert.equal(json.ok, true);
+    assert.ok(Array.isArray(json.result.parsed?.missing_fields));
+  } finally {
+    server.close();
+  }
+});
+
+test('ShareIntakeScreen wires dynamic missing-field rendering, multi-unit checklist, vault, and duplicate guard', () => {
+  const src = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/screens/ShareIntakeScreen.tsx'),
+    'utf8'
+  );
+  assert.match(src, /data-missing-fields-card="true"/);
+  assert.match(src, /data-missing-input=/);
+  assert.match(src, /data-parsed-units-list="true"/);
+  assert.match(src, /data-contacts-vault="true"/);
+  assert.match(src, /Found \$\{parsed\.units\.length\} units/);
+  assert.match(src, /findLikelyDuplicateProjects/);
+  assert.match(src, /computeParserMissingFields/);
+  assert.match(src, /\.slice\(0, 8\)/);
+
+  const missing = computeParserMissingFields({
+    kind: 'supply',
+    project: { name: null, developer: null, micro_market: null, maharera: null, phase_or_tower: null },
+    units: [],
+    contacts_vault: [],
+  });
+  assert.deepEqual(missing, [
+    'project.name',
+    'project.micro_market',
+    'project.maharera',
+    'unit.unit_number',
+    'unit.area_sqft',
+    'unit.area_basis',
+    'contacts_vault',
+  ]);
+});
