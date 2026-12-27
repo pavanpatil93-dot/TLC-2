@@ -3025,6 +3025,13 @@ export const tlcApi = {
     });
   },
 
+  async deleteWhatsappIntakeQueueItem(id: string) {
+    return apiRequest<{ ok: boolean; deleted: boolean }>(
+      `/api/admin/whatsapp-intake/queue/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
+  },
+
   async getDuplicateProjectsAudit() {
     return apiRequest<{
       ok: boolean;

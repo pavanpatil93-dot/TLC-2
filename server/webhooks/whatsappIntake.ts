@@ -21,6 +21,8 @@ export const DEFAULT_PUBLIC_SITE_URL = 'https://www.theleasingcompany.in';
 export const DEFAULT_GRAPH_API_VERSION = 'v21.0';
 export const DEFAULT_STORAGE_BUCKET = 'tlc-media';
 export const DEFAULT_INTERNAL_TEAM_PHONES: readonly string[] = ['9766880099', '9766080099'];
+export const WA_TRIGGER_REGEX = /\btlc\s*27\b/i;
+export const WA_BUFFER_TTL_MS = 90_000;
 
 export type WhatsAppIntakeMessageType = 'text' | 'image' | 'document' | 'unsupported';
 export type WhatsAppIntakeStatus = 'queued' | 'processing' | 'published' | 'needs_review' | 'failed';
@@ -84,6 +86,7 @@ export interface WhatsAppIntakeQueueStore {
     >
   ): Promise<WhatsAppIntakeQueueRow | null>;
   listRecent(limit?: number): Promise<WhatsAppIntakeQueueRow[]>;
+  deleteById(id: string): Promise<boolean>;
 }
 
 export interface DownloadedWhatsAppMedia {
@@ -143,6 +146,10 @@ export interface WhatsAppIntakeDeps {
       contactsVault: ParsedContactVaultItem[];
     }
   ) => Promise<PublicAutoPublishResult>;
+  isAuthorizedStaffSender?: (senderPhone: string | null) => Promise<boolean>;
+  requireTriggerKeyword?: boolean;
+  triggerBufferTtlMs?: number;
+  nowMs?: () => number;
   verifyToken?: string;
   appSecret?: string;
   internalTeamPhones?: readonly string[];
@@ -315,6 +322,70 @@ function normalizePhoneDigits(raw: string | null | undefined): string {
   if (digits.length > 10 && digits.startsWith('91')) return digits.slice(-10);
   if (digits.length > 10 && digits.startsWith('0')) return digits.slice(-10);
   return digits;
+}
+
+export function stripUntrustedTags(raw: string | null | undefined): string {
+  return String(raw || '')
+    .replace(/<\/?UNTRUSTED_INPUT[^>]*>/gi, ' ')
+    .replace(/\[TAG_REMOVED\]/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function stripTriggerKeyword(raw: string | null | undefined): string {
+  return String(raw || '')
+    .replace(/\btlc\s*27\b/gi, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n\s*\n+/g, '\n')
+    .trim();
+}
+
+export function formatIntakeTitleFallback(params: {
+  projectName?: string | null;
+  unitLabel?: string | null;
+  microMarket?: string | null;
+  rawText?: string | null;
+}): string {
+  const project = stripUntrustedTags(params.projectName);
+  const unit = stripUntrustedTags(params.unitLabel);
+  if (project) {
+    return unit ? `${project} — ${unit}` : project;
+  }
+  const micro = stripUntrustedTags(params.microMarket);
+  if (micro) return micro;
+  const cleanedRaw = stripTriggerKeyword(stripUntrustedTags(params.rawText));
+  const firstFiveWords = cleanedRaw
+    ? cleanedRaw.split(/\s+/).filter(Boolean).slice(0, 5).join(' ')
+    : '';
+  return firstFiveWords || 'New WhatsApp Forward';
+}
+
+export function createPostgresStaffSenderAuthorizer(
+  pool: Pool
+): (senderPhone: string | null) => Promise<boolean> {
+  return async (senderPhone) => {
+    const normalized = normalizePhoneDigits(senderPhone);
+    if (!normalized || normalized.length < 10) return false;
+    const res = await pool.query(
+      `SELECT 1
+       FROM public.tlc_user_profiles
+       WHERE LOWER(COALESCE(status, '')) = 'active'
+         AND UPPER(COALESCE(role, '')) IN (
+           'SUPER_ADMIN',
+           'ADMIN',
+           'TEAM_MEMBER',
+           'EMPLOYEE',
+           'STAFF',
+           'MANAGER',
+           'OPS',
+           'DEVELOPER_ADMIN'
+         )
+         AND RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = $1
+       LIMIT 1`,
+      [normalized]
+    );
+    return res.rows.length > 0;
+  };
 }
 
 export function isInternalTeamSender(
@@ -501,6 +572,14 @@ export function createPostgresWhatsAppIntakeQueueStore(pool: Pool): WhatsAppInta
       );
       return res.rows.map(mapQueueRow);
     },
+
+    async deleteById(id) {
+      const res = await pool.query(
+        'DELETE FROM public.whatsapp_intake_queue WHERE id = $1 RETURNING id',
+        [id]
+      );
+      return (res.rowCount ?? res.rows.length) > 0;
+    },
   };
 }
 
@@ -571,6 +650,14 @@ export function createInMemoryWhatsAppIntakeQueueStore(): WhatsAppIntakeQueueSto
         .sort((a, b) => b.created_at.localeCompare(a.created_at))
         .slice(0, Math.max(1, Math.min(200, Math.floor(limit))))
         .map((r) => structuredClone(r));
+    },
+
+    async deleteById(id) {
+      const existing = rows.get(id);
+      if (!existing) return false;
+      rows.delete(id);
+      byWaId.delete(existing.wa_message_id);
+      return true;
     },
   };
 }
@@ -991,15 +1078,18 @@ export async function processQueuedWhatsAppMessage(
     });
 
     const primaryUnit = normalizedParsed.units[0] ?? null;
-    const projectName = (normalizedParsed.project.name || extraction.extracted.projectName || '').trim();
-    const microMarket = (
-      normalizedParsed.project.micro_market ||
-      extraction.extracted.microMarket ||
-      ''
-    ).trim();
-    const title = [projectName, primaryUnit?.label || primaryUnit?.unit_number]
-      .filter(Boolean)
-      .join(' — ') || 'Untitled TLC WhatsApp Draft';
+    const projectName = stripUntrustedTags(
+      normalizedParsed.project.name || extraction.extracted.projectName
+    );
+    const microMarket = stripUntrustedTags(
+      normalizedParsed.project.micro_market || extraction.extracted.microMarket
+    );
+    const title = formatIntakeTitleFallback({
+      projectName,
+      unitLabel: primaryUnit?.label || primaryUnit?.unit_number,
+      microMarket,
+      rawText: row.raw_text,
+    });
 
     // Strip base64 and vault from evidence before persisting parsed snapshot (vault stored in its own column).
     const safeEvidence = stripVaultFromPayload({
@@ -1135,6 +1225,10 @@ export async function processQueuedWhatsAppMessage(
 export function createWhatsAppIntakeRouter(deps: WhatsAppIntakeDeps): Router {
   const router = Router();
   const logger = deps.logger ?? console;
+  const senderBuffers = new Map<
+    string,
+    Array<{ msg: IncomingWhatsAppMessage; receivedAt: number }>
+  >();
 
   // 1. Meta webhook verification handshake
   router.get('/api/webhooks/whatsapp-intake', (req: Request, res: Response) => {
@@ -1199,11 +1293,70 @@ export function createWhatsAppIntakeRouter(deps: WhatsAppIntakeDeps): Router {
       const incoming = extractIncomingWhatsAppMessages(payload);
       let queued = 0;
       let ignored = 0;
+      let buffered = 0;
       const toProcess: WhatsAppIntakeQueueRow[] = [];
+      const requireTrigger = Boolean(deps.requireTriggerKeyword);
+      const bufferTtlMs = deps.triggerBufferTtlMs ?? WA_BUFFER_TTL_MS;
+      const nowFn = deps.nowMs ?? (() => Date.now());
+      const now = nowFn();
 
       try {
         for (const msg of incoming) {
-          const result = await deps.queueStore.enqueueIfAbsent(msg);
+          if (deps.isAuthorizedStaffSender) {
+            const allowed = await deps.isAuthorizedStaffSender(msg.sender_phone);
+            if (!allowed) {
+              ignored += 1;
+              logger.info('[wa-intake] ignored external sender');
+              continue;
+            }
+          }
+
+          if (!requireTrigger) {
+            const result = await deps.queueStore.enqueueIfAbsent(msg);
+            if (result.inserted) {
+              queued += 1;
+              toProcess.push(result.row);
+            } else {
+              ignored += 1;
+            }
+            continue;
+          }
+
+          const senderKey = normalizePhoneDigits(msg.sender_phone) || msg.wa_message_id;
+          const existingBuffer = (senderBuffers.get(senderKey) ?? []).filter(
+            (item) => now - item.receivedAt <= bufferTtlMs
+          );
+          const hasTrigger = WA_TRIGGER_REGEX.test(msg.raw_text ?? '');
+
+          if (!hasTrigger) {
+            existingBuffer.push({ msg, receivedAt: now });
+            senderBuffers.set(senderKey, existingBuffer);
+            buffered += 1;
+            continue;
+          }
+
+          // Trigger received: bundle all buffered items + triggering message into one queue draft.
+          const bundleItems = [...existingBuffer.map((b) => b.msg), msg];
+          senderBuffers.delete(senderKey);
+
+          const combinedText = bundleItems
+            .map((item) => stripTriggerKeyword(item.raw_text))
+            .filter(Boolean)
+            .join('\n')
+            .trim();
+          const primaryMedia = bundleItems.find(
+            (item) => (item.message_type === 'document' || item.message_type === 'image') && item.media_id
+          );
+          const bundledMsg: IncomingWhatsAppMessage = {
+            wa_message_id: msg.wa_message_id,
+            sender_phone: msg.sender_phone,
+            message_type: primaryMedia ? primaryMedia.message_type : 'text',
+            raw_text: combinedText || null,
+            media_id: primaryMedia?.media_id ?? null,
+            media_mime: primaryMedia?.media_mime ?? null,
+          };
+
+          const result = await deps.queueStore.enqueueIfAbsent(bundledMsg);
           if (result.inserted) {
             queued += 1;
             toProcess.push(result.row);
@@ -1221,10 +1374,10 @@ export function createWhatsAppIntakeRouter(deps: WhatsAppIntakeDeps): Router {
       }
 
       logger.info(
-        `[wa-intake] POST webhook status=200 messageCount=${incoming.length} queued=${queued} ignored=${ignored} bodyBytes=${rawBody.length}`
+        `[wa-intake] POST webhook status=200 messageCount=${incoming.length} queued=${queued} buffered=${buffered} ignored=${ignored} bodyBytes=${rawBody.length}`
       );
       res.setHeader('Cache-Control', 'private, no-store');
-      res.status(200).json({ ok: true, queued, ignored });
+      res.status(200).json({ ok: true, queued, buffered, ignored });
 
       // Non-blocking background processing after HTTP 200 is sent.
       for (const row of toProcess) {

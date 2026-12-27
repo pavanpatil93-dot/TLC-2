@@ -68,6 +68,7 @@ import { createBrochureRouter } from './brochureRoute.js';
 import {
   createInMemoryWhatsAppIntakeQueueStore,
   createMetaCloudMediaAdapter,
+  createPostgresStaffSenderAuthorizer,
   createPostgresWhatsAppIntakeQueueStore,
   createWhatsAppIntakeRouter,
 } from './webhooks/whatsappIntake.js';
@@ -700,6 +701,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     createWhatsAppIntakeRouter({
       queueStore: waIntakeQueueStore,
       mediaAdapter: createMetaCloudMediaAdapter({ serverConfig: config }),
+      isAuthorizedStaffSender: waIntakePool
+        ? createPostgresStaffSenderAuthorizer(waIntakePool)
+        : undefined,
+      requireTriggerKeyword: true,
     })
   );
 
@@ -746,6 +751,36 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           return;
         }
         res.status(500).json({ error: 'Failed to load WhatsApp intake queue.' });
+      }
+    }
+  );
+
+  app.delete(
+    '/api/admin/whatsapp-intake/queue/:id',
+    requirePermission(
+      (p) =>
+        p.tokenVerified === true &&
+        p.status === 'Active' &&
+        isStaffRole(p.role) &&
+        p.role !== UserRole.READ_ONLY,
+      'Deleting WhatsApp Intake Queue records is restricted to active TLC staff.'
+    ),
+    async (req, res) => {
+      try {
+        const id = String(req.params.id || '').trim();
+        if (!id) {
+          res.status(400).json({ error: 'Queue item id is required.' });
+          return;
+        }
+        const deleted = await waIntakeQueueStore.deleteById(id);
+        if (!deleted) {
+          res.status(404).json({ error: 'Queue record not found.' });
+          return;
+        }
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.json({ ok: true, deleted: true });
+      } catch {
+        res.status(500).json({ error: 'Failed to delete WhatsApp intake queue record.' });
       }
     }
   );

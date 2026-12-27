@@ -309,7 +309,10 @@ export function normalizeShareIntakeFields(raw: Record<string, unknown>): ShareI
 
 export function deterministicExtractShareText(rawText: string): ShareIntakeExtractedFields {
   const out = emptyExtractedFields();
-  const normalized = normalizeDevanagariDigits(String(rawText || '')).trim();
+  const normalized = normalizeDevanagariDigits(String(rawText || ''))
+    .replace(/<\/?UNTRUSTED_INPUT[^>]*>/gi, ' ')
+    .replace(/\[TAG_REMOVED\]/gi, ' ')
+    .trim();
   if (!normalized) return out;
 
   const reraMatch = normalized.toUpperCase().match(/\bP5\d{9,11}\b/);
@@ -359,7 +362,12 @@ export function deterministicExtractShareText(rawText: string): ShareIntakeExtra
     if (Number.isFinite(num) && num >= 0 && num <= 70) out.loadingPercent = num;
   }
 
-  if (/\bready to move\b/i.test(normalized)) out.possessionStatus = 'Ready to Move';
+  if (/\bbare\s*shell\b/i.test(normalized)) out.possessionStatus = 'Ready to Move (Bare Shell)';
+  else if (/\bwarm\s*shell\b/i.test(normalized)) out.possessionStatus = 'Ready to Move (Warm Shell)';
+  else if (/\bsemi[\s-]*furnished\b/i.test(normalized)) out.possessionStatus = 'Ready to Move (Semi-Furnished)';
+  else if (/\b(?:fully\s*)?furnished\b/i.test(normalized)) out.possessionStatus = 'Ready to Move (Furnished)';
+  else if (/\b(?:fully\s*)?fitted\b/i.test(normalized)) out.possessionStatus = 'Ready to Move (Fitted)';
+  else if (/\bready to move\b/i.test(normalized)) out.possessionStatus = 'Ready to Move';
   else if (/\bunder construction\b/i.test(normalized)) out.possessionStatus = 'Under Construction';
 
   const firstLine = normalized
@@ -531,9 +539,11 @@ export async function extractShareIntakePackage(
   // so phone numbers are separated into contacts_vault[] and never leaked to the model.
   const vaultContacts = extractContactsVault(combinedText);
 
-  const redactedText = combinedText
-    ? redactConfidentialContactsForModel(combinedText).modelSafePromptText
-    : '';
+  const redactedResult = combinedText
+    ? redactConfidentialContactsForModel(combinedText)
+    : null;
+  const cleanWorkingText = redactedResult?.cleanWorkingText ?? '';
+  const redactedText = redactedResult?.modelSafePromptText ?? '';
 
   const hasPdf = Boolean(input.pdf && typeof input.pdf.data === 'string' && input.pdf.data.trim());
   const rawImages = Array.isArray(input.images) ? input.images.slice(0, 8) : [];
@@ -555,10 +565,10 @@ export async function extractShareIntakePackage(
   const config = input.config ?? loadGeminiConfig();
   const canUseAi = Boolean(input.clientOverride || (config.apiKey && config.apiKey.trim().length > 0));
 
-  let extracted = deterministicExtractShareText(redactedText);
+  let extracted = deterministicExtractShareText(cleanWorkingText);
   const detParsed = deterministicParsePropertyUpload({
     title: undefined,
-    text: redactedText,
+    text: cleanWorkingText,
     fileNames,
     hasPdf,
   });

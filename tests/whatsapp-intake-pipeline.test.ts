@@ -14,9 +14,11 @@ import {
   createWhatsAppIntakeRouter,
   diagnoseWhatsAppWebhookSignature,
   extractIncomingWhatsAppMessages,
+  formatIntakeTitleFallback,
   formatInternalTeamConfirmationReply,
   isInternalTeamSender,
   processQueuedWhatsAppMessage,
+  stripTriggerKeyword,
   stripVaultFromPayload,
   verifyWhatsAppWebhookSignature,
 } from '../server/webhooks/whatsappIntake.js';
@@ -248,16 +250,16 @@ test('webhook GET handshake, POST signature check, status receipt ignore, and wa
       body,
     });
     assert.equal(first.status, 200);
-    assert.deepEqual(await first.json(), { ok: true, queued: 1, ignored: 0 });
+    assert.deepEqual(await first.json(), { ok: true, queued: 1, buffered: 0, ignored: 0 });
 
-    // Duplicate delivery with same wa_message_id -> queued: 0, ignored: 1
+    // Duplicate delivery with same wa_message_id -> queued: 0, buffered: 0, ignored: 1
     const second = await fetch(`${baseUrl}/api/webhooks/whatsapp-intake`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': sig },
       body,
     });
     assert.equal(second.status, 200);
-    assert.deepEqual(await second.json(), { ok: true, queued: 0, ignored: 1 });
+    assert.deepEqual(await second.json(), { ok: true, queued: 0, buffered: 0, ignored: 1 });
 
     // Status-only webhook ignored completely
     const msgs = extractIncomingWhatsAppMessages({
@@ -526,8 +528,8 @@ test('webhook router logs concise non-sensitive status, counts, and signature fa
   const joined = logs.join('\n');
   assert.match(joined, /GET webhook status=403 reason=verify_token_mismatch/);
   assert.match(joined, /POST webhook status=401 reason=signature_mismatch/);
-  assert.match(joined, /POST webhook status=200 messageCount=1 queued=1 ignored=0/);
-  assert.match(joined, /POST webhook status=200 messageCount=1 queued=0 ignored=1/);
+  assert.match(joined, /POST webhook status=200 messageCount=1 queued=1 buffered=0 ignored=0/);
+  assert.match(joined, /POST webhook status=200 messageCount=1 queued=0 buffered=0 ignored=1/);
   // Never log secrets, phones, or message content
   assert.doesNotMatch(joined, /tlc-verify-log-secret|tlc-app-log-secret|9766080099|9763460613|Sensitive internal/);
 });
@@ -616,4 +618,104 @@ test('internal team senders (9766880099, 9766080099) log to needs_review with sh
   assert.equal(resFailDoc?.status, 'needs_review');
   assert.equal(resFailDoc?.error_reason, null);
   assert.ok(resFailDoc?.discrepancy_notes.length === 1);
+});
+
+test('dynamic staff authorizer + tlc27 trigger gateway bundles buffered messages and ignores external senders', async () => {
+  const queueStore = createInMemoryWhatsAppIntakeQueueStore();
+  const { adapter, replies } = makeFakeMediaAdapter();
+  const logs: string[] = [];
+  const logger = {
+    info: (...args: unknown[]) => logs.push(args.join(' ')),
+    warn: (...args: unknown[]) => logs.push(args.join(' ')),
+    error: (...args: unknown[]) => logs.push(args.join(' ')),
+  };
+  const appSecret = 'tlc-trigger-secret';
+  let now = 1_000_000;
+
+  const app = express();
+  app.use(
+    createWhatsAppIntakeRouter({
+      queueStore,
+      mediaAdapter: adapter,
+      appSecret,
+      logger,
+      requireTriggerKeyword: true,
+      nowMs: () => now,
+      isAuthorizedStaffSender: async (phone) => String(phone || '').endsWith('9766080099'),
+      extract: async () => makeCompleteExtraction(),
+    })
+  );
+
+  const sendWebhook = async (baseUrl: string, id: string, from: string, text: string) => {
+    const body = JSON.stringify({
+      object: 'whatsapp_business_account',
+      entry: [
+        {
+          changes: [
+            {
+              field: 'messages',
+              value: {
+                messages: [{ id, from, type: 'text', text: { body: text } }],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const res = await fetch(`${baseUrl}/api/webhooks/whatsapp-intake`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Hub-Signature-256': signBody(body, appSecret),
+      },
+      body,
+    });
+    return res.json();
+  };
+
+  await withServer(app, async (baseUrl) => {
+    // External sender -> ignored completely
+    const ext = await sendWebhook(baseUrl, 'wamid.ext1', '919999999999', 'tlc27 external spam');
+    assert.deepEqual(ext, { ok: true, queued: 0, buffered: 0, ignored: 1 });
+
+    // Authorized staff normal message -> buffered, NOT queued
+    const buf = await sendWebhook(
+      baseUrl,
+      'wamid.staff1',
+      '919766080099',
+      'Gera Imperium Alpha Kharadi 2500 sq ft bare shell'
+    );
+    assert.deepEqual(buf, { ok: true, queued: 0, buffered: 1, ignored: 0 });
+    assert.equal((await queueStore.listRecent(10)).length, 0);
+
+    // Follow-up trigger within 90s -> bundles into ONE queue row
+    now += 30_000;
+    const trig = await sendWebhook(baseUrl, 'wamid.staff2', '919766080099', 'tlc 27');
+    assert.deepEqual(trig, { ok: true, queued: 1, buffered: 0, ignored: 0 });
+
+    const recent = await queueStore.listRecent(10);
+    assert.equal(recent.length, 1);
+    assert.match(recent[0].raw_text ?? '', /Gera Imperium Alpha Kharadi 2500 sq ft bare shell/);
+    assert.doesNotMatch(recent[0].raw_text ?? '', /\btlc\s*27\b/i);
+
+    // Delete works cleanly
+    const deleted = await queueStore.deleteById(recent[0].id);
+    assert.equal(deleted, true);
+    assert.equal((await queueStore.listRecent(10)).length, 0);
+  });
+
+  assert.match(logs.join('\n'), /\[wa-intake\] ignored external sender/);
+  assert.equal(replies.length >= 0, true);
+  assert.equal(stripTriggerKeyword('Office in Baner tlc 27'), 'Office in Baner');
+  assert.equal(
+    formatIntakeTitleFallback({
+      projectName: '<UNTRUSTED_INPUT>',
+      rawText: '<UNTRUSTED_INPUT> Solitaire Business Hub Baner showroom',
+    }),
+    'Solitaire Business Hub Baner showroom'
+  );
+  assert.equal(
+    formatIntakeTitleFallback({ rawText: '<UNTRUSTED_INPUT></UNTRUSTED_INPUT>' }),
+    'New WhatsApp Forward'
+  );
 });

@@ -9,6 +9,7 @@ import {
   Lock,
   MessageSquare,
   RefreshCw,
+  Trash2,
 } from 'lucide-react';
 import { tlcApi } from '../lib/apiClient';
 
@@ -52,6 +53,14 @@ function statusBadge(status: WhatsappIntakeRow['status']): { label: string; clas
   }
 }
 
+function stripUntrustedTags(raw: string | null | undefined): string {
+  return String(raw || '')
+    .replace(/<\/?UNTRUSTED_INPUT[^>]*>/gi, ' ')
+    .replace(/\[TAG_REMOVED\]/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function summarizeParsed(row: WhatsappIntakeRow): { title: string; subtitle: string } {
   const payload = row.parsed_payload as
     | {
@@ -59,16 +68,16 @@ function summarizeParsed(row: WhatsappIntakeRow): { title: string; subtitle: str
         units?: Array<{ unit_number?: string | null; area_sqft?: number | null }>;
       }
     | null;
-  const projectName = payload?.project?.name?.trim();
-  const microMarket = payload?.project?.micro_market?.trim();
+  const projectName = stripUntrustedTags(payload?.project?.name);
+  const microMarket = stripUntrustedTags(payload?.project?.micro_market);
   const unitCount = Array.isArray(payload?.units) ? payload.units.length : 0;
-  const fallbackSnippet = row.raw_text?.trim().slice(0, 80);
-  const title =
-    projectName ||
-    fallbackSnippet ||
-    `WhatsApp ${row.message_type} (${row.wa_message_id.slice(-8)})`;
+  const cleanRaw = stripUntrustedTags(row.raw_text);
+  const firstFiveWords = cleanRaw
+    ? cleanRaw.split(/\s+/).filter(Boolean).slice(0, 5).join(' ')
+    : '';
+  const title = projectName || microMarket || firstFiveWords || 'New WhatsApp Forward';
   const parts: string[] = [];
-  if (microMarket) parts.push(microMarket);
+  if (microMarket && microMarket !== title) parts.push(microMarket);
   if (unitCount > 0) parts.push(`${unitCount} unit${unitCount === 1 ? '' : 's'}`);
   if (row.message_type !== 'text') parts.push(row.message_type.toUpperCase());
   return {
@@ -94,6 +103,7 @@ export const WhatsappIntakeQueuePanel: React.FC<WhatsappIntakeQueuePanelProps> =
   const [migrationPending, setMigrationPending] = useState(false);
   const [statusFilter, setStatusFilter] = useState<QueueStatusFilter>('needs_review');
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const loadQueue = useCallback(async () => {
     setLoading(true);
@@ -155,6 +165,39 @@ export const WhatsappIntakeQueuePanel: React.FC<WhatsappIntakeQueuePanelProps> =
     }
     if (typeof window !== 'undefined') {
       window.location.href = `/share-intake?reviewId=${encodeURIComponent(row.id)}`;
+    }
+  };
+
+  const handleDelete = async (row: WhatsappIntakeRow) => {
+    const { title } = summarizeParsed(row);
+    if (
+      typeof window !== 'undefined' &&
+      !window.confirm(`Delete "${title}" from the WhatsApp intake queue? This cannot be undone.`)
+    ) {
+      return;
+    }
+    setDeletingId(row.id);
+    setError(null);
+    try {
+      const res = await tlcApi.deleteWhatsappIntakeQueueItem(row.id);
+      if (res.ok) {
+        setRows((prev) => {
+          const next = prev.filter((item) => item.id !== row.id);
+          if (onNeedsReviewCount) {
+            const pending = next.filter(
+              (r) => r.status === 'needs_review' || r.status === 'queued' || r.status === 'processing'
+            ).length;
+            onNeedsReviewCount(pending);
+          }
+          return next;
+        });
+      } else {
+        setError(res.message || 'Unable to delete queue record.');
+      }
+    } catch {
+      setError('Failed to delete queue record.');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -318,14 +361,26 @@ export const WhatsappIntakeQueuePanel: React.FC<WhatsappIntakeQueuePanelProps> =
                         </p>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleOpen(row)}
-                      className="min-h-9 shrink-0 inline-flex items-center gap-1 rounded-lg bg-[#E96932] hover:bg-[#D85A24] px-3 text-[11px] font-semibold text-[#121619]"
-                    >
-                      <span>Open in Share Intake</span>
-                      <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleOpen(row)}
+                        className="min-h-9 shrink-0 inline-flex items-center gap-1 rounded-lg bg-[#E96932] hover:bg-[#D85A24] px-3 text-[11px] font-semibold text-[#121619]"
+                      >
+                        <span>Open in Share Intake</span>
+                        <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDelete(row)}
+                        disabled={deletingId === row.id}
+                        className="min-h-9 shrink-0 inline-flex items-center gap-1 rounded-lg border border-red-200 dark:border-red-900/60 bg-white dark:bg-[#1E1A1A] hover:bg-red-50 dark:hover:bg-red-950/40 px-2.5 text-[11px] font-semibold text-red-700 dark:text-red-300 disabled:opacity-50"
+                        title="Delete / Ignore from queue"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{deletingId === row.id ? 'Deleting…' : 'Delete / Ignore'}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
