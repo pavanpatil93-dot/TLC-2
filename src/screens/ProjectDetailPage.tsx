@@ -48,6 +48,7 @@ import {
 } from '../components/ProjectUnitMatrix';
 import { StickyEnquiryBookingRail } from '../components/StickyEnquiryBookingRail';
 import { BrochurePreviewCarousel } from '../components/BrochurePreviewCarousel';
+import { applyPageSeoMeta, buildVaultSafeProjectJsonLd } from '../utils/seoMeta';
 
 const LazyProjectFourTabEditDrawer = React.lazy(
   () => import('../components/ProjectFourTabEditDrawer')
@@ -204,14 +205,6 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
   useEffect(() => {
     if (!project || typeof document === 'undefined') return;
 
-    const prevTitle = document.title;
-    const metaDesc = document.querySelector<HTMLMetaElement>('meta[name="description"]');
-    const ogTitle = document.querySelector<HTMLMetaElement>('meta[property="og:title"]');
-    const ogDesc = document.querySelector<HTMLMetaElement>('meta[property="og:description"]');
-    const prevDesc = metaDesc?.getAttribute('content') || '';
-    const prevOgTitle = ogTitle?.getAttribute('content') || '';
-    const prevOgDesc = ogDesc?.getAttribute('content') || '';
-
     const safeDev = sanitizePublicDeveloperName(project.developerName);
     const pageTitle = `${project.officialName}, ${project.locality}, Pune | The Leasing Company`;
     const pageDesc = [
@@ -223,11 +216,6 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
     ]
       .filter(Boolean)
       .join(' · ');
-
-    document.title = pageTitle;
-    if (metaDesc) metaDesc.setAttribute('content', pageDesc);
-    if (ogTitle) ogTitle.setAttribute('content', pageTitle);
-    if (ogDesc) ogDesc.setAttribute('content', pageDesc);
 
     const canonicalPath = buildProjectSeoPath(project);
     if (typeof window !== 'undefined' && window.location.pathname !== canonicalPath) {
@@ -242,57 +230,28 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
       }
     }
     const canonicalHref = getCanonicalProjectUrl(project);
-    let canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
-    const createdCanonical = !canonicalLink;
-    const prevCanonicalHref = canonicalLink?.getAttribute('href') || '';
-    if (!canonicalLink) {
-      canonicalLink = document.createElement('link');
-      canonicalLink.rel = 'canonical';
-      document.head.appendChild(canonicalLink);
-    }
-    canonicalLink.href = canonicalHref;
+    const safeRera = sanitizePublicReraNumber(project.reraNumber);
+    const coverImg =
+      (project as { coverImageUrl?: string | null; heroImage?: string | null }).coverImageUrl ||
+      (project as { coverImageUrl?: string | null; heroImage?: string | null }).heroImage ||
+      null;
 
-    const schemaId = 'tlc-project-schema';
-    let scriptEl = document.getElementById(schemaId) as HTMLScriptElement | null;
-    if (!scriptEl) {
-      scriptEl = document.createElement('script');
-      scriptEl.id = schemaId;
-      scriptEl.type = 'application/ld+json';
-      document.head.appendChild(scriptEl);
-    }
-    scriptEl.text = JSON.stringify({
-      '@context': 'https://schema.org',
-      '@type': 'RealEstateListing',
-      name: `${project.officialName} — Commercial Properties in ${project.locality}, Pune`,
-      url: canonicalHref,
+    return applyPageSeoMeta({
+      title: pageTitle,
       description: pageDesc,
-      address: {
-        '@type': 'PostalAddress',
-        addressLocality: project.locality,
-        addressRegion: 'Maharashtra',
-        addressCountry: 'IN',
-      },
-      ...(safeDev
-        ? {
-            provider: {
-              '@type': 'Organization',
-              name: safeDev,
-            },
-          }
-        : {}),
+      canonicalUrl: canonicalHref,
+      ogImage: coverImg && /^https:\/\//i.test(coverImg) ? coverImg : undefined,
+      noindex: false,
+      jsonLd: buildVaultSafeProjectJsonLd({
+        name: project.officialName,
+        locality: project.locality,
+        url: canonicalHref,
+        description: pageDesc,
+        developerName: safeDev || null,
+        reraNumber: safeRera || null,
+        imageUrl: coverImg,
+      }),
     });
-
-    return () => {
-      document.title = prevTitle;
-      if (metaDesc) metaDesc.setAttribute('content', prevDesc);
-      if (ogTitle) ogTitle.setAttribute('content', prevOgTitle);
-      if (ogDesc) ogDesc.setAttribute('content', prevOgDesc);
-      if (canonicalLink) {
-        if (createdCanonical) canonicalLink.remove();
-        else if (prevCanonicalHref) canonicalLink.href = prevCanonicalHref;
-      }
-      document.getElementById(schemaId)?.remove();
-    };
   }, [project?.id, project?.officialName, project?.locality, project?.developerName, project?.constructionStatus, allUnits.length]);
 
   // Honor hash deep links when navigating directly to #tlc-project-units or #tlc-project-enquiry

@@ -5344,11 +5344,35 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.get(['/sitemap.xml', '/api/sitemap.xml'], async (_req, res) => {
     try {
       const xml = await sitemapXmlCache.getOrLoad('sitemap', () => sitemap(publicDb));
-      res.type('application/xml').set('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600').send(xml);
+      res
+        .setHeader('Content-Type', 'application/xml; charset=utf-8')
+        .setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=3600')
+        .send(xml);
     } catch (err) {
       res.set('Cache-Control', 'no-store');
       handleRouteError(res, err);
     }
+  });
+
+  app.get('/robots.txt', (_req, res) => {
+    const robotsPath = path.resolve(process.cwd(), 'public/robots.txt');
+    const body = fs.existsSync(robotsPath)
+      ? fs.readFileSync(robotsPath, 'utf8')
+      : [
+          'User-agent: *',
+          'Allow: /',
+          'Disallow: /admin',
+          'Disallow: /share-intake',
+          'Disallow: /add',
+          'Disallow: /api/',
+          '',
+          `Sitemap: ${site}/sitemap.xml`,
+          '',
+        ].join('\n');
+    res
+      .setHeader('Content-Type', 'text/plain; charset=utf-8')
+      .setHeader('Cache-Control', 'public, max-age=3600')
+      .send(body);
   });
 
   app.get(['/api/og/page', '/api/og/page/:kind', '/api/og/page/:kind/:slug'], async (req, res) => {

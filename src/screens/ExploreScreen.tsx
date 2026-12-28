@@ -1,5 +1,6 @@
 import { apiRequest } from '../lib/apiClient';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { applyPageSeoMeta } from '../utils/seoMeta';
 import {
   Filter,
   Building2,
@@ -550,6 +551,10 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
   const pageScope=searchPageScope(filter,selectedType,txMode,viewMode,activeAccount.id+':'+(isStaff?'staff':'public'))+JSON.stringify([selectedProject,maxBuiltUpPsf,buildingGradeFilter,minWorkstations,minYieldPercent,availabilityMode,minFrontageFt,minCeilingHeightFt,minPowerLoadKw,parkingOnly]);
   const publicPage=useBoundedPage(isStaff?[]:filteredProperties,pageScope,PUBLIC_PAGE_SIZE);
   const displayedProperties=isStaff?filteredProperties:publicPage.items;
+
+  useEffect(() => {
+    return applyPageSeoMeta({ noindex: filteredProperties.length === 0 });
+  }, [filteredProperties.length]);
 
   const shortlistedItems = useMemo(
     () => selectPublicShortlist(properties, shortlistIds).items,

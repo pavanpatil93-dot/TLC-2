@@ -52,6 +52,7 @@ import {
   normalizeMediaDisplayCategory,
   resolvePropertyMedia,
 } from '../utils/projectMedia';
+import { applyPageSeoMeta, buildVaultSafePropertyJsonLd } from '../utils/seoMeta';
 import {
   sanitizePublicDeveloperName,
   sanitizePublicReraNumber,
@@ -270,14 +271,6 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
       }
     }
 
-    const prevTitle = document.title;
-    const metaDesc = document.querySelector<HTMLMetaElement>('meta[name="description"]');
-    const ogTitle = document.querySelector<HTMLMetaElement>('meta[property="og:title"]');
-    const ogDesc = document.querySelector<HTMLMetaElement>('meta[property="og:description"]');
-    const prevDesc = metaDesc?.getAttribute('content') || '';
-    const prevOgTitle = ogTitle?.getAttribute('content') || '';
-    const prevOgDesc = ogDesc?.getAttribute('content') || '';
-
     const isLeaseTx = isRentalTab(property.tab);
     const pricePrivate = isPricePrivate(property);
     const amt = !pricePrivate ? primaryAmountForProperty(property) : 0;
@@ -291,6 +284,12 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
       ? `Pre-Leased ${cleanType}`
       : `${cleanType} for ${isLeaseTx ? 'Lease' : 'Sale'}`;
     const pageTitle = `${cleanProj ? `${cleanProj} — ${txHeading}` : txHeading} in ${cleanLoc}, Pune (${property.propertyCode}) | The Leasing Company`;
+    const areaSqFt =
+      property.builtUpAreaSqFt != null && property.builtUpAreaSqFt > 0
+        ? property.builtUpAreaSqFt
+        : property.carpetAreaSqFt > 0
+          ? property.carpetAreaSqFt
+          : null;
     const areaText =
       property.builtUpAreaSqFt != null && property.builtUpAreaSqFt > 0
         ? `${formatNumber(property.builtUpAreaSqFt)} sq.ft Built-up`
@@ -308,32 +307,27 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
       .filter(Boolean)
       .join(' · ');
 
-    document.title = pageTitle;
-    if (metaDesc) metaDesc.setAttribute('content', pageDesc);
-    if (ogTitle) ogTitle.setAttribute('content', pageTitle);
-    if (ogDesc) ogDesc.setAttribute('content', pageDesc);
-
     const canonicalHref = getCanonicalPropertyUrl(property);
-    let canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
-    const createdCanonical = !canonicalLink;
-    const prevCanonicalHref = canonicalLink?.getAttribute('href') || '';
-    if (!canonicalLink) {
-      canonicalLink = document.createElement('link');
-      canonicalLink.rel = 'canonical';
-      document.head.appendChild(canonicalLink);
-    }
-    canonicalLink.href = canonicalHref;
+    const coverUrl =
+      property.images?.find((u) => typeof u === 'string' && /^https:\/\//i.test(u)) || null;
 
-    return () => {
-      document.title = prevTitle;
-      if (metaDesc) metaDesc.setAttribute('content', prevDesc);
-      if (ogTitle) ogTitle.setAttribute('content', prevOgTitle);
-      if (ogDesc) ogDesc.setAttribute('content', prevOgDesc);
-      if (canonicalLink) {
-        if (createdCanonical) canonicalLink.remove();
-        else if (prevCanonicalHref) canonicalLink.href = prevCanonicalHref;
-      }
-    };
+    return applyPageSeoMeta({
+      title: pageTitle,
+      description: pageDesc,
+      canonicalUrl: canonicalHref,
+      ogImage: coverUrl ?? undefined,
+      noindex: false,
+      jsonLd: buildVaultSafePropertyJsonLd({
+        title: cleanProj ? `${cleanProj} — ${txHeading}` : txHeading,
+        locality: cleanLoc,
+        url: canonicalHref,
+        description: pageDesc,
+        transactionType: isPreLeased ? 'Pre-Leased' : isLeaseTx ? 'Lease' : 'Sale',
+        areaSqFt,
+        priceInr: amt > 0 ? amt : null,
+        imageUrl: coverUrl,
+      }),
+    });
   }, [
     property?.id,
     property?.propertyCode,
