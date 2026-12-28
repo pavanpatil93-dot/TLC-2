@@ -1,5 +1,6 @@
 import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { CascadingSearchBar } from '../components/CascadingSearchBar';
+import { PuneMarketPulseCard } from '../components/PuneMarketPulseCard';
 import { AnimatedCounter, RevealOnScroll } from '../components/ui/MotionPrimitives';
 import {
   EMPTY_CASCADING_FILTERS,
@@ -972,6 +973,25 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       )}
 
       {homeFilteredProperties.length > visibleCount && <div className="flex justify-center"><button type="button" onClick={() => setVisibleCount(n => n + HOME_BATCH_SIZE)} className="min-h-11 rounded-xl border border-[#DCD8D0] dark:border-[#343D44] bg-white dark:bg-[#171C20] px-6 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-[#E96932]">Show {Math.min(HOME_BATCH_SIZE, homeFilteredProperties.length - visibleCount)} more properties</button></div>}
+
+      <PuneMarketPulseCard
+        properties={browsableProps.map((p) => {
+          const isLease = isRentalTab(p.tab);
+          const amt = primaryAmountForProperty(p);
+          return {
+            id: p.id,
+            location: p.location,
+            propertyType: p.propertyType,
+            transactionType: p.transactionType || (isLease ? 'Lease' : 'Sale'),
+            tab: p.tab,
+            carpetAreaSqFt: p.carpetAreaSqFt,
+            builtUpAreaSqFt: p.builtUpAreaSqFt,
+            priceOrRent: isLease ? amt : 0,
+            priceSale: isLease ? 0 : amt,
+            isPublic: true,
+          };
+        })}
+      />
 
       <section aria-label="Property assistance" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-[#FFF5EF] dark:bg-[#28201C] px-3 py-3">
         <div className="min-w-0"><h2 className="text-sm font-bold">Need help finding or listing a property?</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Send your current search criteria to TLC or submit a listing for review.</p></div>
