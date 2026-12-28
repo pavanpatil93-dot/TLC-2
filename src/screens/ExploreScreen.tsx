@@ -9,6 +9,7 @@ import {
   List,
   Bookmark,
   Pencil,
+  Phone,
   RotateCcw,
   Search,
 } from 'lucide-react';
@@ -1554,16 +1555,87 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
           {filteredProperties.map(p => {
             const amount = primaryAmountForProperty(p);
             const verified = p.verificationStatus === VerificationStatus.VERIFIED;
+            const linkedProject = p.projectId ? projects.find(pr => pr.id === p.projectId) : undefined;
+            const unitCover =
+              (!p.coverImageIsProjectFallback && p.coverImageUrl) ||
+              (p.mediaItems?.find(m => m?.url && (!m.scope || m.scope === 'UNIT') && m.isCover)?.url) ||
+              (p.mediaItems?.find(m => m?.url && (!m.scope || m.scope === 'UNIT'))?.url) ||
+              (p.images?.find(u => typeof u === 'string' && u.trim().length > 0)) ||
+              '';
+            const buildingCover =
+              (p.coverImageIsProjectFallback && p.coverImageUrl) ||
+              linkedProject?.coverImageUrl ||
+              '';
+            const thumbUrl = unitCover || buildingCover;
+            const isBuildingFallback = !unitCover && Boolean(buildingCover);
+            const pocName =
+              (p.ownerName && p.ownerName !== 'TLC Protected Owner' ? p.ownerName.trim() : '') ||
+              (p.brokerName ? p.brokerName.trim() : '');
+            const pocPhone = (p.ownerPhone || p.brokerPhone || '').trim();
+            const telHref = pocPhone ? `tel:${pocPhone.replace(/[^+\d]/g, '')}` : '';
+            const unitLabel = p.unitNumber?.trim()
+              ? `Unit ${p.unitNumber.trim()}${p.floor?.trim() ? ` · Floor ${p.floor.trim()}` : ''}`
+              : `Unit —${p.floor?.trim() ? ` · Floor ${p.floor.trim()}` : ''}`;
+
             return (
-              <li key={p.id} className="grid min-w-0 grid-cols-2 items-start gap-x-2 gap-y-1.5 px-2.5 py-2.5 text-xs sm:gap-x-3 sm:gap-y-2 sm:px-3 sm:py-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
-                <button type="button" onClick={() => onOpenProperty(p)} className="col-span-2 min-w-0 min-h-11 break-words text-left lg:col-span-1">
-                  <span className="block text-sm font-semibold">{p.projectName}{p.unitNumber && ' · ' + p.unitNumber}</span>
-                  <span>{p.propertyCode} · {p.location} · {p.transactionType}</span>
-                </button>
-                <div className="break-words">
-                  <span className="block font-semibold">{showOwner && p.ownerName && p.ownerName !== 'TLC Protected Owner' ? p.ownerName : 'Owner details protected'}</span>
-                  <span className="block">{p.propertyType} · {p.furnishing || '—'}</span>
-                  {p.carpetAreaSqFt > 0 ? formatNumber(p.carpetAreaSqFt) + ' sq.ft carpet' : '—'}{p.builtUpAreaSqFt ? ' · ' + formatNumber(p.builtUpAreaSqFt) + ' sq.ft BUA' : ''}
+              <li key={p.id} className="grid min-w-0 grid-cols-2 items-start gap-x-2.5 gap-y-2 px-2.5 py-2.5 text-xs sm:gap-x-3 sm:px-3 sm:py-3 lg:grid-cols-[minmax(0,2.2fr)_minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
+                <div className="col-span-2 flex min-w-0 items-start gap-2.5 lg:col-span-1">
+                  <button
+                    type="button"
+                    onClick={() => onOpenProperty(p)}
+                    aria-label={`Open ${p.projectName} ${p.propertyCode}`}
+                    className="relative h-16 w-16 sm:h-20 sm:w-20 shrink-0 overflow-hidden rounded-lg border border-[#E6E3DD] dark:border-[#343D44] bg-[#F4F2EE] dark:bg-[#121619]"
+                  >
+                    {thumbUrl ? (
+                      <img
+                        src={thumbUrl}
+                        alt={p.projectName || p.propertyCode}
+                        loading="lazy"
+                        decoding="async"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <span className="flex h-full w-full items-center justify-center text-[#9AA3A8]">
+                        <Building2 className="h-5 w-5" aria-hidden="true" />
+                      </span>
+                    )}
+                    {isBuildingFallback && (
+                      <span className="absolute bottom-1 left-1 rounded bg-[#121619]/80 px-1.5 py-0.5 text-[9px] font-semibold leading-none text-white">
+                        Building
+                      </span>
+                    )}
+                  </button>
+                  <button type="button" onClick={() => onOpenProperty(p)} className="min-w-0 flex-1 min-h-11 break-words text-left">
+                    <span className="block text-sm font-semibold leading-snug text-[#202629] dark:text-[#F5F5F2]">{p.projectName}</span>
+                    <span className="mt-0.5 inline-flex items-center rounded-md bg-[#FFF1EB] px-1.5 py-0.5 text-[11px] font-semibold text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]">
+                      {unitLabel}
+                    </span>
+                    <span className="mt-0.5 block text-[11px] text-[#646D72] dark:text-[#9AA3A8]">{p.propertyCode} · {p.location} · {p.transactionType}</span>
+                  </button>
+                </div>
+                <div className="break-words min-w-0">
+                  {showOwner && (pocName || pocPhone) ? (
+                    <div className="space-y-0.5">
+                      <span className="block font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                        {pocName || 'Owner / POC'}
+                      </span>
+                      {pocPhone && (
+                        <a
+                          href={telHref}
+                          className="inline-flex items-center gap-1 font-mono-num text-[11px] font-semibold text-[#B84514] hover:underline dark:text-[#F48A5D]"
+                        >
+                          <Phone className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span>{pocPhone}</span>
+                        </a>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="block font-semibold text-[#646D72] dark:text-[#9AA3A8]">Owner details protected</span>
+                  )}
+                  <span className="block text-[11px]">{p.propertyType} · {p.furnishing || '—'}</span>
+                  <span className="block text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                    {p.carpetAreaSqFt > 0 ? formatNumber(p.carpetAreaSqFt) + ' sq.ft carpet' : '—'}{p.builtUpAreaSqFt ? ' · ' + formatNumber(p.builtUpAreaSqFt) + ' sq.ft BUA' : ''}
+                  </span>
                 </div>
                 <div>
                   <span className="block font-semibold">{amount > 0 ? formatIndianCurrency(amount, isRentalTab(p.tab)) : 'Price on Request'}</span>

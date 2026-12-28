@@ -190,6 +190,7 @@ import {
   projectBrokerProfile,
   projectBrokerRequirement,
   projectConfidentialPropertyVault,
+  projectAdminInventoryProperty,
   projectPublicProperty,
   projectReverificationProperty,
 } from './projections.js';
@@ -2470,9 +2471,45 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   });
 
+  const loadProjectCoverMap = async (): Promise<Map<string, string>> => {
+    const coverMap = new Map<string, string>();
+    try {
+      const projects = await db.listProjects();
+      for (const proj of projects) {
+        if (!proj?.id) continue;
+        const projMedia = (proj as { mediaItems?: Array<{ url?: string; approvedForPublic?: boolean; approvalStatus?: string }> }).mediaItems;
+        const rawCover =
+          (typeof proj.coverImageUrl === 'string' && proj.coverImageUrl.trim()) ||
+          (Array.isArray(projMedia)
+            ? projMedia.find(
+                (m) =>
+                  m &&
+                  typeof m.url === 'string' &&
+                  m.url.trim().length > 0 &&
+                  !m.url.startsWith('data:image/') &&
+                  m.approvedForPublic === true &&
+                  m.approvalStatus === 'Approved'
+              )?.url
+            : undefined);
+        if (rawCover && !rawCover.startsWith('data:image/')) {
+          coverMap.set(proj.id, rawCover.trim());
+        }
+      }
+    } catch {
+      // Non-blocking: cards still render unit images or minimalist placeholder
+    }
+    return coverMap;
+  };
+
   app.get('/api/properties/public', async (req, res) => {
     try {
-      res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+      res.vary('Authorization');
+      const principal = req.principal;
+      const isVaultStaff = Boolean(
+        principal &&
+          principal.tokenVerified === true &&
+          canViewConfidentialVault(principal.role, principal.status)
+      );
       const includeLandOrPlot = req.query.includeLandOrPlot === 'true' || req.query.includeLandOrPlot === '1';
       const rawSaleFilter = typeof req.query.saleFilter === 'string' ? req.query.saleFilter.trim() : '';
       const validSaleFilters = new Set<CommercialSaleDynamicFilter>([
@@ -2489,6 +2526,36 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         rawSaleFilter && validSaleFilters.has(rawSaleFilter as CommercialSaleDynamicFilter)
           ? (rawSaleFilter as CommercialSaleDynamicFilter)
           : '';
+
+      if (isVaultStaff) {
+        res.setHeader('Cache-Control', 'private, no-store');
+        const [all, projectCoverById] = await Promise.all([
+          publicDb.listProperties(),
+          loadProjectCoverMap(),
+        ]);
+        let filtered = all.filter((item) =>
+          isVerifiedPublicAvailableForView(item, { includeLandOrPlot })
+        );
+        if (normalizedFilter) {
+          filtered = filterCommercialSalesInventory(filtered, {
+            filter: normalizedFilter,
+            includeLandOrPlot,
+            publicOnly: true,
+          });
+        }
+        const adminItems = filtered.map((item) =>
+          projectAdminInventoryProperty(item, projectCoverById)
+        );
+        res.json({
+          ok: true,
+          count: adminItems.length,
+          source: 'supabase-postgres',
+          items: adminItems,
+        });
+        return;
+      }
+
+      res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
       const cacheKey = `${includeLandOrPlot ? '1' : '0'}:${normalizedFilter}`;
       const payload = await publicPropertiesRouteCache.getOrLoad(cacheKey, async () => {
         const all = await publicDb.listProperties();
@@ -2623,12 +2690,19 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     ),
     async (req, res) => {
       try {
+        res.setHeader('Cache-Control', 'private, no-store');
         const principal = req.principal!;
-        const all = await db.listProperties();
+        const isVaultStaff =
+          principal.tokenVerified === true &&
+          canViewConfidentialVault(principal.role, principal.status);
+        const [all, projectCoverById] = await Promise.all([
+          db.listProperties(),
+          isVaultStaff ? loadProjectCoverMap() : Promise.resolve(undefined),
+        ]);
         const items = all
           .filter(p => p.portfolio === 'Commercial')
           .filter(isReverificationCandidate)
-          .map((item) => projectReverificationProperty(item, principal));
+          .map((item) => projectReverificationProperty(item, principal, projectCoverById));
         res.json({
           ok: true,
           count: items.length,

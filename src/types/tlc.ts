@@ -270,6 +270,8 @@ export interface PropertyItem {
   maintenanceAmount?: number | null;
   googleMapsUrl?: string;
   images: string[];
+  coverImageUrl?: string;
+  coverImageIsProjectFallback?: boolean;
   mediaItems?: PropertyMediaItem[];
   brochureName?: string;
   videoUrl?: string;

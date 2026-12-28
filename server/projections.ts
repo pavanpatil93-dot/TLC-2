@@ -156,24 +156,97 @@ export function projectPublicProperty(item: PropertyItem): PropertyItem {
   } as PropertyItem;
 }
 
+export function resolveAdminCoverImage(
+  item: PropertyItem,
+  projectCoverById?: ReadonlyMap<string, string>
+): { coverImageUrl?: string; coverImageIsProjectFallback?: boolean } {
+  const unitMedia = (item.mediaItems ?? []).filter(
+    (m) => typeof m?.url === 'string' && m.url.trim().length > 0 && (!m.scope || m.scope === 'UNIT')
+  );
+  const preferredUnitMedia = unitMedia.find((m) => m.isCover) ?? unitMedia[0];
+  if (preferredUnitMedia) {
+    const url = preferredUnitMedia.url.startsWith('data:image/')
+      ? '/api/public/photos/' + encodeURIComponent(item.id) + '/' + encodeURIComponent(preferredUnitMedia.id)
+      : preferredUnitMedia.url;
+    return { coverImageUrl: url, coverImageIsProjectFallback: false };
+  }
+  const directImage = (item.images ?? []).find((u) => typeof u === 'string' && u.trim().length > 0);
+  if (directImage && !directImage.startsWith('data:image/')) {
+    return { coverImageUrl: directImage, coverImageIsProjectFallback: false };
+  }
+  if (item.projectId && projectCoverById?.has(item.projectId)) {
+    return { coverImageUrl: projectCoverById.get(item.projectId), coverImageIsProjectFallback: true };
+  }
+  const projectMedia = (item.mediaItems ?? []).find(
+    (m) =>
+      typeof m?.url === 'string' &&
+      m.url.trim().length > 0 &&
+      (m.scope === 'PROJECT' || m.scope === 'TOWER') &&
+      m.approvedForPublic === true &&
+      m.approvalStatus === 'Approved'
+  );
+  if (projectMedia) {
+    const url = projectMedia.url.startsWith('data:image/')
+      ? '/api/public/photos/' + encodeURIComponent(item.id) + '/' + encodeURIComponent(projectMedia.id)
+      : projectMedia.url;
+    return { coverImageUrl: url, coverImageIsProjectFallback: true };
+  }
+  return {};
+}
+
+export function projectAdminInventoryProperty(
+  item: PropertyItem,
+  projectCoverById?: ReadonlyMap<string, string>
+): PropertyItem {
+  const base = projectPublicProperty(item);
+  const { coverImageUrl, coverImageIsProjectFallback } = resolveAdminCoverImage(item, projectCoverById);
+  return {
+    ...base,
+    floor: item.floor || base.floor,
+    unitNumber: item.unitNumber || '',
+    ownerName: item.ownerName || item.brokerName || '',
+    ownerPhone: item.ownerPhone || item.brokerPhone || '',
+    brokerName: item.brokerName,
+    brokerPhone: item.brokerPhone,
+    source: item.source || 'TLC',
+    ...(coverImageUrl ? { coverImageUrl, coverImageIsProjectFallback } : {}),
+  };
+}
+
 /**
  * Tier 2: Reverification Required Projection for Registered Brokers & Admins.
- * Strips confidential owner name/phone, broker private phone, and exact unit door number for non-Admin callers.
+ * Strips confidential owner name/phone, broker private phone, and exact unit door number for non-vault callers.
+ * Vault-authorized active TLC staff receive unitNumber, owner/POC contact details, and coverImageUrl.
  */
 export function projectReverificationProperty(
   item: PropertyItem,
-  principal: AuthenticatedPrincipal
+  principal: AuthenticatedPrincipal,
+  projectCoverById?: ReadonlyMap<string, string>
 ): PropertyItem & { availabilityRequiresReconfirmation: true } {
   const isAdmin = isStaffRole(principal.role);
-  const base = projectPublicProperty(item);
+  const canRevealVault =
+    principal.tokenVerified === true &&
+    principal.status === 'Active' &&
+    (principal.role === UserRole.SUPER_ADMIN ||
+      principal.role === UserRole.ADMIN ||
+      principal.role === UserRole.COMMERCIAL_MANAGER ||
+      principal.role === UserRole.RESIDENTIAL_MANAGER ||
+      principal.role === UserRole.INVENTORY_MANAGER ||
+      principal.role === UserRole.SALES_EXECUTIVE);
+  const base = canRevealVault
+    ? projectAdminInventoryProperty(item, projectCoverById)
+    : projectPublicProperty(item);
 
   return {
     ...base,
-    // Even for admins in list views, confidential owner phones stay in the dedicated audited vault endpoint
-    ownerName: isAdmin ? item.ownerName || 'TLC Protected Owner' : 'TLC Protected Owner',
-    ownerPhone: '',
-    brokerPhone: undefined,
-    unitNumber: '',
+    ownerName: canRevealVault
+      ? base.ownerName || 'TLC Protected Owner'
+      : isAdmin
+        ? item.ownerName || 'TLC Protected Owner'
+        : 'TLC Protected Owner',
+    ownerPhone: canRevealVault ? base.ownerPhone || '' : '',
+    brokerPhone: canRevealVault ? item.brokerPhone : undefined,
+    unitNumber: canRevealVault ? item.unitNumber || '' : '',
     source: isAdmin ? item.source || 'Master Sheet' : 'TLC Master Sheet',
     availabilityRequiresReconfirmation: true,
   };
