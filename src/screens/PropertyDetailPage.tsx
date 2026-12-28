@@ -75,6 +75,11 @@ import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import { SlidingPhoto } from '../components/PhotoSlider';
 import { REPRESENTATIVE_IMAGE_LABEL, getPropertyFallbackUrl } from '../lib/fallbackMedia';
 import { FinancialYieldBreakdown } from '../components/FinancialYieldBreakdown';
+import { CommercialCalculatorCard } from '../components/CommercialCalculatorCard';
+import {
+  buildSanitizedWhatsAppPitch,
+  buildWhatsAppPitchShareUrl,
+} from '../utils/whatsappPitchBuilder';
 import { StickyEnquiryBookingRail } from '../components/StickyEnquiryBookingRail';
 import {
   buildSourceCpConfirmUrl,
@@ -161,6 +166,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   const [loading, setLoading] = useState(true);
   const [notFoundError, setNotFoundError] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedPitch, setCopiedPitch] = useState(false);
 
   // Hero carousel & fullscreen zoom lightbox state
   const [heroScope, setHeroScope] = useState<'ALL' | 'UNIT' | 'PROJECT'>('ALL');
@@ -1047,6 +1053,64 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
         </button>
       </div>
 
+      {/* 1-Click Sanitized WhatsApp Pitch Share Row (strictly vault-redacted) */}
+      {(() => {
+        const isLeaseTxPitch = isRentalTab(property.tab);
+        const pitchArea =
+          property.carpetAreaSqFt > 0
+            ? property.carpetAreaSqFt
+            : property.builtUpAreaSqFt || 0;
+        const pitchBasis = property.carpetAreaSqFt > 0 ? 'Carpet' : 'Built-up';
+        const pitchPrice = !isPricePrivate(property) ? primaryAmountForProperty(property) : 0;
+        const pitchInput = {
+          propertyType: property.propertyType || 'Commercial Space',
+          transactionType: property.transactionType || (isLeaseTxPitch ? 'Lease' : 'Sale'),
+          projectName: property.projectName,
+          locality: property.location,
+          areaSqFt: pitchArea,
+          areaBasis: pitchBasis,
+          furnishing: property.furnishing,
+          priceInr: pitchPrice,
+          isLease: isLeaseTxPitch,
+          canonicalUrl: getCanonicalPropertyUrl(property),
+        };
+        const waPitchUrl = buildWhatsAppPitchShareUrl(pitchInput);
+        const handleCopyPitch = async () => {
+          try {
+            await navigator.clipboard.writeText(buildSanitizedWhatsAppPitch(pitchInput));
+            setCopiedPitch(true);
+            setTimeout(() => setCopiedPitch(false), 2000);
+          } catch {
+            // Clipboard unavailable
+          }
+        };
+        return (
+          <div className="flex flex-wrap items-center gap-2 print:hidden">
+            <a
+              href={waPitchUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="tlc-cta-glow active:scale-[0.98] min-h-10 px-3.5 rounded-xl bg-[#157A3D]/10 hover:bg-[#157A3D]/15 border border-[#157A3D]/30 text-[#116631] dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <WhatsAppIcon className="w-3.5 h-3.5 shrink-0" />
+              Share on WhatsApp
+            </a>
+            <button
+              type="button"
+              onClick={handleCopyPitch}
+              className="active:scale-[0.98] min-h-10 px-3.5 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:border-[#E96932] text-[#202629] dark:text-[#F5F5F2] text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              {copiedPitch ? (
+                <Check className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
+              ) : (
+                <Copy className="w-3.5 h-3.5 text-[#646D72] shrink-0" />
+              )}
+              {copiedPitch ? 'Copied!' : 'Copy Pitch'}
+            </button>
+          </div>
+        );
+      })()}
+
       {/* Server-Verified Partner Branding Banner */}
       {activeReferral && (
         <div className="rounded-xl border border-[#E96932]/40 bg-[#FFF8F5] dark:bg-[#1E1917] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
@@ -1124,6 +1188,26 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
               property.portfolio === 'Commercial' ? AreaRateBasis.BUILT_UP : filter.areaBasis
             }
             isStaff={isStaff}
+          />
+
+          <CommercialCalculatorCard
+            defaultMode={isRentalTab(property.tab) ? 'lease' : 'investment'}
+            initialAreaSqFt={
+              property.carpetAreaSqFt > 0
+                ? property.carpetAreaSqFt
+                : property.builtUpAreaSqFt || 1500
+            }
+            initialMonthlyRent={
+              !isPricePrivate(property) && isRentalTab(property.tab)
+                ? primaryAmountForProperty(property) || 150000
+                : Number((property as { rentMonthly?: number | null }).rentMonthly || 0) || 150000
+            }
+            initialAskingPrice={
+              !isPricePrivate(property) && !isRentalTab(property.tab)
+                ? primaryAmountForProperty(property) || 25000000
+                : Number(property.priceSale || 0) || 25000000
+            }
+            defaultOpen={false}
           />
 
           {/* Verified Unit Specifications Grid (Deduplicated: physical & building specs only, no duplicate Google Maps link) */}
