@@ -17,6 +17,7 @@ import {
   Copy,
   Edit3,
   ExternalLink,
+  Film,
   GitCompare,
   MapPin,
   Phone,
@@ -76,6 +77,8 @@ import { SlidingPhoto } from '../components/PhotoSlider';
 import { REPRESENTATIVE_IMAGE_LABEL, getPropertyFallbackUrl } from '../lib/fallbackMedia';
 import { FinancialYieldBreakdown } from '../components/FinancialYieldBreakdown';
 import { CommercialCalculatorCard } from '../components/CommercialCalculatorCard';
+import { PropertyReelModal } from '../components/PropertyReelModal';
+import { buildPropertyReelStoryboard } from '../utils/propertyReelBuilder';
 import {
   buildSanitizedWhatsAppPitch,
   buildWhatsAppPitchShareUrl,
@@ -167,6 +170,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   const [notFoundError, setNotFoundError] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedPitch, setCopiedPitch] = useState(false);
+  const [reelModalOpen, setReelModalOpen] = useState(false);
 
   // Hero carousel & fullscreen zoom lightbox state
   const [heroScope, setHeroScope] = useState<'ALL' | 'UNIT' | 'PROJECT'>('ALL');
@@ -392,6 +396,34 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
     if (!property) return null;
     return resolvePropertyMedia(property, effectiveCentralMedia, effectiveProjects, isStaff);
   }, [property, effectiveCentralMedia, effectiveProjects, isStaff]);
+
+  const reelStoryboard = useMemo(() => {
+    if (!property || !resolvedMedia) return null;
+    const isLease = isRentalTab(property.tab);
+    const safeAmount = !isPricePrivate(property) ? primaryAmountForProperty(property) : 0;
+    return buildPropertyReelStoryboard(
+      {
+        id: property.id,
+        propertyCode: property.propertyCode,
+        projectName: property.projectName,
+        location: property.location,
+        propertyType: property.propertyType,
+        transactionType: property.transactionType || (isLease ? 'Lease' : 'Sale'),
+        carpetAreaSqFt: property.carpetAreaSqFt,
+        builtUpAreaSqFt: property.builtUpAreaSqFt,
+        priceOrRent: isLease ? safeAmount : 0,
+        priceSale: isLease ? 0 : safeAmount,
+        furnishing: property.furnishing,
+        images: resolvedMedia.actualUnitPhotos.map((m) => m.url),
+      },
+      {
+        officialName: parentProject?.officialName || property.projectName,
+        locality: parentProject?.locality || property.location,
+        coverImageUrl: resolvedMedia.projectBuildingPhotos[0]?.url || null,
+        images: resolvedMedia.projectBuildingPhotos.map((m) => m.url),
+      }
+    );
+  }, [property, resolvedMedia, parentProject]);
 
   const allHeroSlides: HeroMediaSlide[] = useMemo(() => {
     if (!resolvedMedia) return [];
@@ -1107,6 +1139,16 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
               )}
               {copiedPitch ? 'Copied!' : 'Copy Pitch'}
             </button>
+            {reelStoryboard?.canGenerateReel && (
+              <button
+                type="button"
+                onClick={() => setReelModalOpen(true)}
+                className="active:scale-[0.98] min-h-10 px-3.5 rounded-xl bg-[#0F1115] hover:bg-[#1A1E26] border border-[#D4AF37]/60 text-[#D4AF37] text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <Film className="w-3.5 h-3.5 shrink-0" />
+                Create Reel Video
+              </button>
+            )}
           </div>
         );
       })()}
@@ -1701,6 +1743,14 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
             )}
           </div>
         </div>
+      )}
+      {reelStoryboard && (
+        <PropertyReelModal
+          open={reelModalOpen}
+          storyboard={reelStoryboard}
+          canonicalUrl={getCanonicalPropertyUrl(property)}
+          onClose={() => setReelModalOpen(false)}
+        />
       )}
     </div>
   );
