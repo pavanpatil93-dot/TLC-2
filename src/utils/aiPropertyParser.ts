@@ -1072,6 +1072,7 @@ export function buildVaultStrippedShareText(input: {
   microMarket: string;
   unit?: ParsedPropertyUnit | null;
   metrics?: UnitLiveMetrics | null;
+  highlights?: string[];
 }): string {
   const u = input.unit;
   const m = input.metrics ?? (u ? computeUnitLiveMetrics(u) : null);
@@ -1081,18 +1082,29 @@ export function buildVaultStrippedShareText(input: {
     if (n >= 100_000) return `₹${(n / 100_000).toFixed(n % 100_000 === 0 ? 0 : 2)} Lac`;
     return `₹${Math.round(n).toLocaleString('en-IN')}`;
   };
+  const txLabel = u?.rent_monthly && !u?.asking_price ? 'for Lease' : u?.asking_price && !u?.rent_monthly ? 'for Sale' : '';
+  const assetLabel = [u?.asset_type || 'Commercial Space', txLabel].filter(Boolean).join(' ');
   const lines = [
-    `*The Leasing Company (TLC)* — Commercial Listing`,
+    `*The Leasing Company (TLC)* — ${assetLabel}`,
     `📍 ${input.projectName}${input.microMarket ? `, ${input.microMarket}` : ''}`,
   ];
-  if (u?.unit_number || u?.floor || u?.wing) {
+  // Never leak private unit numbers in client/broker WhatsApp pitches.
+  if (u?.floor || u?.wing) {
     lines.push(
-      `🏢 ${[u.unit_number ? `Unit ${u.unit_number}` : '', u.floor ? `Floor ${u.floor}` : '', u.wing ? `Wing ${u.wing}` : ''].filter(Boolean).join(' · ')}`
+      `🏢 ${[u.floor ? `Floor ${u.floor}` : '', u.wing ? `Wing ${u.wing}` : ''].filter(Boolean).join(' · ')}`
     );
   }
   if (m?.effectiveAreaSqft) {
+    const basisLabel =
+      u?.area_basis === 'built_up'
+        ? 'Built-up'
+        : u?.area_basis === 'saleable'
+          ? 'Saleable'
+          : u?.area_basis === 'carpet'
+            ? 'Carpet'
+            : 'Area';
     lines.push(
-      `📐 ${m.effectiveAreaSqft.toLocaleString('en-IN')} sq.ft. (${u?.area_basis || 'carpet'})${m.areaSqmSubtle ? ` / ${m.areaSqmSubtle} sq.mt` : ''}`
+      `📐 ${m.effectiveAreaSqft.toLocaleString('en-IN')} sq.ft. (${basisLabel})${m.areaSqmSubtle ? ` / ${m.areaSqmSubtle} sq.mt` : ''}`
     );
   }
   if (u?.rent_monthly) lines.push(`💰 Rent: ${fmtMoney(u.rent_monthly)}/month`);
@@ -1100,7 +1112,13 @@ export function buildVaultStrippedShareText(input: {
   if (m?.grossYieldPct !== null && m?.grossYieldPct !== undefined) {
     lines.push(`📈 Gross Yield: ${m.grossYieldPct}%`);
   }
-  lines.push(`Enquire via The Leasing Company (TLC).`);
+  if (input.highlights && input.highlights.length > 0) {
+    const cleanHighlights = input.highlights.map((h) => h.trim()).filter(Boolean).slice(0, 4);
+    if (cleanHighlights.length > 0) {
+      lines.push(`✨ ${cleanHighlights.join(' · ')}`);
+    }
+  }
+  lines.push(`Enquire via The Leasing Company (TLC) — https://www.theleasingcompany.in`);
   return lines.join('\n');
 }
 
@@ -1231,3 +1249,101 @@ export function findSilentDuplicateUnitMatches<T extends SilentDuplicateCandidat
     return Boolean(candProjName && itemProjName && candProjName === itemProjName);
   });
 }
+
+export interface IntakeDuplicateUnitCandidate extends SilentDuplicateCandidate {
+  propertyCode?: string;
+  ownerPhone?: string | null;
+  brokerPhone?: string | null;
+  carpetAreaSqFt?: number | null;
+  builtUpAreaSqFt?: number | null;
+  saleableAreaSqFt?: number | null;
+}
+
+export interface IntakeDuplicateUnitMatch<T extends IntakeDuplicateUnitCandidate = IntakeDuplicateUnitCandidate> {
+  item: T;
+  reasons: Array<'Same Project & Unit Number' | 'Same Project, Contact & Area (±5%)'>;
+}
+
+function normalizePhoneLast10(raw?: string | null): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (digits.length < 10) return '';
+  return digits.slice(-10);
+}
+
+function primaryCandidateArea(c: Pick<IntakeDuplicateUnitCandidate, 'carpetAreaSqFt' | 'builtUpAreaSqFt' | 'saleableAreaSqFt'>): number {
+  const carpet = Number(c.carpetAreaSqFt || 0);
+  if (carpet > 0) return carpet;
+  const built = Number(c.builtUpAreaSqFt || 0);
+  if (built > 0) return built;
+  const saleable = Number(c.saleableAreaSqFt || 0);
+  return saleable > 0 ? saleable : 0;
+}
+
+/**
+ * Checks existing non-archived properties for either:
+ * 1) Same Project + identical normalized Unit Number
+ * 2) Same Project + same 10-digit Contact Phone + similar Area (within ±5%)
+ */
+export function findIntakeDuplicateUnitMatches<T extends IntakeDuplicateUnitCandidate>(
+  candidate: IntakeDuplicateUnitCandidate,
+  existingProperties: readonly T[]
+): Array<IntakeDuplicateUnitMatch<T>> {
+  const candPid = (candidate.projectId || '').trim().toLowerCase();
+  const candProjName = (candidate.projectName || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '')
+    .trim();
+  if (!candPid && !candProjName) return [];
+
+  const candUnit = normalizeDupToken(candidate.unitNumber);
+  const validUnit = Boolean(candUnit && candUnit !== 'na' && candUnit !== 'tbd' && candUnit !== 'flexible');
+  const candPhone = normalizePhoneLast10(candidate.ownerPhone || candidate.brokerPhone);
+  const candArea = primaryCandidateArea(candidate);
+
+  if (!validUnit && !(candPhone && candArea > 0)) return [];
+
+  const matches: Array<IntakeDuplicateUnitMatch<T>> = [];
+  for (const item of existingProperties) {
+    if (candidate.id && item.id === candidate.id) continue;
+    if (item.archiveStatus === 'Archived') continue;
+    if (item.portfolio && item.portfolio !== 'Commercial') continue;
+
+    const itemPid = (item.projectId || '').trim().toLowerCase();
+    const itemProjName = (item.projectName || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '')
+      .trim();
+    const sameProject =
+      candPid && itemPid
+        ? candPid === itemPid
+        : Boolean(candProjName && itemProjName && candProjName === itemProjName);
+    if (!sameProject) continue;
+
+    const reasons: Array<'Same Project & Unit Number' | 'Same Project, Contact & Area (±5%)'> = [];
+
+    if (validUnit) {
+      const itemUnit = normalizeDupToken(item.unitNumber);
+      if (itemUnit && itemUnit === candUnit) {
+        reasons.push('Same Project & Unit Number');
+      }
+    }
+
+    if (candPhone && candArea > 0) {
+      const itemOwnerPhone = normalizePhoneLast10(item.ownerPhone);
+      const itemBrokerPhone = normalizePhoneLast10(item.brokerPhone);
+      const samePhone = itemOwnerPhone === candPhone || itemBrokerPhone === candPhone;
+      if (samePhone) {
+        const itemArea = primaryCandidateArea(item);
+        if (itemArea > 0 && Math.abs(itemArea - candArea) / candArea <= 0.05) {
+          reasons.push('Same Project, Contact & Area (±5%)');
+        }
+      }
+    }
+
+    if (reasons.length > 0) {
+      matches.push({ item, reasons });
+    }
+  }
+  return matches;
+}
+

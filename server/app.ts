@@ -2495,6 +2495,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         res.status(409).json({ ok: false, message: 'Listing changed concurrently. Reload and try again.' });
         return;
       }
+      db.invalidateEgressCache?.('properties');
       res.json({ ok: true, item: isApprover ? saved : { ...projectPublicProperty(saved), submittedById: principal.id, archiveStatus: saved.archiveStatus, approvalStatus: saved.approvalStatus } });
     } catch (err) {
       handleRouteError(res, err);
@@ -3117,6 +3118,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         },companion);
 
         if (!saved || !confirmPropertyPublication(sanitizedItem,saved).ok) {res.status(409).json({ok:false,message:'Property identity already exists or creation was not confirmed.'});return;}
+        db.invalidateEgressCache?.('properties');
         res.status(201).json({
           ok: true,
           item: isAdmin ? saved : projectPublicProperty(saved),
@@ -3517,6 +3519,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         if (!saved || !confirmPropertyPublication(updated,saved).ok || (req.get('X-TLC-Publish') === '1' && !isVerifiedPublicAvailable(saved))) {
           res.status(409).json({ok:false,message:'Listing changed or publication was not confirmed. Reload and review.'});return;
         }
+        db.invalidateEgressCache?.('properties');
         if (
           isAdmin &&
           existing.submittedById &&
@@ -3760,6 +3763,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.status(409).json({ ok: false, message: 'Listing changed or publication could not be confirmed. Reload and review before retrying.' });
           return;
         }
+        db.invalidateEgressCache?.('properties');
 
         // External sheet writeback cannot share the database transaction.
         // Keep it disabled until DEV1 approves a durable reconciliation path.
@@ -7877,6 +7881,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           },
         });
         if (!saved) {res.status(409).json({ok:false,message:'Record changed. Reload before retrying.'});return;}
+        db.invalidateEgressCache?.('properties');
         res.json({ ok: true, item: saved });
       } catch (err) {
         handleRouteError(res, err);

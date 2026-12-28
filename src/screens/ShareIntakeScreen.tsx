@@ -75,6 +75,7 @@ import {
   deterministicParsePropertyUpload,
   emptyUnit,
   extractContactsVault,
+  findIntakeDuplicateUnitMatches,
   loadLocalReviewDrafts,
   normalizeUnitNumberPreservingFormat,
   parseIndianMoney,
@@ -666,6 +667,52 @@ export const ShareIntakeScreen: React.FC = () => {
 
   const hasStrongDuplicate = duplicateMatches.some((m) => m.isStrong);
 
+  const duplicateUnitMatches = useMemo(() => {
+    if (draftMode !== 'unit') return [];
+    const primaryUnit = parsed?.units[0];
+    const manualAreaNum = Number(manualAreaSqft.replace(/[^0-9.]/g, '')) || 0;
+    const candidateUnitNumber = (unitNumber || primaryUnit?.unit_number || '').trim();
+    const candidatePhone =
+      parsed?.contacts_vault?.[0]?.phone ||
+      contactInfo ||
+      ownerPhoneInput ||
+      '';
+    const areaSqft =
+      primaryUnit?.carpet_sqft ||
+      primaryUnit?.built_up_sqft ||
+      primaryUnit?.saleable_sqft ||
+      extracted.carpetAreaSqft ||
+      manualAreaNum ||
+      0;
+    return findIntakeDuplicateUnitMatches(
+      {
+        projectId:
+          selectedTargetKind === 'project' && selectedTargetId
+            ? selectedTargetId
+            : activeDeveloperProject?.id || undefined,
+        projectName: extracted.projectName || parsed?.project.name || unlistedProjectName || undefined,
+        unitNumber: candidateUnitNumber || undefined,
+        ownerPhone: candidatePhone || undefined,
+        carpetAreaSqFt: areaSqft > 0 ? areaSqft : null,
+      },
+      properties
+    );
+  }, [
+    draftMode,
+    parsed,
+    manualAreaSqft,
+    unitNumber,
+    contactInfo,
+    ownerPhoneInput,
+    extracted.carpetAreaSqft,
+    extracted.projectName,
+    selectedTargetKind,
+    selectedTargetId,
+    activeDeveloperProject?.id,
+    unlistedProjectName,
+    properties,
+  ]);
+
   const canViewPrivatePickerFields = roleKind === 'admin' && canRevealPhones;
 
   const missingProjectPhotosCount = useMemo(
@@ -1054,7 +1101,7 @@ export const ShareIntakeScreen: React.FC = () => {
       microMarket: extracted.microMarket || parsed?.project.micro_market || null,
       constructionStatus: extracted.possessionStatus || 'Ready to Move',
       areaSqft: effectiveArea,
-      areaBasis: primaryUnit?.area_basis ?? (effectiveArea ? 'carpet' : 'unknown'),
+      areaBasis: primaryUnit?.area_basis || 'unknown',
       priceOrRent:
         primaryUnit?.rent_monthly ??
         primaryUnit?.asking_price ??
@@ -4078,6 +4125,34 @@ export const ShareIntakeScreen: React.FC = () => {
               </div>
             )}
 
+            {draftMode === 'unit' && duplicateUnitMatches.length > 0 && (
+              <div
+                role="alert"
+                data-duplicate-unit-warning="true"
+                className="rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-[#2C200B] p-3 text-xs text-amber-950 dark:text-amber-200 space-y-1.5"
+              >
+                <div className="flex items-center gap-1.5 font-bold">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span>
+                    Possible Duplicate Unit ({duplicateUnitMatches.length})
+                  </span>
+                </div>
+                <ul className="space-y-1 pl-5 list-disc">
+                  {duplicateUnitMatches.slice(0, 3).map(({ item, reasons }) => (
+                    <li key={item.id} className="leading-snug">
+                      <span className="font-semibold">
+                        {item.projectName || item.propertyCode}
+                        {canViewPrivatePickerFields && item.unitNumber ? ` · Unit ${item.unitNumber}` : ''}
+                      </span>{' '}
+                      <span className="text-[11px] opacity-85">
+                        ({item.propertyCode} — {reasons.join(', ')})
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             {saveMessage && (
               <p
                 role="status"
@@ -4096,11 +4171,15 @@ export const ShareIntakeScreen: React.FC = () => {
                 type="button"
                 data-copy-share-preview="true"
                 onClick={() => void handleCopySharePreview()}
-                className="min-h-10 w-full rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2]"
+                className={`min-h-10 w-full rounded-xl border text-xs font-semibold transition-colors ${
+                  saveMessage?.ok
+                    ? 'border-emerald-400 bg-emerald-50 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-200'
+                    : 'border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-[#202629] dark:text-[#F5F5F2]'
+                }`}
               >
                 {sharePreviewCopied
-                  ? '✓ Copied Vault-Stripped Share Copy'
-                  : 'Copy Broker/Client Share Preview (No Private Phone)'}
+                  ? '✓ Copied Sanitized WhatsApp Pitch'
+                  : 'Copy Sanitized WhatsApp Pitch (No Owner/Unit #)'}
               </button>
             )}
           </div>
