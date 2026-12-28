@@ -71,6 +71,7 @@ import {
   createPostgresStaffSenderAuthorizer,
   createPostgresWhatsAppIntakeQueueStore,
   createWhatsAppIntakeRouter,
+  markQueueRowPublishedAndNotify,
 } from './webhooks/whatsappIntake.js';
 import { classifyBrokerConnectSegments, inferPuneZoneFromLocality } from '../src/utils/developerRepInvite.js';
 import {
@@ -781,6 +782,52 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         res.json({ ok: true, deleted: true });
       } catch {
         res.status(500).json({ error: 'Failed to delete WhatsApp intake queue record.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/whatsapp-intake/queue/:id/mark-published',
+    requirePermission(
+      (p) =>
+        p.tokenVerified === true &&
+        p.status === 'Active' &&
+        isStaffRole(p.role) &&
+        p.role !== UserRole.READ_ONLY,
+      'Updating WhatsApp Intake Queue records is restricted to active TLC staff.'
+    ),
+    async (req, res) => {
+      try {
+        const id = String(req.params.id || '').trim();
+        const liveUrl = String(req.body?.liveUrl || '').trim();
+        if (!id || !liveUrl) {
+          res.status(400).json({ error: 'Queue item id and liveUrl are required.' });
+          return;
+        }
+        const result = await markQueueRowPublishedAndNotify({
+          id,
+          title: typeof req.body?.title === 'string' ? req.body.title : null,
+          liveUrl,
+          linkedProjectId:
+            typeof req.body?.linkedProjectId === 'string' ? req.body.linkedProjectId : undefined,
+          linkedUnitId:
+            typeof req.body?.linkedUnitId === 'string' ? req.body.linkedUnitId : undefined,
+          queueStore: waIntakeQueueStore,
+          mediaAdapter: createMetaCloudMediaAdapter({ serverConfig: config }),
+        });
+        if (!result.ok) {
+          res.status(result.notFound ? 404 : 500).json({ error: 'Queue record not found.' });
+          return;
+        }
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.json({
+          ok: true,
+          notificationSent: result.notificationSent,
+          alreadyNotified: result.alreadyNotified,
+          row: result.row,
+        });
+      } catch {
+        res.status(500).json({ error: 'Failed to mark WhatsApp intake queue record published.' });
       }
     }
   );

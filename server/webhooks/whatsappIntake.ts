@@ -45,6 +45,7 @@ export interface WhatsAppIntakeQueueRow {
   contacts_vault: ParsedContactVaultItem[];
   parsed_payload: Record<string, unknown> | null;
   error_reason: string | null;
+  published_notification_sent_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -86,6 +87,7 @@ export interface WhatsAppIntakeQueueStore {
     >
   ): Promise<WhatsAppIntakeQueueRow | null>;
   listRecent(limit?: number): Promise<WhatsAppIntakeQueueRow[]>;
+  getById(id: string): Promise<WhatsAppIntakeQueueRow | null>;
   deleteById(id: string): Promise<boolean>;
 }
 
@@ -573,6 +575,14 @@ export function createPostgresWhatsAppIntakeQueueStore(pool: Pool): WhatsAppInta
       return res.rows.map(mapQueueRow);
     },
 
+    async getById(id) {
+      const res = await pool.query(
+        'SELECT * FROM public.whatsapp_intake_queue WHERE id = $1 LIMIT 1',
+        [id]
+      );
+      return res.rows.length > 0 ? mapQueueRow(res.rows[0]) : null;
+    },
+
     async deleteById(id) {
       const res = await pool.query(
         'DELETE FROM public.whatsapp_intake_queue WHERE id = $1 RETURNING id',
@@ -650,6 +660,11 @@ export function createInMemoryWhatsAppIntakeQueueStore(): WhatsAppIntakeQueueSto
         .sort((a, b) => b.created_at.localeCompare(a.created_at))
         .slice(0, Math.max(1, Math.min(200, Math.floor(limit))))
         .map((r) => structuredClone(r));
+    },
+
+    async getById(id) {
+      const existing = rows.get(id);
+      return existing ? structuredClone(existing) : null;
     },
 
     async deleteById(id) {
@@ -820,6 +835,103 @@ export function formatInternalTeamConfirmationReply(params?: {
 }): string {
   const ref = params?.queueId ? ` Ref: ${params.queueId.slice(0, 8)}` : '';
   return `Logged to TLC Intake Queue (needs review).${ref}`;
+}
+
+export function formatLivePublishedWhatsAppNotification(params: {
+  title: string;
+  liveUrl: string;
+}): string {
+  const cleanTitle = stripUntrustedTags(params.title) || 'Your Commercial Property';
+  const cleanUrl = String(params.liveUrl || '').trim();
+  return [
+    '✅ Your property is now LIVE on The Leasing Company!',
+    `Title: ${cleanTitle}`,
+    `Link: ${cleanUrl}`,
+  ].join('\n');
+}
+
+export async function markQueueRowPublishedAndNotify(params: {
+  id: string;
+  title?: string | null;
+  liveUrl: string;
+  linkedProjectId?: string | null;
+  linkedUnitId?: string | null;
+  queueStore: WhatsAppIntakeQueueStore;
+  mediaAdapter: Pick<WhatsAppMediaAndMessagingAdapter, 'sendWhatsAppReply'>;
+  logger?: Pick<Console, 'info' | 'warn' | 'error'>;
+}): Promise<{
+  ok: boolean;
+  notFound?: boolean;
+  row?: WhatsAppIntakeQueueRow | null;
+  notificationSent: boolean;
+  alreadyNotified: boolean;
+}> {
+  const logger = params.logger ?? console;
+  const existing = await params.queueStore.getById(params.id);
+  if (!existing) {
+    return { ok: false, notFound: true, notificationSent: false, alreadyNotified: false };
+  }
+
+  const existingPayload =
+    existing.parsed_payload && typeof existing.parsed_payload === 'object'
+      ? { ...existing.parsed_payload }
+      : {};
+  const priorSentAt =
+    existing.published_notification_sent_at ||
+    (typeof existingPayload.published_notification_sent_at === 'string'
+      ? existingPayload.published_notification_sent_at
+      : null);
+  const alreadyNotified = Boolean(priorSentAt);
+
+  const patch: Parameters<WhatsAppIntakeQueueStore['updateRow']>[1] = {
+    status: 'published',
+    error_reason: null,
+    ...(params.linkedProjectId !== undefined ? { linked_project_id: params.linkedProjectId } : {}),
+    ...(params.linkedUnitId !== undefined ? { linked_unit_id: params.linkedUnitId } : {}),
+  };
+
+  let notificationSent = false;
+  let notifiedAt = priorSentAt;
+
+  if (!alreadyNotified && existing.sender_phone) {
+    const fallbackTitle = formatIntakeTitleFallback({
+      projectName:
+        params.title ||
+        ((existingPayload.project as { name?: string | null } | undefined)?.name ?? null),
+      microMarket:
+        (existingPayload.project as { micro_market?: string | null } | undefined)?.micro_market ??
+        null,
+      rawText: existing.raw_text,
+    });
+    const messageBody = formatLivePublishedWhatsAppNotification({
+      title: fallbackTitle,
+      liveUrl: params.liveUrl,
+    });
+
+    try {
+      await params.mediaAdapter.sendWhatsAppReply(existing.sender_phone, messageBody);
+      notificationSent = true;
+      notifiedAt = new Date().toISOString();
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : 'Unknown WhatsApp error';
+      logger.warn(`[wa-intake] publish notify skipped/failed: ${reason.slice(0, 200)}`);
+    }
+  }
+
+  if (notifiedAt) {
+    patch.parsed_payload = {
+      ...existingPayload,
+      published_notification_sent_at: notifiedAt,
+    };
+  }
+
+  const updated = await params.queueStore.updateRow(existing.id, patch);
+  return {
+    ok: true,
+    row: updated,
+    notificationSent,
+    alreadyNotified,
+  };
 }
 
 export function evaluateAutoPublishGate(params: {

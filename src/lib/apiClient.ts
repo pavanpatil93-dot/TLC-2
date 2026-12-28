@@ -3032,6 +3032,25 @@ export const tlcApi = {
     );
   },
 
+  async markWhatsappIntakePublished(
+    id: string,
+    payload: {
+      title?: string | null;
+      liveUrl: string;
+      linkedProjectId?: string | null;
+      linkedUnitId?: string | null;
+    }
+  ) {
+    return apiRequest<{
+      ok: boolean;
+      notificationSent: boolean;
+      alreadyNotified: boolean;
+    }>(`/api/admin/whatsapp-intake/queue/${encodeURIComponent(id)}/mark-published`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   async getDuplicateProjectsAudit() {
     return apiRequest<{
       ok: boolean;

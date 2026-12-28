@@ -16,7 +16,9 @@ import {
   extractIncomingWhatsAppMessages,
   formatIntakeTitleFallback,
   formatInternalTeamConfirmationReply,
+  formatLivePublishedWhatsAppNotification,
   isInternalTeamSender,
+  markQueueRowPublishedAndNotify,
   processQueuedWhatsAppMessage,
   stripTriggerKeyword,
   stripVaultFromPayload,
@@ -749,4 +751,95 @@ test('universal tlc27 trigger gateway buffers any sender, rejects empty triggers
     formatIntakeTitleFallback({ rawText: '<UNTRUSTED_INPUT></UNTRUSTED_INPUT>' }),
     'New WhatsApp Forward'
   );
+});
+
+test('markQueueRowPublishedAndNotify sends one LIVE notification without internal links and never blocks on WA failure', async () => {
+  const queueStore = createInMemoryWhatsAppIntakeQueueStore();
+  const { adapter, replies } = makeFakeMediaAdapter();
+
+  const enqueued = await queueStore.enqueueIfAbsent({
+    wa_message_id: 'wamid.pubnotify1',
+    sender_phone: '919822000555',
+    message_type: 'text',
+    raw_text: 'Gera Imperium Alpha Kharadi 1200 sqft office',
+    media_id: null,
+    media_mime: null,
+  });
+
+  const liveUrl = 'https://www.theleasingcompany.in/commercial/office-for-lease-kharadi-pune-123';
+  const expectedText = formatLivePublishedWhatsAppNotification({
+    title: 'Gera Imperium Alpha',
+    liveUrl,
+  });
+  assert.equal(
+    expectedText,
+    [
+      '✅ Your property is now LIVE on The Leasing Company!',
+      'Title: Gera Imperium Alpha',
+      `Link: ${liveUrl}`,
+    ].join('\n')
+  );
+  assert.doesNotMatch(expectedText, /\/share-intake|reviewId=|contacts_vault/i);
+
+  // First publish -> sends notification & stores published_notification_sent_at
+  const first = await markQueueRowPublishedAndNotify({
+    id: enqueued.row.id,
+    title: 'Gera Imperium Alpha',
+    liveUrl,
+    linkedUnitId: 'unit-123',
+    queueStore,
+    mediaAdapter: adapter,
+  });
+  assert.equal(first.ok, true);
+  assert.equal(first.notificationSent, true);
+  assert.equal(first.alreadyNotified, false);
+  assert.equal(first.row?.status, 'published');
+  assert.ok(first.row?.parsed_payload?.published_notification_sent_at);
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].to, '919822000555');
+  assert.equal(replies[0].body, expectedText);
+
+  // Re-save / edit -> must NOT send duplicate WhatsApp message
+  const second = await markQueueRowPublishedAndNotify({
+    id: enqueued.row.id,
+    title: 'Gera Imperium Alpha Updated',
+    liveUrl,
+    queueStore,
+    mediaAdapter: adapter,
+  });
+  assert.equal(second.ok, true);
+  assert.equal(second.notificationSent, false);
+  assert.equal(second.alreadyNotified, true);
+  assert.equal(replies.length, 1);
+
+  // Non-blocking error handling when WhatsApp rejects (e.g. outside 24h window)
+  const enqueuedFail = await queueStore.enqueueIfAbsent({
+    wa_message_id: 'wamid.pubnotify2',
+    sender_phone: '919822000666',
+    message_type: 'text',
+    raw_text: 'SBH3 Baner showroom',
+    media_id: null,
+    media_mime: null,
+  });
+  const warnLogs: string[] = [];
+  const failRes = await markQueueRowPublishedAndNotify({
+    id: enqueuedFail.row.id,
+    title: 'SBH3 Baner',
+    liveUrl: 'https://www.theleasingcompany.in/projects/sbh3-baner',
+    queueStore,
+    mediaAdapter: {
+      async sendWhatsAppReply() {
+        throw new Error('Outside 24h customer service window');
+      },
+    },
+    logger: {
+      info: () => {},
+      warn: (...args: unknown[]) => warnLogs.push(args.join(' ')),
+      error: () => {},
+    },
+  });
+  assert.equal(failRes.ok, true);
+  assert.equal(failRes.notificationSent, false);
+  assert.equal(failRes.row?.status, 'published');
+  assert.match(warnLogs.join('\n'), /\[wa-intake\] publish notify skipped\/failed/);
 });
