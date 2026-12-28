@@ -37,6 +37,7 @@ import {
   type WhatsappIntakeRow,
 } from '../components/WhatsappIntakeQueuePanel';
 import { InventoryStudioPanel } from '../components/InventoryStudioPanel';
+import { PdfPagePickerModal } from '../components/PdfPagePickerModal';
 import {
   INTAKE_FILE_CATEGORY_OPTIONS,
   type IntakeFileCategory,
@@ -290,6 +291,7 @@ export const ShareIntakeScreen: React.FC = () => {
 
   // Step 1: Shared files & notes
   const [items, setItems] = useState<ShareIntakeItem[]>([]);
+  const [pdfPickerItem, setPdfPickerItem] = useState<ShareIntakeItem | null>(null);
   const [sharedTitle, setSharedTitle] = useState('');
   const [sharedText, setSharedText] = useState('');
   const [sharedUrl, setSharedUrl] = useState('');
@@ -2702,6 +2704,15 @@ export const ShareIntakeScreen: React.FC = () => {
                         </option>
                       ))}
                     </select>
+                    {item.isPdf ? (
+                      <button
+                        type="button"
+                        onClick={() => setPdfPickerItem(item)}
+                        className="h-7 px-2.5 rounded-md border border-[#E96932]/50 bg-[#FFF8F4] dark:bg-[#2B201B] text-[#B84514] dark:text-[#F48A5D] text-[11px] font-semibold hover:bg-[#FFEFE6] transition-colors"
+                      >
+                        Extract Pages as Images
+                      </button>
+                    ) : null}
                   </div>
                 </div>
 
@@ -2897,6 +2908,37 @@ export const ShareIntakeScreen: React.FC = () => {
           .map((it) => it.name)}
         isAdmin={roleKind === 'admin'}
         onCopyQuickAskBack={() => void handleCopyQuickAskBack()}
+      />
+
+      <PdfPagePickerModal
+        open={Boolean(pdfPickerItem)}
+        pdfName={pdfPickerItem?.name || 'brochure.pdf'}
+        pdfBlob={pdfPickerItem?.blob || null}
+        onClose={() => setPdfPickerItem(null)}
+        onConvert={(convertedFiles) => {
+          const added: ShareIntakeItem[] = convertedFiles.map((file, idx) => {
+            const autoTag = classifyIntakeFile(file.name, file.type || 'image/webp');
+            const legacyCat: ShareFileCategory =
+              autoTag === 'floor_plan'
+                ? 'Floor Plan'
+                : autoTag === 'project_exterior'
+                  ? 'Project Photos'
+                  : 'Unit Interior Photos';
+            return {
+              id: `pdf-page-${Date.now()}-${idx}`,
+              name: file.name,
+              mimeType: file.type || 'image/webp',
+              size: file.size,
+              isPdf: false,
+              previewUrl: URL.createObjectURL(file),
+              blob: file,
+              category: legacyCat,
+              fileCategory: autoTag,
+              manualCategoryOverride: false,
+            };
+          });
+          setItems((prev) => [...prev, ...added]);
+        }}
       />
 
       {/* STEP 3 — Attach vs. Create Tabs (Two-Tab Segmented Switcher) */}
