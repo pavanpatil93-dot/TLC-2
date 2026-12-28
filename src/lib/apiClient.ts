@@ -1474,7 +1474,7 @@ export const tlcApi = {
     projectName?: string;
     microMarket?: string;
     pageUrl?: string;
-    intent?: 'whatsapp_enquiry' | 'site_visit';
+    intent?: 'whatsapp_enquiry' | 'site_visit' | 'requirement_match';
   }) {
     return apiRequest<{
       ok: boolean;
@@ -1487,7 +1487,7 @@ export const tlcApi = {
         requirementType: 'Lease' | 'Buy' | 'Pre-Leased';
         carpetAreaBand: string;
         fitOut: 'Bare Shell' | 'Warm Shell' | 'Furnished';
-        intent: 'whatsapp_enquiry' | 'site_visit';
+        intent: 'whatsapp_enquiry' | 'site_visit' | 'requirement_match';
         status: string;
         createdAt: string;
       };

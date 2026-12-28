@@ -1,6 +1,7 @@
 import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { CascadingSearchBar } from '../components/CascadingSearchBar';
 import { PuneMarketPulseCard } from '../components/PuneMarketPulseCard';
+import { RequirementMatcherModal } from '../components/RequirementMatcherModal';
 import { AnimatedCounter, RevealOnScroll } from '../components/ui/MotionPrimitives';
 import {
   EMPTY_CASCADING_FILTERS,
@@ -149,6 +150,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   const deferredSearch = useDeferredValue(quickSearch);
   const searchPending = quickSearch !== deferredSearch;
   const [showAllMarkets, setShowAllMarkets] = useState(false);
+  const [matcherOpen, setMatcherOpen] = useState(false);
   const [refreshingInventory, setRefreshingInventory] = useState(false);
   const [moreFilters, setMoreFilters] = useState(false);
   const [visibleCount, setVisibleCount] = useState(HOME_BATCH_SIZE);
@@ -995,7 +997,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
       <section aria-label="Property assistance" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-[#FFF5EF] dark:bg-[#28201C] px-3 py-3">
         <div className="min-w-0"><h2 className="text-sm font-bold">Need help finding or listing a property?</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Send your current search criteria to TLC or submit a listing for review.</p></div>
-        <div className="flex flex-wrap items-center gap-2"><button type="button" onClick={() => setRoute('matcher')} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#343D44] bg-white dark:bg-[#171C20] px-3 text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:border-[#E96932]"><Sparkles className="w-4 h-4 text-[#E96932]" aria-hidden="true"/>AI Requirement Match</button><a href={requirementUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[#157A3D] px-3 text-white text-xs font-semibold"><WhatsAppIcon className="w-4 h-4"/>Send requirement</a><button type="button" onClick={() => startUploadProperty(null)} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[#E96932] px-3 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]"><Upload className="w-4 h-4"/>List Property Free</button></div>
+        <div className="flex flex-wrap items-center gap-2"><button type="button" onClick={() => setMatcherOpen(true)} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[#E96932] hover:bg-[#D45B26] px-3 text-xs font-bold text-[#121619]"><Sparkles className="w-4 h-4" aria-hidden="true"/>Find My Space (30s Match)</button><button type="button" onClick={() => setRoute('matcher')} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#343D44] bg-white dark:bg-[#171C20] px-3 text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:border-[#E96932]"><Sparkles className="w-4 h-4 text-[#E96932]" aria-hidden="true"/>AI Requirement Match</button><a href={requirementUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[#157A3D] px-3 text-white text-xs font-semibold"><WhatsAppIcon className="w-4 h-4"/>Send requirement</a><button type="button" onClick={() => startUploadProperty(null)} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[#E96932] px-3 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]"><Upload className="w-4 h-4"/>List Property Free</button></div>
       </section>
       <section aria-label="Commercial projects" className="space-y-3">
         <div className="flex flex-wrap items-end justify-between gap-2 px-1">
@@ -1239,6 +1241,25 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         </div>
         <div className="border-t border-white/15 px-5 py-4 text-xs text-[#C8CFD3] flex flex-wrap justify-between gap-2"><span>© {new Date().getFullYear()} The Leasing Company</span><span>theleasingcompany.in · Pune, India</span></div>
       </footer>
+      <RequirementMatcherModal
+        open={matcherOpen}
+        properties={browsableProps.map((p) => ({
+          id: p.id,
+          propertyCode: p.propertyCode,
+          projectName: p.projectName,
+          location: p.location,
+          propertyType: p.propertyType,
+          transactionType: p.transactionType,
+          tab: p.tab,
+          carpetAreaSqFt: p.carpetAreaSqFt,
+          builtUpAreaSqFt: p.builtUpAreaSqFt,
+          priceOrRent: isRentalTab(p.tab) ? primaryAmountForProperty(p) : 0,
+          priceSale: isRentalTab(p.tab) ? 0 : primaryAmountForProperty(p),
+          furnishing: p.furnishing,
+          isPublic: true,
+        }))}
+        onClose={() => setMatcherOpen(false)}
+      />
     </div>
   );
 };

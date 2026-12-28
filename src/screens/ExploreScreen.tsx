@@ -4,6 +4,7 @@ import { applyPageSeoMeta } from '../utils/seoMeta';
 import { CascadingSearchBar } from '../components/CascadingSearchBar';
 import { RevealOnScroll, Tilt3DCard } from '../components/ui/MotionPrimitives';
 import { PropertyCompareDrawer } from '../components/PropertyCompareDrawer';
+import { RequirementMatcherModal } from '../components/RequirementMatcherModal';
 import { saveShortlistIds } from '../utils/propertyShortlist';
 import {
   type CascadingFilterState,
@@ -27,6 +28,7 @@ import {
   Phone,
   RotateCcw,
   Search,
+  Sparkles,
 } from 'lucide-react';
 import {
   ArchiveStatus,
@@ -163,6 +165,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
   );
 
   const [filtersExpanded, setFiltersExpanded] = useState(false);
+  const [matcherOpen, setMatcherOpen] = useState(false);
   const [publicationFilter, setPublicationFilter] = useState<'All' | 'Published' | 'Draft'>('All');
   const [missingUnitPhotosOnly, setMissingUnitPhotosOnly] = useState(false);
   const [publicType, setPublicType] = useState<string>(
@@ -857,7 +860,17 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
       )}
       {!isStaff ? (
         <section aria-label="Commercial property filters" className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-2.5 sm:p-5 space-y-2.5 sm:space-y-4 shadow-sm">
-          <div className="px-0.5 sm:hidden"><h1 className="text-xl font-bold tracking-tight">Explore properties</h1><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Find verified commercial spaces in Pune.</p></div>
+          <div className="flex items-center justify-between gap-2 px-0.5">
+            <div className="sm:hidden min-w-0"><h1 className="text-xl font-bold tracking-tight">Explore properties</h1><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Find verified commercial spaces in Pune.</p></div>
+            <button
+              type="button"
+              onClick={() => setMatcherOpen(true)}
+              className="ml-auto shrink-0 min-h-10 px-3.5 rounded-xl bg-[#E96932] hover:bg-[#D45B26] text-[#121619] text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+              Find My Space (30s Match)
+            </button>
+          </div>
           {viewMode !== 'requirements' && <>
           <div className="flex items-center gap-2 rounded-xl border border-[#E96932] bg-white dark:bg-[#121619] p-1.5 sm:p-2">
             <Search className="w-5 h-5 ml-1 text-[#E96932] shrink-0"/>
@@ -1898,6 +1911,25 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
           onClear={clearCompare}
         />
       ) : null}
+      <RequirementMatcherModal
+        open={matcherOpen}
+        properties={properties.map((p) => ({
+          id: p.id,
+          propertyCode: p.propertyCode,
+          projectName: p.projectName,
+          location: p.location,
+          propertyType: p.propertyType,
+          transactionType: p.transactionType,
+          tab: p.tab,
+          carpetAreaSqFt: p.carpetAreaSqFt,
+          builtUpAreaSqFt: p.builtUpAreaSqFt,
+          priceOrRent: p.priceOrRent,
+          priceSale: p.priceSale,
+          furnishing: p.furnishing,
+          isPublic: true,
+        }))}
+        onClose={() => setMatcherOpen(false)}
+      />
     </div>
   );
 };
