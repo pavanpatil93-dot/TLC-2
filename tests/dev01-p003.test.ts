@@ -409,6 +409,56 @@ test('PATCH /api/properties/:id blocks duplicate units when promoting drafts or 
       body: JSON.stringify({ unitNumber: 'Unit A-402' }),
     });
     assert.equal(adminOverrideRes.status, 200);
+
+    // 9. No-op whitespace/casing diff on projectId and propertyCode never triggers 409 even for brokers
+    const noOpBrokerRes = await fetch(`${srv.base}/api/properties/${draft.id}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer broker-token`,
+      },
+      body: JSON.stringify({
+        id: ` ${draft.id} `,
+        propertyCode: ` ${draft.propertyCode.toLowerCase()} `,
+        projectId: ` ${CANONICAL_PROJECT.id.toUpperCase()} `,
+        remarks: 'No-op identity check',
+      }),
+    });
+    assert.equal(noOpBrokerRes.status, 200);
+
+    // 10. Super Admin can map/update projectId and save photos directly without hitting canonical identity 409
+    const adminRemapRes = await fetch(`${srv.base}/api/properties/${draft.id}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer admin-token`,
+        'X-TLC-Confirm-Distinct-Unit': '1',
+      },
+      body: JSON.stringify({
+        projectId: CANONICAL_PROJECT.id,
+        projectName: CANONICAL_PROJECT.officialName,
+        location: CANONICAL_PROJECT.locality,
+        propertyCode: `${draft.propertyCode}-REV`,
+        mediaItems: [
+          {
+            id: 'media-admin-1',
+            url: 'https://cdn.example.com/office-cover.webp',
+            category: 'Actual Office Interiors',
+            scope: 'UNIT',
+            displayOrder: 0,
+            isCover: true,
+            approvedForPublic: true,
+            approvalStatus: 'Approved',
+            watermarked: false,
+            addedAt: '2026-12-28',
+          },
+        ],
+      }),
+    });
+    assert.equal(adminRemapRes.status, 200);
+    const remapped = (await adminRemapRes.json()).item as PropertyItem;
+    assert.equal(remapped.projectId, CANONICAL_PROJECT.id);
+    assert.equal(remapped.mediaItems?.length, 1);
   } finally {
     await srv.close();
     if (prevPropAuth === undefined) delete process.env.TLC_DATABASE_PROPERTY_AUTHORITY;

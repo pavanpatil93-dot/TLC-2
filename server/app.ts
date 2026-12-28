@@ -3125,6 +3125,24 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
 
         let patch = { ...(req.body ?? {}) } as Partial<PropertyItem>;
+        const normToken = (v: unknown) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
+        const canDirectCanonicalEdit =
+          isAdmin && principal.tokenVerified === true && principal.status === 'Active';
+
+        // Treat whitespace, casing, and undefined-vs-empty-string as no-op diffs for all roles.
+        const idChanged =
+          patch.id !== undefined && normToken(patch.id) !== normToken(existing.id);
+        const codeChanged =
+          patch.propertyCode !== undefined &&
+          normToken(patch.propertyCode) !== normToken(existing.propertyCode);
+        const projectIdChanged =
+          patch.projectId !== undefined &&
+          normToken(patch.projectId) !== normToken(existing.projectId);
+
+        if (!idChanged && patch.id !== undefined) patch.id = existing.id;
+        if (!codeChanged && patch.propertyCode !== undefined) patch.propertyCode = existing.propertyCode;
+        if (!projectIdChanged && patch.projectId !== undefined) patch.projectId = existing.projectId;
+
         // A never-published, unlinked draft (or Pending Review submission mapped by Admin)
         // may select its first verified commercial project.
         const firstDraftProjectId =
@@ -3137,11 +3155,22 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             ? patch.projectId.trim()
             : undefined;
         if (
-          (patch.id !== undefined && patch.id !== existing.id) ||
-          (patch.propertyCode !== undefined && patch.propertyCode !== existing.propertyCode) ||
-          (patch.projectId !== undefined && patch.projectId !== existing.projectId && !firstDraftProjectId)
+          !canDirectCanonicalEdit &&
+          (idChanged || codeChanged || (projectIdChanged && !firstDraftProjectId))
         ) {
           res.status(409).json({ok:false,message:'Canonical property identity and project mapping require dedicated review.'});return;
+        }
+        if (canDirectCanonicalEdit && projectIdChanged && typeof patch.projectId === 'string') {
+          const trimmedPid = patch.projectId.trim();
+          patch.projectId = trimmedPid || undefined;
+          if (trimmedPid) {
+            const matchedProject = (await listEffectiveCommercialProjects()).find(
+              (p) => normToken(p.id) === normToken(trimmedPid)
+            );
+            if (matchedProject) {
+              patch = applyServerProjectInheritance({ ...patch, projectId: matchedProject.id }, matchedProject);
+            }
+          }
         }
         if (isAdmin && patch.priceMode !== undefined && !['public','on-request'].includes(patch.priceMode)) {
           res.status(400).json({ok:false,message:'Invalid price visibility.'}); return;
@@ -3173,7 +3202,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           saveAsDraft = existing.approvalStatus === 'Draft' && clean.draftRequested;
           patch=clean.patch;
         }
-        if (firstDraftProjectId) {
+        if (firstDraftProjectId && !canDirectCanonicalEdit) {
           const norm = (value: unknown) => typeof value === 'string' ? value.trim().toLowerCase() : '';
           const candidateName = patch.projectName ?? existing.projectName;
           const candidateLoc = patch.location ?? existing.location;
