@@ -33,3 +33,4 @@ public/assets/aistudio/*MASTER_DATABASE*
 app/src/main/assets/actual_crm.json
 app/src/main/assets/actual_inventory.csv
 app/src/main/assets/starter_inventory_120.csv
+backups/
