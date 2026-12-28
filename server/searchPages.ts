@@ -5,6 +5,7 @@ import { listAllValidCommercialSeoRoutes } from './seo/localitySeoContent.js';
 import { buildLocalSeoPageData } from './seo/localSeoPages.js';
 import { buildProjectSlugMap, isProjectSeoEligible, scrubPublicPlaceholder } from './seo/projectSlugs.js';
 import { buildPropertySeoPath, buildSingleProjectSeoSlug } from '../src/utils/seoUrls.js';
+import { generateProgrammaticSitemapPaths } from '../src/utils/programmaticSeoSlug.js';
 
 export const site = 'https://www.theleasingcompany.in';
 
@@ -72,6 +73,21 @@ export async function sitemap(db: TlcDataRepository) {
     }
   }
 
+  const publicLiveProperties = allProperties.filter(isVerifiedPublicAvailable).map(projectPublicProperty);
+  const programmaticPaths = generateProgrammaticSitemapPaths(
+    publicLiveProperties.map((p) => ({
+      id: p.id,
+      propertyCode: p.propertyCode,
+      projectName: p.projectName,
+      location: p.location,
+      propertyType: p.propertyType,
+      transactionType: p.transactionType,
+      tab: p.tab,
+      furnishing: p.furnishing,
+      isPublic: true,
+    }))
+  );
+
   const staticPaths = [
     '/',
     '/properties',
@@ -85,6 +101,7 @@ export async function sitemap(db: TlcDataRepository) {
   const urlMap = new Map<string, string | null>();
   for (const p of staticPaths) urlMap.set(p, null);
   for (const l of eligibleLocalities) urlMap.set(l.path, l.lastmod);
+  for (const prog of programmaticPaths) urlMap.set(prog, null);
   for (const prj of eligibleProjects) urlMap.set(prj.path, prj.lastmod);
   for (const prop of eligibleProperties) urlMap.set(prop.path, prop.lastmod);
 

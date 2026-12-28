@@ -434,7 +434,8 @@ test('TLC-SEO-URL-FIX-P001: Express 301 redirects, zero redirect loops, OG cover
   assert.ok(xml.includes('https://www.theleasingcompany.in/pre-leased-properties/pune'));
   assert.ok(!xml.includes('/properties/tlc123'));
   assert.ok(!xml.includes('/projects/prj-cp-0197'));
-  assert.ok(!xml.includes('/commercial/'));
+  assert.ok(xml.includes('/commercial/office-space-for-lease-in-kharadi-pune'));
+  assert.ok(!xml.includes('/commercial/warehouse-for-sale-in-baner-pune'));
 
   const locMatches = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
   assert.equal(new Set(locMatches).size, locMatches.length, 'Sitemap must contain zero duplicate URLs');
