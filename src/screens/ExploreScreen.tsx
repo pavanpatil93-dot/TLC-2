@@ -22,6 +22,7 @@ import {
   ShoppingBag,
   LayoutGrid,
   List,
+  Map as MapIcon,
   Bookmark,
   Camera,
   Pencil,
@@ -30,6 +31,8 @@ import {
   Search,
   Sparkles,
 } from 'lucide-react';
+import { PuneCommercialMapView } from '../components/PuneCommercialMapView';
+import { buildVaultSafeMapPins } from '../utils/puneMapCoords';
 import {
   ArchiveStatus,
   AreaRateBasis,
@@ -337,6 +340,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     setViewPreferences(previous => ({ ...previous, [viewPreferenceKey]: mode }));
     try { if (mode !== 'requirements') window.localStorage.setItem(viewPreferenceKey, mode); } catch { /* Keep in-memory preference. */ }
   };
+  const [displayLayout, setDisplayLayout] = useState<'list' | 'map'>('list');
   useEffect(() => { if (!isStaff && filter.tab === InventoryTab.PRE_LEASED) setTxMode('All'); }, [isStaff, filter.tab]);
   const canSeeReverification = canAccessReverificationInventory(activeAccount.role);
 
@@ -1529,28 +1533,63 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
           )}
         </div>
 
-        {shortlistedItems.length > 0 && (
-          <div className="flex items-center gap-2">
-            <span className="font-mono-num font-medium">
-              {shortlistedItems.length} in Shortlist
-            </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label="List or Map view"
+            className="inline-flex items-center p-0.5 rounded-lg bg-[#F4F2EE] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34]"
+          >
             <button
               type="button"
-              onClick={() => setRoute('saved')}
-              className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-md bg-[#25D366] hover:bg-[#1EBE5B] text-white font-semibold"
+              aria-pressed={displayLayout === 'list'}
+              onClick={() => setDisplayLayout('list')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                displayLayout === 'list'
+                  ? 'bg-[#0F1115] text-[#D4AF37] shadow-xs'
+                  : 'text-[#646D72] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
+              }`}
             >
-              <WhatsAppIcon className="w-3.5 h-3.5" />
-              <span>Review shortlist ({shortlistedItems.length})</span>
+              <List className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>List</span>
             </button>
             <button
               type="button"
-              onClick={clearShortlist}
-              className="min-h-11 px-3 rounded-md border border-[#DCD8D0] dark:border-[#2F373D] text-[#646D72]"
+              aria-pressed={displayLayout === 'map'}
+              onClick={() => setDisplayLayout('map')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                displayLayout === 'map'
+                  ? 'bg-[#0F1115] text-[#D4AF37] shadow-xs'
+                  : 'text-[#646D72] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
+              }`}
             >
-              Clear
+              <MapIcon className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Map</span>
             </button>
           </div>
-        )}
+
+          {shortlistedItems.length > 0 && (
+            <div className="flex items-center gap-2">
+              <span className="font-mono-num font-medium">
+                {shortlistedItems.length} in Shortlist
+              </span>
+              <button
+                type="button"
+                onClick={() => setRoute('saved')}
+                className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-md bg-[#25D366] hover:bg-[#1EBE5B] text-white font-semibold"
+              >
+                <WhatsAppIcon className="w-3.5 h-3.5" />
+                <span>Review shortlist ({shortlistedItems.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={clearShortlist}
+                className="min-h-11 px-3 rounded-md border border-[#DCD8D0] dark:border-[#2F373D] text-[#646D72]"
+              >
+                Clear
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {inventoryLoadError && scopedProperties.length > 0 && (
@@ -1559,9 +1598,42 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
           <button type="button" onClick={() => void refreshLiveWorkspace(false)} className="rounded-md border border-current px-3 py-2 font-semibold">Retry refresh</button>
         </div>
       )}
-      {!isStaff && (viewMode==='grid'||viewMode==='table') && publicPage.total>0 && <PublicPagination label="Property search results" {...publicPage} onPage={publicPage.setPage}/>}
-      {/* Empty State / High-Density 4-Column Grid / Table View */}
-      {!isStaff && viewMode === 'requirements' ? <PublicRequirementRecommendations key={activeAccount.id} inventory={properties} inventoryLoadError={inventoryLoadError} shortlistIds={shortlistIds} onOpenProperty={openPropertyPage} onToggleShortlist={toggleShortlist}/> : !isStaff && viewMode === 'geography' ? (
+      {!isStaff && displayLayout === 'list' && (viewMode==='grid'||viewMode==='table') && publicPage.total>0 && <PublicPagination label="Property search results" {...publicPage} onPage={publicPage.setPage}/>}
+      {/* Empty State / Interactive Map / High-Density 4-Column Grid / Table View */}
+      {displayLayout === 'map' ? (
+        <PuneCommercialMapView
+          pins={buildVaultSafeMapPins(
+            filteredProperties.map((p) => {
+              const rawAmt = primaryAmountForProperty(p);
+              const priceLabel = isPricePrivate(p)
+                ? 'Price on Request'
+                : rawAmt > 0
+                  ? `${formatIndianCurrency(rawAmt)}${isRentalTab(p.tab) ? '/mo' : ''}`
+                  : 'Price on Request';
+              const areaVal = p.carpetAreaSqFt || p.builtUpAreaSqFt || 0;
+              const areaLabel = areaVal > 0 ? `${formatNumber(areaVal)} sq.ft` : 'Area on Request';
+              const pAny = p as { media?: Array<{ url?: string }>; photos?: string[]; coverImageUrl?: string };
+              const imgCandidate =
+                pAny.coverImageUrl ??
+                (Array.isArray(pAny.photos) && pAny.photos.length > 0 ? pAny.photos[0] : null) ??
+                (Array.isArray(pAny.media) && pAny.media.length > 0 ? pAny.media[0]?.url : null);
+              return {
+                id: p.id,
+                title: p.projectName || p.propertyType || 'Commercial Space',
+                locality: p.location || 'Pune',
+                lat: (p as any).latitude ?? (p as any).lat ?? null,
+                lng: (p as any).longitude ?? (p as any).lng ?? null,
+                badge: p.tab || p.propertyType || 'Commercial',
+                priceLabel,
+                areaLabel,
+                href: `/property/${encodeURIComponent(p.id)}`,
+                imageUrl: typeof imgCandidate === 'string' ? imgCandidate : null,
+              };
+            })
+          )}
+          emptyLabel="No matching properties found. Adjust filters to see commercial locations on the map."
+        />
+      ) : !isStaff && viewMode === 'requirements' ? <PublicRequirementRecommendations key={activeAccount.id} inventory={properties} inventoryLoadError={inventoryLoadError} shortlistIds={shortlistIds} onOpenProperty={openPropertyPage} onToggleShortlist={toggleShortlist}/> : !isStaff && viewMode === 'geography' ? (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
           <div className="min-w-0 xl:col-span-6 order-2 xl:order-1 space-y-3">
             {filteredProperties.length === 0 ? (

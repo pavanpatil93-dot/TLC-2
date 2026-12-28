@@ -8,6 +8,7 @@ import {
   GitMerge,
   LayoutGrid,
   List as ListIcon,
+  Map as MapIcon,
   MapPin,
   Plus,
   Scale,
@@ -19,6 +20,8 @@ import { DirectoryProject, PropertyItem, UserRole } from '../types/tlc';
 import { useTlcStore } from '../store/useTlcStore';
 import { ProjectCard, type ProjectCardAdminOverlay } from '../components/ProjectCard';
 import { RevealOnScroll, Tilt3DCard } from '../components/ui/MotionPrimitives';
+import { PuneCommercialMapView } from '../components/PuneCommercialMapView';
+import { buildVaultSafeMapPins } from '../utils/puneMapCoords';
 import { isInternalStaffRole } from '../utils/permissions';
 import {
   buildPublicDirectoryEntries,
@@ -143,7 +146,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
       /* ignore */
     }
   }, []);
-  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [viewMode, setViewMode] = useState<'grid' | 'list' | 'map'>('grid');
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [duplicateMergeOpen, setDuplicateMergeOpen] = useState(false);
 
@@ -563,6 +566,20 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
                     }`}
                   >
                     <ListIcon className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Map view"
+                    aria-pressed={viewMode === 'map'}
+                    onClick={() => setViewMode('map')}
+                    className={`min-h-11 px-2.5 inline-flex items-center justify-center gap-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                      viewMode === 'map'
+                        ? 'bg-[#0F1115] text-[#D4AF37] shadow-xs'
+                        : 'text-[#646D72] dark:text-[#9AA3A8]'
+                    }`}
+                  >
+                    <MapIcon className="w-4 h-4" aria-hidden="true" />
+                    <span className="hidden sm:inline">Map</span>
                   </button>
                 </div>
               </div>
@@ -1017,6 +1034,33 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
                 )}
               </div>
             </div>
+          ) : viewMode === 'map' ? (
+            <PuneCommercialMapView
+              pins={buildVaultSafeMapPins(
+                visibleEntries.map((entry) => {
+                  const p = entry.project;
+                  const slug = p.canonicalSlug || p.id;
+                  const imgUrl =
+                    (entry.cardMedia as { primaryUrl?: string | null; url?: string | null } | null)?.primaryUrl ??
+                    (entry.cardMedia as { primaryUrl?: string | null; url?: string | null } | null)?.url ??
+                    null;
+                  const count = entry.telemetry?.verifiedCount ?? 0;
+                  return {
+                    id: p.id,
+                    title: p.officialName,
+                    locality: p.locality || 'Pune',
+                    lat: (p as { latitude?: number | null; lat?: number | null }).latitude ?? (p as { lat?: number | null }).lat ?? null,
+                    lng: (p as { longitude?: number | null; lng?: number | null }).longitude ?? (p as { lng?: number | null }).lng ?? null,
+                    badge: (p as { buildingGrade?: string }).buildingGrade || p.subcategory || p.category || 'Commercial Building',
+                    priceLabel: count > 0 ? `${count} Live ${count === 1 ? 'Unit' : 'Units'}` : 'On Request',
+                    areaLabel: p.constructionStatus || p.locality || 'Pune',
+                    href: `/projects/${encodeURIComponent(slug)}`,
+                    imageUrl: typeof imgUrl === 'string' ? imgUrl : null,
+                  };
+                })
+              )}
+              emptyLabel="No matching commercial buildings to display on the map."
+            />
           ) : viewMode === 'grid' ? (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               {visibleEntries.map((entry, idx) => (
