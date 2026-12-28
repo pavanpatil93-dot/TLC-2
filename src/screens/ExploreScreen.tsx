@@ -1,6 +1,16 @@
 import { apiRequest } from '../lib/apiClient';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { applyPageSeoMeta } from '../utils/seoMeta';
+import { CascadingSearchBar } from '../components/CascadingSearchBar';
+import {
+  type CascadingFilterState,
+  classifyItemPropertyType,
+  classifyItemTransactionType,
+  hasActiveCascadingFilters,
+  normalizePuneLocality,
+  parseCascadingFiltersFromQuery,
+  serializeCascadingFiltersToQuery,
+} from '../utils/cascadingSearchFilters';
 import {
   Filter,
   Building2,
@@ -170,6 +180,11 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
   const [parkingOnly, setParkingOnly] = useState(false);
   const [recentQueries, setRecentQueries] = useState<string[]>(() =>
     typeof window !== 'undefined' ? loadRecentQueries() : []
+  );
+  const [cascadingFilters, setCascadingFilters] = useState<CascadingFilterState>(() =>
+    typeof window !== 'undefined'
+      ? parseCascadingFiltersFromQuery(window.location.search)
+      : { propertyType: 'All', transactionType: 'All', locality: 'All', furnishing: 'All' }
   );
 
   const isStaff = isStaffSession && portalView === 'admin';
@@ -549,12 +564,57 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
   ]);
 
   const pageScope=searchPageScope(filter,selectedType,txMode,viewMode,activeAccount.id+':'+(isStaff?'staff':'public'))+JSON.stringify([selectedProject,maxBuiltUpPsf,buildingGradeFilter,minWorkstations,minYieldPercent,availabilityMode,minFrontageFt,minCeilingHeightFt,minPowerLoadKw,parkingOnly]);
-  const publicPage=useBoundedPage(isStaff?[]:filteredProperties,pageScope,PUBLIC_PAGE_SIZE);
+  useEffect(() => {
+    if (isStaff || typeof window === 'undefined' || !hasActiveCascadingFilters(cascadingFilters)) return;
+    const qs = serializeCascadingFiltersToQuery(cascadingFilters);
+    const nextUrl = `${window.location.pathname}${qs}${window.location.hash}`;
+    try {
+      if (`${window.location.pathname}${window.location.search}${window.location.hash}` !== nextUrl) {
+        window.history.replaceState(window.history.state, '', nextUrl);
+      }
+    } catch {
+      // Ignore restricted history contexts
+    }
+  }, [isStaff, cascadingFilters]);
+
+  const cascadingFilteredProperties = useMemo(() => {
+    if (isStaff || !hasActiveCascadingFilters(cascadingFilters)) return filteredProperties;
+    return filteredProperties.filter((item) => {
+      if (
+        cascadingFilters.propertyType !== 'All' &&
+        classifyItemPropertyType(item) !== cascadingFilters.propertyType
+      ) {
+        return false;
+      }
+      if (cascadingFilters.transactionType !== 'All') {
+        const tx = classifyItemTransactionType(item);
+        if (cascadingFilters.propertyType === 'Coworking / Managed' && cascadingFilters.transactionType === 'Lease') {
+          if (tx !== 'Lease' && tx !== 'Managed') return false;
+        } else if (tx !== cascadingFilters.transactionType) {
+          return false;
+        }
+      }
+      if (
+        cascadingFilters.locality !== 'All' &&
+        normalizePuneLocality(item.location).toLowerCase() !== cascadingFilters.locality.toLowerCase()
+      ) {
+        return false;
+      }
+      if (cascadingFilters.furnishing !== 'All') {
+        const furn = `${item.furnishing || ''} ${item.subType || ''} ${item.remarks || ''}`.toLowerCase();
+        const needle = cascadingFilters.furnishing.toLowerCase();
+        if (!furn.includes(needle.split(' ')[0])) return false;
+      }
+      return true;
+    });
+  }, [isStaff, filteredProperties, cascadingFilters]);
+
+  const publicPage=useBoundedPage(isStaff?[]:cascadingFilteredProperties,pageScope,PUBLIC_PAGE_SIZE);
   const displayedProperties=isStaff?filteredProperties:publicPage.items;
 
   useEffect(() => {
-    return applyPageSeoMeta({ noindex: filteredProperties.length === 0 });
-  }, [filteredProperties.length]);
+    return applyPageSeoMeta({ noindex: cascadingFilteredProperties.length === 0 });
+  }, [cascadingFilteredProperties.length]);
 
   const shortlistedItems = useMemo(
     () => selectPublicShortlist(properties, shortlistIds).items,
@@ -792,6 +852,11 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             <Search className="w-5 h-5 ml-1 text-[#E96932] shrink-0"/>
             <input type="search" maxLength={160} value={filter.query} onChange={e=>{setDismissedSuggestionQuery(null);setFilter(f=>({...f,query:e.target.value}));}} onKeyDown={e=>{if(e.key==='Escape')setDismissedSuggestionQuery(filter.query);}} aria-label="Search commercial properties" placeholder="Search project or location" className="flex-1 min-w-0 bg-transparent p-2 text-base focus:outline-2 focus:outline-[#E96932] rounded-md"/>
           </div>
+          <CascadingSearchBar
+            items={properties}
+            value={cascadingFilters}
+            onChange={setCascadingFilters}
+          />
           {!filter.query.trim() && recentQueries.length > 0 && (
             <div role="group" aria-label="Recent searches" className="flex flex-wrap items-center gap-1.5 text-xs">
               <span className="text-[#646D72] dark:text-[#9AA3A8] font-medium">Recent:</span>

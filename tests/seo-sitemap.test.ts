@@ -292,5 +292,5 @@ test('applyPageSeoMeta emits noindex, follow on empty 0-result views and Explore
   }
 
   const exploreSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/screens/ExploreScreen.tsx'), 'utf8');
-  assert.match(exploreSrc, /applyPageSeoMeta\(\{\s*noindex:\s*filteredProperties\.length\s*===\s*0\s*\}\)/);
+  assert.match(exploreSrc, /applyPageSeoMeta\(\{\s*noindex:\s*(?:cascading)?[fF]ilteredProperties\.length\s*===\s*0\s*\}\)/);
 });

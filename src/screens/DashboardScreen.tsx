@@ -1,4 +1,10 @@
 import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { CascadingSearchBar } from '../components/CascadingSearchBar';
+import {
+  EMPTY_CASCADING_FILTERS,
+  type CascadingFilterState,
+  serializeCascadingFiltersToQuery,
+} from '../utils/cascadingSearchFilters';
 import {
   ArrowRight,
   Building2,
@@ -137,6 +143,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   } = useTlcStore();
 
   const [quickSearch, setQuickSearch] = useState('');
+  const [cascadingFilters, setCascadingFilters] = useState<CascadingFilterState>(EMPTY_CASCADING_FILTERS);
   const deferredSearch = useDeferredValue(quickSearch);
   const searchPending = quickSearch !== deferredSearch;
   const [showAllMarkets, setShowAllMarkets] = useState(false);
@@ -785,6 +792,18 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           <input type="search" aria-label="Search commercial properties" placeholder="Search project or location" value={quickSearch} onChange={e => setQuickSearch(e.target.value)} className="min-w-0 flex-1 bg-transparent px-1 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"/>
           <button type="submit" className="min-h-11 rounded-lg bg-[#E96932] text-[#121619] px-3 sm:px-5 font-semibold text-sm">Search</button>
         </form>
+        <CascadingSearchBar
+          items={properties}
+          value={cascadingFilters}
+          onChange={setCascadingFilters}
+          onApply={(next) => {
+            const qs = serializeCascadingFiltersToQuery(next);
+            if (typeof window !== 'undefined') {
+              window.history.pushState({}, '', `/properties${qs}`);
+            }
+            setRoute('explore');
+          }}
+        />
         <div className="space-y-3">
           <div role="group" aria-label="Step 1: Property type">
             <div className="flex items-center justify-between gap-2 mb-1.5"><h2 className="text-xs sm:text-sm font-semibold">1. Property type</h2>{hasActiveFilters && <button type="button" className="min-h-11 px-2 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]" onClick={resetHomeFilters}>Clear all</button>}</div>
