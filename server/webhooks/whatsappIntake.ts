@@ -16,6 +16,10 @@ import {
   extractShareIntakePackage,
 } from '../ai/shareIntakeExtractor.js';
 import type { ServerRuntimeConfig } from '../config.js';
+import type {
+  MetaInteractivePayload,
+  WhatsAppChatbotEngine,
+} from './whatsappChatbotIntake.js';
 
 export const DEFAULT_PUBLIC_SITE_URL = 'https://www.theleasingcompany.in';
 export const DEFAULT_GRAPH_API_VERSION = 'v21.0';
@@ -24,7 +28,7 @@ export const DEFAULT_INTERNAL_TEAM_PHONES: readonly string[] = ['9766880099', '9
 export const WA_TRIGGER_REGEX = /\btlc\s*27\b/i;
 export const WA_BUFFER_TTL_MS = 90_000;
 
-export type WhatsAppIntakeMessageType = 'text' | 'image' | 'document' | 'unsupported';
+export type WhatsAppIntakeMessageType = 'text' | 'image' | 'document' | 'audio' | 'interactive' | 'unsupported';
 export type WhatsAppIntakeStatus = 'queued' | 'processing' | 'published' | 'needs_review' | 'failed';
 
 export interface WhatsAppIntakeQueueRow {
@@ -57,6 +61,9 @@ export interface IncomingWhatsAppMessage {
   raw_text: string | null;
   media_id: string | null;
   media_mime: string | null;
+  interactive_reply_id?: string | null;
+  interactive_reply_title?: string | null;
+  push_name?: string | null;
 }
 
 export interface WhatsAppIntakeQueueStore {
@@ -105,6 +112,7 @@ export interface WhatsAppMediaAndMessagingAdapter {
     waMessageId: string;
   }): Promise<string>;
   sendWhatsAppReply(toPhone: string, body: string): Promise<void>;
+  sendInteractiveMessage?(toPhone: string, payload: MetaInteractivePayload): Promise<void>;
 }
 
 export interface PublicAutoPublishPayload {
@@ -156,6 +164,7 @@ export interface WhatsAppIntakeDeps {
   appSecret?: string;
   internalTeamPhones?: readonly string[];
   siteUrl?: string;
+  chatbotEngine?: WhatsAppChatbotEngine;
   logger?: Pick<Console, 'info' | 'warn' | 'error'>;
 }
 
@@ -228,6 +237,14 @@ export function extractIncomingWhatsAppMessages(payload: unknown): IncomingWhats
       // Explicitly ignore status/read/delivery receipts
       const messages = value.messages;
       if (!Array.isArray(messages)) continue;
+      const contacts = Array.isArray(value.contacts) ? value.contacts : [];
+      const contactPushName =
+        contacts[0] && typeof contacts[0] === 'object'
+          ? (() => {
+              const prof = (contacts[0] as { profile?: { name?: unknown } }).profile;
+              return typeof prof?.name === 'string' && prof.name.trim() ? prof.name.trim() : null;
+            })()
+          : null;
       for (const rawMsg of messages) {
         if (!rawMsg || typeof rawMsg !== 'object') continue;
         const msg = rawMsg as Record<string, unknown>;
@@ -245,6 +262,7 @@ export function extractIncomingWhatsAppMessages(payload: unknown): IncomingWhats
             raw_text: typeof textObj?.body === 'string' ? textObj.body : null,
             media_id: null,
             media_mime: null,
+            ...(contactPushName ? { push_name: contactPushName } : {}),
           });
         } else if (rawType === 'image') {
           const imgObj = msg.image as
@@ -257,6 +275,7 @@ export function extractIncomingWhatsAppMessages(payload: unknown): IncomingWhats
             raw_text: typeof imgObj?.caption === 'string' ? imgObj.caption : null,
             media_id: typeof imgObj?.id === 'string' ? imgObj.id.trim() : null,
             media_mime: typeof imgObj?.mime_type === 'string' ? imgObj.mime_type.trim() : 'image/jpeg',
+            ...(contactPushName ? { push_name: contactPushName } : {}),
           });
         } else if (rawType === 'document') {
           const docObj = msg.document as
@@ -270,6 +289,39 @@ export function extractIncomingWhatsAppMessages(payload: unknown): IncomingWhats
             media_id: typeof docObj?.id === 'string' ? docObj.id.trim() : null,
             media_mime:
               typeof docObj?.mime_type === 'string' ? docObj.mime_type.trim() : 'application/pdf',
+            ...(contactPushName ? { push_name: contactPushName } : {}),
+          });
+        } else if (rawType === 'audio') {
+          const audioObj = msg.audio as { id?: unknown; mime_type?: unknown } | undefined;
+          results.push({
+            wa_message_id: waMessageId,
+            sender_phone: senderPhone,
+            message_type: 'audio',
+            raw_text: null,
+            media_id: typeof audioObj?.id === 'string' ? audioObj.id.trim() : null,
+            media_mime: typeof audioObj?.mime_type === 'string' ? audioObj.mime_type.trim() : 'audio/ogg',
+            ...(contactPushName ? { push_name: contactPushName } : {}),
+          });
+        } else if (rawType === 'interactive') {
+          const intObj = msg.interactive as
+            | {
+                button_reply?: { id?: unknown; title?: unknown };
+                list_reply?: { id?: unknown; title?: unknown };
+              }
+            | undefined;
+          const reply = intObj?.button_reply ?? intObj?.list_reply;
+          const replyId = typeof reply?.id === 'string' ? reply.id.trim() : null;
+          const replyTitle = typeof reply?.title === 'string' ? reply.title.trim() : null;
+          results.push({
+            wa_message_id: waMessageId,
+            sender_phone: senderPhone,
+            message_type: 'interactive',
+            raw_text: replyTitle,
+            media_id: null,
+            media_mime: null,
+            interactive_reply_id: replyId,
+            interactive_reply_title: replyTitle,
+            ...(contactPushName ? { push_name: contactPushName } : {}),
           });
         } else {
           results.push({
@@ -279,6 +331,7 @@ export function extractIncomingWhatsAppMessages(payload: unknown): IncomingWhats
             raw_text: null,
             media_id: null,
             media_mime: null,
+            ...(contactPushName ? { push_name: contactPushName } : {}),
           });
         }
       }
@@ -778,6 +831,28 @@ export function createMetaCloudMediaAdapter(config: {
       );
       if (!res.ok) {
         throw new Error(`WhatsApp Cloud API reply failed (${res.status}).`);
+      }
+    },
+    async sendInteractiveMessage(toPhone, interactivePayload) {
+      if (!accessToken || !phoneNumberId || !toPhone) return;
+      const res = await fetch(
+        `https://graph.facebook.com/${graphVersion}/${encodeURIComponent(phoneNumberId)}/messages`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            messaging_product: 'whatsapp',
+            to: toPhone,
+            type: 'interactive',
+            interactive: interactivePayload,
+          }),
+        }
+      );
+      if (!res.ok) {
+        throw new Error(`WhatsApp Cloud API interactive reply failed (${res.status}).`);
       }
     },
   };
@@ -1426,6 +1501,18 @@ export function createWhatsAppIntakeRouter(deps: WhatsAppIntakeDeps): Router {
 
       try {
         for (const msg of incoming) {
+          if (deps.chatbotEngine) {
+            const botRes = await deps.chatbotEngine.tryHandleMessage(msg);
+            if (botRes.handled) {
+              if (botRes.reason === 'duplicate_message_id') {
+                ignored += 1;
+              } else {
+                queued += 1;
+              }
+              continue;
+            }
+          }
+
           if (!requireTrigger) {
             const result = await deps.queueStore.enqueueIfAbsent(msg);
             if (result.inserted) {

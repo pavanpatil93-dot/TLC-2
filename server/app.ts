@@ -73,6 +73,11 @@ import {
   createWhatsAppIntakeRouter,
   markQueueRowPublishedAndNotify,
 } from './webhooks/whatsappIntake.js';
+import {
+  createInMemoryChatbotSessionStore,
+  createPostgresChatbotSessionStore,
+  createWhatsAppChatbotEngine,
+} from './webhooks/whatsappChatbotIntake.js';
 import { classifyBrokerConnectSegments, inferPuneZoneFromLocality } from '../src/utils/developerRepInvite.js';
 import {
   buildCanonicalProjectSlug,
@@ -749,14 +754,107 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   const waIntakeQueueStore = waIntakePool
     ? createPostgresWhatsAppIntakeQueueStore(waIntakePool)
     : createInMemoryWhatsAppIntakeQueueStore();
+  const waMediaAdapter = createMetaCloudMediaAdapter({ serverConfig: config });
+  const waStaffAuthorizer = waIntakePool
+    ? createPostgresStaffSenderAuthorizer(waIntakePool)
+    : undefined;
+  const waChatbotSessionStore = waIntakePool
+    ? createPostgresChatbotSessionStore(waIntakePool)
+    : createInMemoryChatbotSessionStore();
+  const waChatbotEngine = createWhatsAppChatbotEngine({
+    sessionStore: waChatbotSessionStore,
+    messaging: waMediaAdapter,
+    isAuthorizedStaffSender: waStaffAuthorizer,
+    listProjects: async () => (db.isConfigured() ? db.listProjects().catch(() => []) : []),
+    listProperties: async () => (db.isConfigured() ? db.listProperties().catch(() => []) : []),
+    onAfterPublish: () => {
+      db.invalidateEgressCache?.('properties');
+    },
+    publishProperty: async ({ session, unit, projectName, microMarket, projectId, publishLive }) => {
+      const code = `WA-${Date.now().toString().slice(-5)}`;
+      const id = `wa-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const isSale = unit.transaction_type === 'sale';
+      const isPreLeased = unit.transaction_type === 'pre_leased';
+      const txType = isPreLeased ? 'Pre-Leased' : isSale ? 'Sale' : 'Lease';
+      const area = Number(unit.area_sqft || 0);
+      const priceOrRent = Number(isSale ? unit.asking_price || 0 : unit.rent_monthly || unit.asking_price || 0);
+      const today = new Date().toISOString().slice(0, 10);
+      const item: PropertyItem = {
+        id,
+        propertyCode: code,
+        dateAdded: today,
+        tab: isPreLeased
+          ? InventoryTab.PRE_LEASED
+          : isSale
+            ? InventoryTab.OFFICE_OUTRIGHT
+            : InventoryTab.OFFICE_LEASE,
+        portfolio: 'Commercial',
+        transactionType: txType,
+        projectId: projectId || undefined,
+        projectName,
+        location: microMarket || 'Pune',
+        unitNumber: unit.unit_number || '',
+        floor: unit.floor || '',
+        propertyType: unit.asset_type || 'Office',
+        subType: unit.asset_type || 'Commercial Space',
+        carpetAreaSqFt: unit.area_basis === 'carpet' ? area : Number(unit.carpet_sqft || 0),
+        builtUpAreaSqFt: unit.area_basis === 'built_up' ? area : Number(unit.built_up_sqft || 0),
+        saleableAreaSqFt: unit.area_basis === 'saleable' ? area : Number(unit.saleable_sqft || 0),
+        priceOrRent,
+        priceSale: unit.asking_price ?? null,
+        rent: unit.rent_monthly ?? null,
+        deposit: unit.deposit ?? null,
+        roiPercent: unit.gross_yield_pct ?? null,
+        possession: 'Immediate',
+        furnishing: 'Unfurnished' as PropertyItem['furnishing'],
+        lastVerifiedDate: today,
+        verifiedBy: publishLive ? session.contact_name || 'TLC WhatsApp Staff' : '',
+        ownerName: session.contact_name || session.push_name || 'WhatsApp Source',
+        ownerPhone: session.contact_phone || '',
+        source: session.source_role || 'WhatsApp Intake',
+        remarks: unit.privateNotes || '',
+        images: session.media_paths.filter((p) => !/\.pdf$/i.test(p)),
+        availabilityStatus: AvailabilityStatus.AVAILABLE,
+        verificationStatus: publishLive ? VerificationStatus.VERIFIED : VerificationStatus.PENDING,
+        archiveStatus: ArchiveStatus.ACTIVE,
+        approvalStatus: publishLive ? 'Approved' : 'Pending Review',
+        lastUpdated: new Date().toISOString(),
+      };
+      if (publishLive) {
+        stampDatabaseApproval(item, 'TLC WhatsApp Staff');
+      }
+      if (db.isConfigured()) {
+        await db.createPropertyWithAudit(item, {
+          actorId: `wa:${session.sender_phone}`,
+          actorEmail: 'whatsapp-intake@theleasingcompany.in',
+          actorRole: publishLive ? UserRole.ADMIN : UserRole.BROKER,
+          action: publishLive ? 'WA_CHATBOT_PUBLISH_LIVE' : 'WA_CHATBOT_SUBMIT_REVIEW',
+          resourceType: 'property',
+          resourceId: id,
+          metadata: { propertyCode: code, projectId, publishLive },
+        });
+      }
+      const slug = buildPropertySeoSlug(item);
+      const siteOrigin = (
+        process.env.TLC_PUBLIC_SITE_URL ||
+        process.env.PUBLIC_BASE_URL ||
+        'https://www.theleasingcompany.in'
+      ).replace(/\/+$/, '');
+      return {
+        id,
+        propertyCode: code,
+        liveUrl: publishLive ? `${siteOrigin}/property/${slug}` : undefined,
+        status: publishLive ? 'published' : 'pending_review',
+      };
+    },
+  });
   app.use(
     createWhatsAppIntakeRouter({
       queueStore: waIntakeQueueStore,
-      mediaAdapter: createMetaCloudMediaAdapter({ serverConfig: config }),
-      isAuthorizedStaffSender: waIntakePool
-        ? createPostgresStaffSenderAuthorizer(waIntakePool)
-        : undefined,
+      mediaAdapter: waMediaAdapter,
+      isAuthorizedStaffSender: waStaffAuthorizer,
       requireTriggerKeyword: true,
+      chatbotEngine: waChatbotEngine,
     })
   );
 

@@ -1887,16 +1887,28 @@ export const ShareIntakeScreen: React.FC = () => {
                   : '+ Add / Intake'}
           </h1>
         </div>
-        {roleKind === 'admin' && (
-          <button
-            type="button"
-            onClick={() => setRoute('upload')}
-            className="min-h-10 inline-flex items-center gap-1.5 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] whitespace-nowrap shrink-0 hover:border-[#E96932]"
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <a
+            href="https://wa.me/919766080099?text=I%20want%20to%20post%20a%20property"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-post-via-whatsapp="true"
+            className="min-h-10 inline-flex items-center gap-1.5 px-3 rounded-xl border border-emerald-600 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold whitespace-nowrap transition-colors"
           >
-            <Plus className="w-3.5 h-3.5 text-[#E96932]" />
-            <span>Full Unit Editor</span>
-          </button>
-        )}
+            <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+            <span>Post via WhatsApp</span>
+          </a>
+          {roleKind === 'admin' && (
+            <button
+              type="button"
+              onClick={() => setRoute('upload')}
+              className="min-h-10 inline-flex items-center gap-1.5 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] whitespace-nowrap shrink-0 hover:border-[#E96932]"
+            >
+              <Plus className="w-3.5 h-3.5 text-[#E96932]" />
+              <span>Full Unit Editor</span>
+            </button>
+          )}
+        </div>
       </header>
 
       {/* TLC Admin / Staff: 4 Unified Top Mode Cards */}
