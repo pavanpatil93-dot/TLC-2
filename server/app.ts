@@ -80,6 +80,11 @@ import {
   createWhatsAppChatbotEngine,
 } from './webhooks/whatsappChatbotIntake.js';
 import { extractShareIntakePackage } from './ai/shareIntakeExtractor.js';
+import {
+  getPublishedNewsArticleBySlug,
+  listPublishedNewsArticles,
+  runPuneNewsSync,
+} from './news/puneNewsPipeline.js';
 import { classifyBrokerConnectSegments, inferPuneZoneFromLocality } from '../src/utils/developerRepInvite.js';
 import {
   buildCanonicalProjectSlug,
@@ -5350,6 +5355,58 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         .send(xml);
     } catch (err) {
       res.set('Cache-Control', 'no-store');
+      handleRouteError(res, err);
+    }
+  });
+
+  app.get('/api/news', async (req, res) => {
+    try {
+      const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 30));
+      const articles = await listPublishedNewsArticles(limit);
+      res
+        .setHeader('Cache-Control', 'public, max-age=300')
+        .json({ ok: true, articles });
+    } catch (err) {
+      res.set('Cache-Control', 'no-store');
+      handleRouteError(res, err);
+    }
+  });
+
+  app.get('/api/news/:slug', async (req, res) => {
+    try {
+      const slug = String(req.params.slug || '').trim();
+      if (!slug) {
+        return res.status(400).json({ ok: false, error: 'Missing article slug' });
+      }
+      const article = await getPublishedNewsArticleBySlug(slug);
+      if (!article) {
+        return res.status(404).json({ ok: false, error: 'Article not found' });
+      }
+      res
+        .setHeader('Cache-Control', 'public, max-age=300')
+        .json({ ok: true, article });
+    } catch (err) {
+      res.set('Cache-Control', 'no-store');
+      handleRouteError(res, err);
+    }
+  });
+
+  app.post(
+    '/api/admin/news/sync',
+    requirePermission(
+      (p) =>
+        p.tokenVerified === true &&
+        p.status === 'Active' &&
+        isStaffRole(p.role) &&
+        p.role !== UserRole.READ_ONLY
+    ),
+    async (req, res) => {
+    try {
+      const dryRun = Boolean(req.body?.dryRun);
+      const maxArticles = Math.min(3, Math.max(1, Number(req.body?.maxArticles) || 3));
+      const result = await runPuneNewsSync({ maxArticles, dryRun });
+      res.json({ ok: true, ...result });
+    } catch (err) {
       handleRouteError(res, err);
     }
   });

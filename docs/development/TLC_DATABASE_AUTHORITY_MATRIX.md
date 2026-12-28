@@ -37,6 +37,7 @@ All 17 additive migrations now have unique timestamp prefixes and are audited re
 | 17 | `20261224130000_project_claim_requests_workflow.sql` | `public.tlc_developer_project_claims` (extended metadata, verification docs, admin review notes & audit history) | Inherits RLS & `REVOKE ALL` from migration #10 | Super Admin Project Claim & Developer Association review workflow (PR #310) |
 | 18 | `20261226120000_whatsapp_intake_queue.sql` | `public.whatsapp_intake_queue` | RLS enabled; internal-only queue (service role only) | WhatsApp Business Cloud API background intake queue (idempotent `wa_message_id`, SHA-256 dedupe, vault separation) |
 | 19 | `20261228130000_whatsapp_intake_sessions.sql` | `public.tlc_whatsapp_intake_sessions` | RLS enabled; `anon, authenticated` revoked (service role only) | Stateful session store for interactive WhatsApp property intake chatbot (+91 9766080099) |
+| 20 | `20261228140000_pune_news_articles.sql` | `public.tlc_news_articles` | RLS enabled; public `SELECT` only for `status = 'published'`; writes service role only | Automated Pune & Maharashtra real estate & infrastructure news briefs with Nano Banana cover images |
 
 ---
 

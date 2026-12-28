@@ -304,6 +304,12 @@ export const ADDITIVE_MIGRATION_MANIFEST: readonly AdditiveMigrationEntry[] = [
     requiredTables: [{ schema: 'public', table: 'tlc_whatsapp_intake_sessions' }],
     rlsTables: [{ schema: 'public', table: 'tlc_whatsapp_intake_sessions' }],
   },
+  {
+    order: 20,
+    file: '20261228140000_pune_news_articles.sql',
+    requiredTables: [{ schema: 'public', table: 'tlc_news_articles' }],
+    rlsTables: [{ schema: 'public', table: 'tlc_news_articles' }],
+  },
 ];
 
 export function evaluateAdditiveMigrationAudit(
