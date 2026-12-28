@@ -538,7 +538,7 @@ test('public HTTP routes serve cached responses with 0 repeat DB queries, serve 
       const imgRes = await fetch(`${base}/api/public/central-media/${approvedCover.id}`);
       assert.equal(imgRes.status, 200);
       assert.equal(imgRes.headers.get('content-type'), 'image/png');
-      assert.match(imgRes.headers.get('cache-control') || '', /public,\s*max-age=86400/);
+      assert.match(imgRes.headers.get('cache-control') || '', /public,\s*max-age=31536000,\s*immutable/);
       const buf = Buffer.from(await imgRes.arrayBuffer());
       assert.ok(buf.length > 20);
     }

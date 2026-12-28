@@ -58,6 +58,10 @@ import {
   compressImageForUpload,
   readLatestShareBatch,
 } from '../utils/shareIntakeDb';
+import {
+  compressImageFileWithStats,
+  shouldCompressImageFile,
+} from '../utils/imageCompressor';
 import { renderPdfBrochurePagesToWebP } from '../utils/pdfBrochureRenderer';
 import {
   findLikelyDuplicateProjects,
@@ -154,6 +158,7 @@ interface ShareIntakeItem {
   category: ShareFileCategory;
   fileCategory?: IntakeFileCategory;
   manualCategoryOverride?: boolean;
+  compressionNote?: string;
 }
 
 interface ExtractedDraftFields {
@@ -789,6 +794,7 @@ export const ShareIntakeScreen: React.FC = () => {
   const handleAddFiles = (fileList: FileList | null) => {
     if (!fileList) return;
     setDedupeNotice(null);
+    const pendingCompressions: Array<{ id: string; file: File }> = [];
     setItems((prev) => {
       const seen = new Set(
         prev.map((it) => computeFileDedupeKey({ name: it.name, size: it.size, type: it.mimeType }))
@@ -813,8 +819,9 @@ export const ShareIntakeScreen: React.FC = () => {
               : autoTag === 'project_exterior'
                 ? 'Project Photos'
                 : 'Unit Interior Photos';
+        const itemId = `manual-${Date.now()}-${idx}`;
         added.push({
-          id: `manual-${Date.now()}-${idx}`,
+          id: itemId,
           name: file.name,
           mimeType: file.type || (isPdf ? 'application/pdf' : 'image/jpeg'),
           size: file.size,
@@ -825,12 +832,35 @@ export const ShareIntakeScreen: React.FC = () => {
           fileCategory: autoTag,
           manualCategoryOverride: false,
         });
+        if (!isPdf && shouldCompressImageFile(file)) {
+          pendingCompressions.push({ id: itemId, file });
+        }
       });
       if (skipped > 0) {
         setDedupeNotice(`Skipped ${skipped} duplicate file(s) already in this batch.`);
       }
       return [...prev, ...added];
     });
+
+    for (const entry of pendingCompressions) {
+      void compressImageFileWithStats(entry.file).then((result) => {
+        if (!result.compressed) return;
+        setItems((prev) =>
+          prev.map((it) =>
+            it.id === entry.id
+              ? {
+                  ...it,
+                  blob: result.file,
+                  size: result.compressedBytes,
+                  mimeType: result.file.type || 'image/webp',
+                  name: result.file.name,
+                  compressionNote: result.savedLabel ?? undefined,
+                }
+              : it
+          )
+        );
+      });
+    }
   };
 
   const moveItem = (idx: number, dir: -1 | 1) => {
@@ -2634,6 +2664,11 @@ export const ShareIntakeScreen: React.FC = () => {
                         ? `${(item.size / (1024 * 1024)).toFixed(1)} MB`
                         : `${Math.max(1, Math.round(item.size / 1024))} KB`}
                     </span>
+                    {item.compressionNote ? (
+                      <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800 text-[10px] font-semibold">
+                        {item.compressionNote}
+                      </span>
+                    ) : null}
                     <select
                       aria-label={`Category for ${item.name}`}
                       value={currentFileCat}

@@ -2498,7 +2498,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         res.redirect(302, resolved.url);
         return;
       }
-      res.set('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+      res.set('Cache-Control', 'public, max-age=31536000, immutable');
       res.type(resolved.contentType).send(resolved.buffer);
     } catch (err) {
       handleRouteError(res, err);
