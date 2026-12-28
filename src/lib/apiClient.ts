@@ -1474,7 +1474,8 @@ export const tlcApi = {
     projectName?: string;
     microMarket?: string;
     pageUrl?: string;
-    intent?: 'whatsapp_enquiry' | 'site_visit' | 'requirement_match';
+    intent?: 'whatsapp_enquiry' | 'site_visit' | 'requirement_match' | 'owner_listing';
+    ownerListingMeta?: Record<string, unknown>;
   }) {
     return apiRequest<{
       ok: boolean;
@@ -1487,7 +1488,7 @@ export const tlcApi = {
         requirementType: 'Lease' | 'Buy' | 'Pre-Leased';
         carpetAreaBand: string;
         fitOut: 'Bare Shell' | 'Warm Shell' | 'Furnished';
-        intent: 'whatsapp_enquiry' | 'site_visit' | 'requirement_match';
+        intent: 'whatsapp_enquiry' | 'site_visit' | 'requirement_match' | 'owner_listing';
         status: string;
         createdAt: string;
       };

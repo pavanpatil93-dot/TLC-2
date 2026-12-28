@@ -25,7 +25,7 @@ export interface CapturedLeadRecord {
   fitOut: LeadFitOut;
   clientName: string;
   phone: string;
-  intent: 'whatsapp_enquiry' | 'site_visit' | 'requirement_match';
+  intent: 'whatsapp_enquiry' | 'site_visit' | 'requirement_match' | 'owner_listing';
   status: LeadCaptureStatus;
   createdAt: string;
 }
@@ -39,7 +39,7 @@ export interface MaskedCapturedLead {
   requirementType: LeadRequirementType;
   carpetAreaBand: string;
   fitOut: LeadFitOut;
-  intent: 'whatsapp_enquiry' | 'site_visit' | 'requirement_match';
+  intent: 'whatsapp_enquiry' | 'site_visit' | 'requirement_match' | 'owner_listing';
   status: LeadCaptureStatus;
   createdAt: string;
   clientName?: string;
@@ -71,7 +71,7 @@ export function validateLeadCapturePayload(body: unknown):
         projectName: string;
         microMarket: string;
         pageUrl: string;
-        intent: 'whatsapp_enquiry' | 'site_visit' | 'requirement_match';
+        intent: 'whatsapp_enquiry' | 'site_visit' | 'requirement_match' | 'owner_listing';
       };
     }
   | { ok: false; message: string } {
@@ -101,7 +101,9 @@ export function validateLeadCapturePayload(body: unknown):
       ? 'site_visit'
       : b.intent === 'requirement_match'
         ? 'requirement_match'
-        : 'whatsapp_enquiry';
+        : b.intent === 'owner_listing'
+          ? 'owner_listing'
+          : 'whatsapp_enquiry';
   return {
     ok: true,
     data: {

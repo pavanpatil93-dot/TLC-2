@@ -37,6 +37,9 @@ const ExploreScreen = lazy(() =>
 const PropertyUploadScreen = lazy(() =>
   import('./screens/PropertyUploadScreen').then((m) => ({ default: m.PropertyUploadScreen }))
 );
+const ListPropertyScreen = lazy(() =>
+  import('./screens/ListPropertyScreen').then((m) => ({ default: m.ListPropertyScreen }))
+);
 const CompareScreen = lazy(() =>
   import('./screens/CompareScreen').then((m) => ({ default: m.CompareScreen }))
 );
@@ -159,6 +162,9 @@ export const TlcWorkspaceRouter: React.FC = () => {
       }
       if (/^\/(intake\/share|share-intake|intake|add)(?:\/|$)/i.test(path)) {
         return <ShareIntakeScreen />;
+      }
+      if (/^\/list-property(?:\/|$)/i.test(path)) {
+        return <ListPropertyScreen />;
       }
     }
     switch (route) {
