@@ -198,3 +198,128 @@ test('buildEnrichAndMergePatch keeps verified fields, enriches missing fields/ph
   assert.equal(classifyReviewSourceBucket({ ...incomingDraft, source: 'Direct Owner', propertyCode: 'OWN-1' }), 'Owner');
 });
 
+test('missingPhotos helpers ignore project fallback cover, sort 0-photo units first, and gate private picker fields', async () => {
+  const { countUnitPhotos, sortUnitsMissingPhotosFirst, formatUnitPickerLabel } = await import('../src/utils/missingPhotos.js');
+  const withTwoPhotos: PropertyItem = {
+    ...BASE_ITEM,
+    id: 'u-with-2',
+    propertyCode: 'CP-202',
+    images: ['https://cdn.example.com/1.webp', 'https://cdn.example.com/2.webp'],
+    mediaItems: undefined,
+  };
+  const fallbackOnly: PropertyItem = {
+    ...BASE_ITEM,
+    id: 'u-fallback',
+    propertyCode: 'CP-101',
+    images: [],
+    mediaItems: [],
+    coverImageUrl: 'https://cdn.example.com/building.webp',
+    coverImageIsProjectFallback: true,
+  };
+  assert.equal(countUnitPhotos(fallbackOnly), 0);
+  assert.equal(countUnitPhotos(withTwoPhotos), 2);
+  const sorted = sortUnitsMissingPhotosFirst([withTwoPhotos, fallbackOnly]);
+  assert.equal(sorted[0].id, 'u-fallback');
+  assert.equal(sorted[1].id, 'u-with-2');
+
+  const staffLabel = formatUnitPickerLabel(fallbackOnly, { showPrivateFields: true });
+  assert.match(staffLabel, /🔴 0 Photos/);
+  assert.match(staffLabel, /Unit 412/);
+  assert.match(staffLabel, /Rajesh Sharma/);
+
+  const externalLabel = formatUnitPickerLabel(fallbackOnly, { showPrivateFields: false });
+  assert.doesNotMatch(externalLabel, /412/);
+  assert.doesNotMatch(externalLabel, /Rajesh Sharma/);
+});
+
+test('PATCH /api/properties/:id lets token-verified Super Admin restore/activate directly while keeping broker blocked', async () => {
+  const { createTlcApiApp } = await import('../server/app.js');
+  const { AvailabilityStatus, VerificationStatus } = await import('../src/types/tlc.js');
+  const prev = process.env.TLC_DATABASE_PROPERTY_AUTHORITY;
+  process.env.TLC_DATABASE_PROPERTY_AUTHORITY = '1';
+  const stored = new Map<string, PropertyItem>();
+  const initial: PropertyItem = {
+    ...BASE_ITEM,
+    id: 'prop-restore-1',
+    propertyCode: 'CP-RESTORE-1',
+    submittedById: 'broker-1',
+    approvalStatus: 'Pending Review',
+    verificationStatus: VerificationStatus.PENDING,
+    availabilityStatus: AvailabilityStatus.WITHDRAWN,
+    databasePublicationApprovedAt: undefined,
+  };
+  stored.set(initial.id, structuredClone(initial));
+
+  const app = createTlcApiApp({
+    config: { isProduction: true, resolvedAllowedOrigins: [] },
+    authService: {
+      verifyAccessToken: async (token: string) => {
+        if (token === 'sa') {
+          return { id: 'sa-1', name: 'Pawan Admin', email: 'pawan@example.invalid', role: 'Super Administrator', status: 'Active', tokenVerified: true };
+        }
+        if (token === 'broker') {
+          return { id: 'broker-1', name: 'External Broker', email: 'broker@example.invalid', role: 'Channel Partner / Broker', status: 'Active', tokenVerified: true };
+        }
+        return null;
+      },
+    },
+    db: {
+      isConfigured: () => true,
+      listProperties: async () => [...stored.values()],
+      listProjects: async () => [{ id: 'prj-gera-1', officialName: 'Gera Imperium Alpha', locality: 'Kharadi', division: 'Commercial', developerName: 'Gera' }],
+      listCentralMedia: async () => [],
+      getPropertyByIdOrCode: async (id: string) => stored.get(id) ?? null,
+      commitPropertyChange: async (_old: PropertyItem, next: PropertyItem) => {
+        stored.set(next.id, structuredClone(next));
+        return stored.get(next.id);
+      },
+      recordAuditLog: async () => undefined,
+    },
+  } as any);
+
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('listening', resolve);
+      server.once('error', reject);
+    });
+    const addr = server.address() as { port: number };
+    const url = `http://127.0.0.1:${addr.port}/api/properties/${initial.id}`;
+
+    // Broker cannot self-activate to Verified/Approved
+    const brokerRes = await fetch(url, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer broker' },
+      body: JSON.stringify({
+        verificationStatus: VerificationStatus.VERIFIED,
+        approvalStatus: 'Approved',
+        availabilityStatus: AvailabilityStatus.AVAILABLE,
+      }),
+    });
+    assert.ok(brokerRes.status === 200 || brokerRes.status === 403 || brokerRes.status === 409);
+    const afterBroker = stored.get(initial.id)!;
+    assert.notEqual(afterBroker.approvalStatus, 'Approved');
+
+    // Super Admin can directly activate/restore WITHOUT X-TLC-Publish header
+    const saRes = await fetch(url, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer sa' },
+      body: JSON.stringify({
+        verificationStatus: VerificationStatus.VERIFIED,
+        approvalStatus: 'Approved',
+        availabilityStatus: AvailabilityStatus.AVAILABLE,
+      }),
+    });
+    assert.equal(saRes.status, 200);
+    const afterSa = stored.get(initial.id)!;
+    assert.equal(afterSa.approvalStatus, 'Approved');
+    assert.ok(afterSa.databasePublicationApprovedAt);
+  } finally {
+    if (prev === undefined) delete process.env.TLC_DATABASE_PROPERTY_AUTHORITY;
+    else process.env.TLC_DATABASE_PROPERTY_AUTHORITY = prev;
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+

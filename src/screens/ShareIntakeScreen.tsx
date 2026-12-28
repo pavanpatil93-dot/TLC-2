@@ -22,6 +22,15 @@ import {
 import { useTlcStore } from '../store/useTlcStore';
 import { tlcApi } from '../lib/apiClient';
 import { isInternalStaffRole } from '../utils/permissions';
+import {
+  countProjectPhotos,
+  countUnitPhotos,
+  formatPhotoCountBadge,
+  formatProjectPickerLabel,
+  formatUnitPickerLabel,
+  sortProjectsMissingPhotosFirst,
+  sortUnitsMissingPhotosFirst,
+} from '../utils/missingPhotos';
 import { buildPropertySeoSlug } from '../utils/seoUrls';
 import {
   WhatsappIntakeQueuePanel,
@@ -202,10 +211,12 @@ export const ShareIntakeScreen: React.FC = () => {
   const {
     activeAccount,
     isStaffSession,
+    canRevealPhones,
     openAuthModal,
     setRoute,
     projects,
     properties,
+    centralMediaLibrary,
   } = useTlcStore();
 
   const roleKind: 'admin' | 'developer' | 'broker' | 'owner' | 'blocked' =
@@ -294,14 +305,42 @@ export const ShareIntakeScreen: React.FC = () => {
   const [sharePreviewCopied, setSharePreviewCopied] = useState(false);
 
   // Step 3: Segmented Attach vs. Create switcher
-  const [step3Tab, setStep3Tab] = useState<Step3Tab>(() =>
-    roleKind === 'broker' || roleKind === 'developer' || roleKind === 'owner' ? 'create' : 'attach'
-  );
+  const [step3Tab, setStep3Tab] = useState<Step3Tab>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const modeParam = params.get('mode');
+      if (
+        params.get('targetId') ||
+        modeParam === 'unit_photos' ||
+        modeParam === 'add_photo_property' ||
+        modeParam === 'project_photos' ||
+        modeParam === 'add_photo_project'
+      ) {
+        return 'attach';
+      }
+    }
+    return roleKind === 'broker' || roleKind === 'developer' || roleKind === 'owner' ? 'create' : 'attach';
+  });
 
   // Attach to Existing state
   const [targetSearch, setTargetSearch] = useState('');
-  const [selectedTargetKind, setSelectedTargetKind] = useState<'project' | 'unit'>('project');
-  const [selectedTargetId, setSelectedTargetId] = useState('');
+  const [missingPhotosOnly, setMissingPhotosOnly] = useState(false);
+  const [selectedTargetKind, setSelectedTargetKind] = useState<'project' | 'unit'>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const kindParam = params.get('targetKind');
+      const modeParam = params.get('mode');
+      if (kindParam === 'unit' || modeParam === 'unit_photos' || modeParam === 'add_photo_property') return 'unit';
+      if (kindParam === 'project' || modeParam === 'project_photos' || modeParam === 'add_photo_project') return 'project';
+    }
+    return 'project';
+  });
+  const [selectedTargetId, setSelectedTargetId] = useState(() => {
+    if (typeof window !== 'undefined') {
+      return new URLSearchParams(window.location.search).get('targetId') || '';
+    }
+    return '';
+  });
   const [attaching, setAttaching] = useState(false);
   const [attachResult, setAttachResult] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -627,41 +666,66 @@ export const ShareIntakeScreen: React.FC = () => {
 
   const hasStrongDuplicate = duplicateMatches.some((m) => m.isStrong);
 
+  const canViewPrivatePickerFields = roleKind === 'admin' && canRevealPhones;
+
+  const missingProjectPhotosCount = useMemo(
+    () => projects.filter((p) => countProjectPhotos(p, centralMediaLibrary) === 0).length,
+    [projects, centralMediaLibrary]
+  );
+
+  const missingUnitPhotosCount = useMemo(
+    () => properties.filter((p) => countUnitPhotos(p) === 0).length,
+    [properties]
+  );
+
   const filteredTargets = useMemo(() => {
     const q = targetSearch.trim().toLowerCase();
     if (selectedTargetKind === 'project') {
-      const matched = projects.filter((p) => {
-        if (!q) return true;
-        return (
-          p.officialName.toLowerCase().includes(q) ||
-          (p.locality || '').toLowerCase().includes(q) ||
-          (p.developerName || '').toLowerCase().includes(q) ||
-          (p.reraNumber || '').toLowerCase().includes(q) ||
-          formatProjectCodeLabel(p.id).toLowerCase().includes(q)
-        );
-      });
-      // Always keep the currently selected project visible in the dropdown
+      const matched = sortProjectsMissingPhotosFirst(
+        projects.filter((p) => {
+          if (missingPhotosOnly && countProjectPhotos(p, centralMediaLibrary) > 0) return false;
+          if (!q) return true;
+          return (
+            p.officialName.toLowerCase().includes(q) ||
+            (p.locality || '').toLowerCase().includes(q) ||
+            (p.developerName || '').toLowerCase().includes(q) ||
+            (p.reraNumber || '').toLowerCase().includes(q) ||
+            formatProjectCodeLabel(p.id).toLowerCase().includes(q)
+          );
+        }),
+        centralMediaLibrary
+      );
       if (selectedTargetId && !matched.some((p) => p.id === selectedTargetId)) {
         const pinned = projects.find((p) => p.id === selectedTargetId);
-        if (pinned) return [pinned, ...matched].slice(0, 30);
+        if (pinned) return [pinned, ...matched].slice(0, 60);
       }
-      return matched.slice(0, 30);
+      return matched.slice(0, 60);
     }
-    const matched = properties.filter((p) => {
-      if (!q) return true;
-      return (
-        (p.projectName || '').toLowerCase().includes(q) ||
-        (p.location || '').toLowerCase().includes(q) ||
-        (p.propertyCode || '').toLowerCase().includes(q) ||
-        (p.unitNumber || '').toLowerCase().includes(q)
-      );
-    });
+    const matched = sortUnitsMissingPhotosFirst(
+      properties.filter((p) => {
+        if (missingPhotosOnly && countUnitPhotos(p) > 0) return false;
+        if (!q) return true;
+        const areaText = `${p.carpetAreaSqFt || ''} ${p.builtUpAreaSqFt || ''}`;
+        const priceText = `${p.rent || ''} ${p.priceSale || ''} ${p.priceOrRent || ''}`;
+        const ownerText = canViewPrivatePickerFields ? (p.ownerName || '') : '';
+        const unitText = canViewPrivatePickerFields ? (p.unitNumber || '') : '';
+        return (
+          (p.projectName || '').toLowerCase().includes(q) ||
+          (p.location || '').toLowerCase().includes(q) ||
+          (p.propertyCode || '').toLowerCase().includes(q) ||
+          unitText.toLowerCase().includes(q) ||
+          ownerText.toLowerCase().includes(q) ||
+          areaText.toLowerCase().includes(q) ||
+          priceText.toLowerCase().includes(q)
+        );
+      })
+    );
     if (selectedTargetId && !matched.some((p) => p.id === selectedTargetId)) {
       const pinned = properties.find((p) => p.id === selectedTargetId);
-      if (pinned) return [pinned, ...matched].slice(0, 30);
+      if (pinned) return [pinned, ...matched].slice(0, 60);
     }
-    return matched.slice(0, 30);
-  }, [projects, properties, selectedTargetKind, targetSearch, selectedTargetId]);
+    return matched.slice(0, 60);
+  }, [projects, properties, centralMediaLibrary, selectedTargetKind, targetSearch, selectedTargetId, missingPhotosOnly, canViewPrivatePickerFields]);
 
   const handleAddFiles = (fileList: FileList | null) => {
     if (!fileList) return;
@@ -2808,27 +2872,46 @@ export const ShareIntakeScreen: React.FC = () => {
               })}
             </div>
 
-            <input
-              type="search"
-              value={targetSearch}
-              onChange={(e) => setTargetSearch(e.target.value)}
-              placeholder={`Search ${selectedTargetKind} by name, ID, locality…`}
-              className="w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="search"
+                value={targetSearch}
+                onChange={(e) => setTargetSearch(e.target.value)}
+                placeholder={
+                  selectedTargetKind === 'unit'
+                    ? 'Search unit #, area, price, code, owner…'
+                    : 'Search project by name, ID, locality…'
+                }
+                className="flex-1 min-w-[180px] min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
+              />
+              <button
+                type="button"
+                aria-pressed={missingPhotosOnly}
+                onClick={() => setMissingPhotosOnly((v) => !v)}
+                className={`min-h-11 px-3 rounded-xl text-xs font-bold border whitespace-nowrap transition-colors ${
+                  missingPhotosOnly
+                    ? 'border-red-500 bg-red-50 text-red-800 dark:bg-red-950/50 dark:text-red-200 dark:border-red-700'
+                    : 'border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-[#5C6469] dark:text-[#9AA3A8]'
+                }`}
+              >
+                Missing Photos Only (
+                {selectedTargetKind === 'project' ? missingProjectPhotosCount : missingUnitPhotosCount})
+              </button>
+            </div>
 
             <div className="flex items-center gap-1.5">
               <select
                 aria-label={`Select existing ${selectedTargetKind}`}
                 value={selectedTargetId}
                 onChange={(e) => setSelectedTargetId(e.target.value)}
-                className="flex-1 min-w-0 min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
+                className="flex-1 min-w-0 min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-xs font-medium text-[#202629] dark:text-[#F5F5F2]"
               >
                 <option value="">Select {selectedTargetKind}…</option>
                 {filteredTargets.map((t) => (
                   <option key={t.id} value={t.id}>
                     {'officialName' in t
-                      ? `${t.officialName} (${formatProjectCodeLabel(t.id)} · ${t.locality})`
-                      : `${t.projectName || t.propertyCode} · ${t.unitNumber || t.location}`}
+                      ? formatProjectPickerLabel(t, formatProjectCodeLabel(t.id), centralMediaLibrary)
+                      : formatUnitPickerLabel(t, { showPrivateFields: canViewPrivatePickerFields })}
                   </option>
                 ))}
               </select>
@@ -2844,6 +2927,51 @@ export const ShareIntakeScreen: React.FC = () => {
                 + Add New
               </button>
             </div>
+
+            {filteredTargets.length > 0 && (
+              <div
+                role="listbox"
+                aria-label={`Quick pick ${selectedTargetKind}`}
+                className="max-h-56 overflow-y-auto rounded-xl border border-[#ECE9E3] dark:border-[#272E34] bg-[#FAF9F6] dark:bg-[#121619] divide-y divide-[#ECE9E3] dark:divide-[#272E34]"
+              >
+                {filteredTargets.slice(0, 12).map((t) => {
+                  const isSelected = selectedTargetId === t.id;
+                  const count =
+                    'officialName' in t
+                      ? countProjectPhotos(t, centralMediaLibrary)
+                      : countUnitPhotos(t);
+                  const label =
+                    'officialName' in t
+                      ? formatProjectPickerLabel(t, formatProjectCodeLabel(t.id), centralMediaLibrary)
+                      : formatUnitPickerLabel(t, { showPrivateFields: canViewPrivatePickerFields });
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      role="option"
+                      aria-selected={isSelected}
+                      onClick={() => setSelectedTargetId(t.id)}
+                      className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 transition-colors ${
+                        isSelected
+                          ? 'bg-[#FFF1EB] dark:bg-[#2B201B] text-[#B84514] dark:text-[#F48A5D] font-semibold'
+                          : 'hover:bg-white dark:hover:bg-[#171C20] text-[#202629] dark:text-[#F5F5F2]'
+                      }`}
+                    >
+                      <span className="min-w-0 truncate">{label}</span>
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          count === 0
+                            ? 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-200'
+                            : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200'
+                        }`}
+                      >
+                        {formatPhotoCountBadge(count)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {selectedExistingProject &&
               (selectedExistingProject.publicationState === 'Archived' ||

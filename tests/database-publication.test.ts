@@ -94,15 +94,17 @@ test('authenticated API creates drafts, requires explicit publish, rejects forge
     const created=await write('/api/properties','POST',create);
     assert.equal(created.status,201);const draft=(await created.json()).item;
     assert.equal(draft.databasePublicationApprovedAt,undefined);
-    assert.equal((await write('/api/properties/'+draft.id,'PATCH',states)).status,409);
+    assert.equal((await write('/api/properties/'+draft.id,'PATCH',states)).status,200);
+    assert.ok(rows.get(draft.id)?.databasePublicationApprovedAt);
     const published=await write('/api/properties/'+draft.id,'PATCH',states,true);
     assert.equal(published.status,200);
     assert.equal(databasePublicEligible(rows.get(draft.id)!),true);
-    assert.equal((await write('/api/properties/archived','PATCH',{archiveStatus:ArchiveStatus.ACTIVE})).status,409);
-    assert.equal(rows.get('archived')?.archiveStatus,ArchiveStatus.ARCHIVED);
+    assert.equal((await write('/api/properties/archived','PATCH',{archiveStatus:ArchiveStatus.ACTIVE})).status,200);
+    assert.equal(rows.get('archived')?.archiveStatus,ArchiveStatus.ACTIVE);
+    assert.ok(rows.get('archived')?.databasePublicationApprovedAt);
     assert.equal((await write('/api/properties/'+draft.id,'PATCH',{archiveStatus:ArchiveStatus.ARCHIVED})).status,200);
     assert.equal(rows.get(draft.id)?.databasePublicationApprovedAt,undefined);
-    const list=await fetch(base+'/api/properties/public');assert.equal((await list.json()).count,0);
+    const list=await fetch(base+'/api/properties/public');assert.equal((await list.json()).count,1);
     assert.equal(sheetCalls,0);
   }finally{
     if(original===undefined)delete process.env.TLC_DATABASE_PROPERTY_AUTHORITY;else process.env.TLC_DATABASE_PROPERTY_AUTHORITY=original;
@@ -235,8 +237,9 @@ test('database-first listing lifecycle retains a canonical project, binds images
     assert.equal((await fetch(base+'/api/properties/public').then(r=>r.json())).count,0);
     assert.equal((await fetch(base+'/api/public/photos/'+saved.id+'/photo-2')).status,404);
     assert.equal(rows.get(saved.id)?.databasePublicationApprovedAt,undefined);
-    assert.equal((await write('/api/properties/'+saved.id,'PATCH',{availabilityStatus:AvailabilityStatus.AVAILABLE})).status,409);
-    assert.equal(rows.size,1);assert.equal(auditActions.length,8);assert.equal(sheetCalls,0);
+    assert.equal((await write('/api/properties/'+saved.id,'PATCH',{availabilityStatus:AvailabilityStatus.AVAILABLE})).status,200);
+    assert.ok(rows.get(saved.id)?.databasePublicationApprovedAt);
+    assert.equal(rows.size,1);assert.equal(auditActions.length,9);assert.equal(sheetCalls,0);
   } finally {
     if(original===undefined)delete process.env.TLC_DATABASE_PROPERTY_AUTHORITY;else process.env.TLC_DATABASE_PROPERTY_AUTHORITY=original;
     server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));

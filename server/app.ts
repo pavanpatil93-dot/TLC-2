@@ -3393,12 +3393,15 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
               updated.approvalStatus='Pending Review';
             }
           }
-          if (isVerifiedPublicAvailable(updated) && req.get('X-TLC-Publish') === '1') {
-            if (!isAdmin || principal.tokenVerified !== true) {
+          const isAuthorizedApprovalStaff = isAdmin && principal.tokenVerified === true;
+          if (isVerifiedPublicAvailable(updated) && (req.get('X-TLC-Publish') === '1' || isAuthorizedApprovalStaff)) {
+            if (!isAuthorizedApprovalStaff) {
               res.status(403).json({ok:false,code:'DATABASE_APPROVAL_REQUIRED',message:'Authenticated TLC approval required.'});return;
             }
-            if (!stampDatabaseApproval(updated,principal.name)) {
-              res.status(422).json({ok:false,code:'BASIC_VERIFICATION_REQUIRED',message:'Complete essential property details (project/location, area, price/rent) and confirmed source contact before publishing.'});return;
+            if (!databasePublicEligible(existing) || req.get('X-TLC-Publish') === '1') {
+              if (!stampDatabaseApproval(updated,principal.name)) {
+                res.status(422).json({ok:false,code:'BASIC_VERIFICATION_REQUIRED',message:'Complete essential property details (project/location, area, price/rent) and confirmed source contact before publishing.'});return;
+              }
             }
           } else if (isVerifiedPublicAvailable(updated) && !databasePublicEligible(existing)) {
             res.status(409).json({ok:false,code:'DATABASE_APPROVAL_REQUIRED',message:'Restoring or activating a listing requires explicit TLC publication approval.'});return;

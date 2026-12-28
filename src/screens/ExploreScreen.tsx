@@ -8,6 +8,7 @@ import {
   LayoutGrid,
   List,
   Bookmark,
+  Camera,
   Pencil,
   Phone,
   RotateCcw,
@@ -33,6 +34,7 @@ import {
   isRentalTab,
   primaryAmountForProperty,
 } from '../utils/calculations';
+import { countUnitPhotos } from '../utils/missingPhotos';
 import { isPricePrivate } from '../utils/publicPrice';
 import { canAccessReverificationInventory } from '../utils/permissions';
 import {
@@ -147,6 +149,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
 
   const [filtersExpanded, setFiltersExpanded] = useState(false);
   const [publicationFilter, setPublicationFilter] = useState<'All' | 'Published' | 'Draft'>('All');
+  const [missingUnitPhotosOnly, setMissingUnitPhotosOnly] = useState(false);
   const [publicType, setPublicType] = useState<string>(
     () => initialDirectory?.propertyTypeFilter ?? seoPreset?.propertyType ?? 'All'
   );
@@ -379,6 +382,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
         if (!isLivePublic) return false;
       }
       if (isStaff && publicationFilter === 'Draft' && p.approvalStatus !== 'Draft') return false;
+      if (isStaff && missingUnitPhotosOnly && countUnitPhotos(p) > 0) return false;
       if (selectedType !== 'All') {
         const pt = `${p.propertyType || p.tab} ${p.subType || ''}`.toLowerCase();
         if (selectedType === 'Office' && !/office|co.?work|managed workspace/.test(pt)) return false;
@@ -1610,6 +1614,11 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                     <span className="mt-0.5 inline-flex items-center rounded-md bg-[#FFF1EB] px-1.5 py-0.5 text-[11px] font-semibold text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]">
                       {unitLabel}
                     </span>
+                    {isStaff && countUnitPhotos(p) === 0 && (
+                      <span className="ml-1.5 mt-0.5 inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10px] font-bold text-red-700 dark:border-red-800/70 dark:bg-red-950/50 dark:text-red-200">
+                        No Unit Photos
+                      </span>
+                    )}
                     <span className="mt-0.5 block text-[11px] text-[#646D72] dark:text-[#9AA3A8]">{p.propertyCode} · {p.location} · {p.transactionType}</span>
                   </button>
                 </div>
@@ -1663,6 +1672,28 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button type="button" aria-expanded={privateRow === p.id} aria-label={'Private contacts for ' + p.propertyCode} onClick={() => setPrivateRow(current => current === p.id ? null : p.id)} className="min-h-11 rounded-lg border px-2.5 font-semibold text-left">{privateRow === p.id ? 'Hide private contacts' : 'Owner / broker contacts'}</button>
                     <button type="button" aria-label={'Review publication for ' + p.propertyCode} onClick={() => startUploadProperty(p)} className="min-h-11 rounded-lg border border-[#E96932] px-2.5 font-semibold text-[#B84514] dark:text-[#F48A5D]">Review &amp; publish</button>
+                    {countUnitPhotos(p) === 0 && (
+                      <button
+                        type="button"
+                        aria-label={'Add photo for ' + p.propertyCode}
+                        onClick={() => {
+                          if (typeof window !== 'undefined') {
+                            const qs = new URLSearchParams({
+                              mode: 'unit_photos',
+                              targetKind: 'unit',
+                              targetId: p.id,
+                              ...(p.projectId ? { projectId: p.projectId } : {}),
+                            });
+                            window.history.pushState(null, '', `/share-intake?${qs.toString()}`);
+                          }
+                          setRoute('share-intake');
+                        }}
+                        className="min-h-11 inline-flex items-center gap-1 rounded-lg border border-red-300 bg-red-50 px-2.5 font-semibold text-red-800 hover:bg-red-100 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200"
+                      >
+                        <Camera className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>+ Add Photo</span>
+                      </button>
+                    )}
                   </div>
                   {privateRow === p.id && <AdminCard key={activeAccount.id + ':' + p.id} property={p}/>}
                 </div>}
