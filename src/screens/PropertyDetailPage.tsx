@@ -79,6 +79,8 @@ import { FinancialYieldBreakdown } from '../components/FinancialYieldBreakdown';
 import { CommercialCalculatorCard } from '../components/CommercialCalculatorCard';
 import { PropertyReelModal } from '../components/PropertyReelModal';
 import { buildPropertyReelStoryboard } from '../utils/propertyReelBuilder';
+import { PropertyTearSheetPrint } from '../components/PropertyTearSheetPrint';
+import { buildVaultSafeTearSheetData } from '../utils/propertyTearSheet';
 import {
   buildSanitizedWhatsAppPitch,
   buildWhatsAppPitchShareUrl,
@@ -171,6 +173,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedPitch, setCopiedPitch] = useState(false);
   const [reelModalOpen, setReelModalOpen] = useState(false);
+  const [flyerModalOpen, setFlyerModalOpen] = useState(false);
 
   // Hero carousel & fullscreen zoom lightbox state
   const [heroScope, setHeroScope] = useState<'ALL' | 'UNIT' | 'PROJECT'>('ALL');
@@ -419,6 +422,38 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
       {
         officialName: parentProject?.officialName || property.projectName,
         locality: parentProject?.locality || property.location,
+        coverImageUrl: resolvedMedia.projectBuildingPhotos[0]?.url || null,
+        images: resolvedMedia.projectBuildingPhotos.map((m) => m.url),
+      }
+    );
+  }, [property, resolvedMedia, parentProject]);
+
+  const tearSheetData = useMemo(() => {
+    if (!property || !resolvedMedia) return null;
+    const isLease = isRentalTab(property.tab);
+    const safeAmount = !isPricePrivate(property) ? primaryAmountForProperty(property) : 0;
+    return buildVaultSafeTearSheetData(
+      {
+        id: property.id,
+        propertyCode: property.propertyCode,
+        projectName: property.projectName,
+        location: property.location,
+        propertyType: property.propertyType,
+        transactionType: property.transactionType || (isLease ? 'Lease' : 'Sale'),
+        carpetAreaSqFt: property.carpetAreaSqFt,
+        builtUpAreaSqFt: property.builtUpAreaSqFt,
+        priceOrRent: isLease ? safeAmount : 0,
+        priceSale: isLease ? 0 : safeAmount,
+        furnishing: property.furnishing,
+        availabilityStatus: property.availabilityStatus,
+        images: resolvedMedia.actualUnitPhotos.map((m) => m.url),
+      },
+      {
+        officialName: parentProject?.officialName || property.projectName,
+        locality: parentProject?.locality || property.location,
+        developerName: sanitizePublicDeveloperName(parentProject?.developerName),
+        reraNumber: sanitizePublicReraNumber(parentProject?.reraNumber),
+        possessionStatus: parentProject?.constructionStatus,
         coverImageUrl: resolvedMedia.projectBuildingPhotos[0]?.url || null,
         images: resolvedMedia.projectBuildingPhotos.map((m) => m.url),
       }
@@ -1149,6 +1184,16 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
                 Create Reel Video
               </button>
             )}
+            {tearSheetData && (
+              <button
+                type="button"
+                onClick={() => setFlyerModalOpen(true)}
+                className="active:scale-[0.98] min-h-10 px-3.5 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:border-[#D4AF37] text-[#202629] dark:text-[#F5F5F2] text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <Printer className="w-3.5 h-3.5 shrink-0" />
+                1-Page Flyer (PDF)
+              </button>
+            )}
           </div>
         );
       })()}
@@ -1750,6 +1795,13 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
           storyboard={reelStoryboard}
           canonicalUrl={getCanonicalPropertyUrl(property)}
           onClose={() => setReelModalOpen(false)}
+        />
+      )}
+      {tearSheetData && (
+        <PropertyTearSheetPrint
+          open={flyerModalOpen}
+          data={tearSheetData}
+          onClose={() => setFlyerModalOpen(false)}
         />
       )}
     </div>
