@@ -1960,17 +1960,34 @@ export function createMasterSheetService(config: ServerRuntimeConfig): MasterShe
     Boolean(config.googleServiceAccountEmail && config.googlePrivateKey && isAuthorizedSheet());
 
   const PROJECTS_CACHE_TTL_MS = 5 * 60 * 1000;
+  const MASTER_SHEET_FETCH_TIMEOUT_MS = 20_000;
   let cachedProjects: { expiresAt: number; payload: MasterSheetProjectsPayload } | null = null;
+
+  async function fetchSheetWithTimeout(url: string, init: RequestInit, label: string): Promise<Response> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), MASTER_SHEET_FETCH_TIMEOUT_MS);
+    try {
+      return await fetch(url, { ...init, signal: controller.signal });
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new Error(`Google Sheets ${label} timed out after ${MASTER_SHEET_FETCH_TIMEOUT_MS / 1000}s`);
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   async function readSheetMetadataAndBatchValues(
     accessToken: string,
     titleFilter: (title: string) => boolean
   ): Promise<{ matchedTitles: string[]; ranges: Array<{ title: string; rows: string[][] }> }> {
-    const metaResp = await fetch(
+    const metaResp = await fetchSheetWithTimeout(
       `${GOOGLE_SHEETS_API_BASE}/${encodeURIComponent(config.masterSheetId)}?fields=sheets.properties.title`,
       {
         headers: { Authorization: `Bearer ${accessToken}` },
-      }
+      },
+      'metadata read'
     );
 
     if (!metaResp.ok) {
@@ -1993,11 +2010,12 @@ export function createMasterSheetService(config: ServerRuntimeConfig): MasterShe
     const rangesQuery = matchedTitles
       .map((t) => `ranges=${encodeURIComponent(`'${t.replace(/'/g, "''")}'!A1:CZ5000`)}`)
       .join('&');
-    const valuesResp = await fetch(
+    const valuesResp = await fetchSheetWithTimeout(
       `${GOOGLE_SHEETS_API_BASE}/${encodeURIComponent(config.masterSheetId)}/values:batchGet?${rangesQuery}`,
       {
         headers: { Authorization: `Bearer ${accessToken}` },
-      }
+      },
+      'batchGet'
     );
 
     if (!valuesResp.ok) {

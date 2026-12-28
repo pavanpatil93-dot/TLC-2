@@ -7522,9 +7522,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       'Only authorized TLC Admins and Managers can run Master Sheet import previews.'
     ),
     async (req, res) => {
+      const startedAt = Date.now();
+      console.info('[master-sheet-sync] dry-run start');
       try {
         const principal = req.principal!;
         if (!masterSheet.isAuthorizedSheet()) {
+          console.warn('[master-sheet-sync] dry-run blocked: unauthorized sheet id');
           res.status(403).json({
             ok: false,
             code: 'UNAUTHORIZED_SHEET_ID',
@@ -7533,6 +7536,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           return;
         }
         if (!masterSheet.isConfigured()) {
+          console.warn('[master-sheet-sync] dry-run blocked: credentials missing');
           res.status(503).json({
             ok: false,
             code: 'MASTER_SHEET_NOT_CONFIGURED',
@@ -7543,22 +7547,51 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
 
         if (!db.isConfigured()) {
-          res.status(503).json({ok:false,code:'DATABASE_NOT_CONFIGURED'});return;
+          console.warn('[master-sheet-sync] dry-run blocked: database not configured');
+          res.status(503).json({
+            ok: false,
+            code: 'DATABASE_NOT_CONFIGURED',
+            message: 'Database is not configured on the server.',
+          });
+          return;
         }
+        const dbStart = Date.now();
         const [existingProperties, existingBrokers, existingProjects, sheetProjectsPayload] =
           await Promise.all([
             db.listProperties(),
             db.listBrokerProfiles(),
             db.listProjects(),
-            masterSheet.fetchActiveProjects().catch(() => null),
+            masterSheet.fetchActiveProjects().catch((err) => {
+              console.warn(
+                '[master-sheet-sync] fetchActiveProjects failed:',
+                err instanceof Error ? err.message : String(err)
+              );
+              return null;
+            }),
           ]);
+        const dbDurationMs = Date.now() - dbStart;
+        console.info(
+          `[master-sheet-sync] bulk load complete in ${dbDurationMs}ms ` +
+            `(dbProperties=${existingProperties.length}, dbBrokers=${existingBrokers.length}, ` +
+            `dbProjects=${existingProjects.length}, sheetProjects=${sheetProjectsPayload?.projects.length ?? 0})`
+        );
+
+        const scanStart = Date.now();
         const preview = await masterSheet.previewInventorySync(existingProperties, existingBrokers);
+        const scanDurationMs = Date.now() - scanStart;
         const { diffProjectsMissingFromSheet } = await import(
           '../src/utils/projectDuplicateAudit.js'
         );
         const missingFromSheetProjects = sheetProjectsPayload
           ? diffProjectsMissingFromSheet(existingProjects, sheetProjectsPayload.projects)
           : [];
+
+        console.info(
+          `[master-sheet-sync] dry-run diff complete in ${scanDurationMs}ms ` +
+            `(totalDurationMs=${Date.now() - startedAt}, scannedRows=${preview.summary.totalScannedRows}, ` +
+            `eligible=${preview.summary.eligibleCount}, duplicates=${preview.summary.duplicateCount}, ` +
+            `incomplete=${preview.summary.incompleteCount})`
+        );
 
         await db.recordAuditLog({
           actorId: principal.id,
@@ -7587,6 +7620,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           },
         });
       } catch (err) {
+        console.error(
+          `[master-sheet-sync] dry-run failed after ${Date.now() - startedAt}ms:`,
+          err instanceof Error ? err.stack || err.message : String(err)
+        );
         handleRouteError(res, err);
       }
     }

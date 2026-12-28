@@ -45,6 +45,7 @@ export const SettingsScreen: React.FC = () => {
     return 'access';
   });
   const [dryRunLoading, setDryRunLoading] = useState(false);
+  const [dryRunError, setDryRunError] = useState<string | null>(null);
   const [syncBusyId, setSyncBusyId] = useState<string | null>(null);
 
   // Self-profile editing (Broker, Developer, Owner, Client, Staff)
@@ -421,8 +422,20 @@ export const SettingsScreen: React.FC = () => {
   const lastSyncSummary = (lastSyncMeta?.lastSyncSummary || null) as Record<string, unknown> | null;
   const handleRunDryRun = async () => {
     setDryRunLoading(true);
+    setDryRunError(null);
     try {
-      await runMasterSheetDryRun();
+      const res = await runMasterSheetDryRun();
+      if (!res.ok) {
+        setDryRunError(res.message || 'Master Sheet dry-run preview failed. Check Render logs for [master-sheet-sync].');
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.name === 'AbortError'
+          ? 'Master Sheet scan timed out after 45s. Please try again or check Render logs for [master-sheet-sync].'
+          : err instanceof Error
+            ? err.message
+            : 'Unexpected error while scanning Master Sheet.';
+      setDryRunError(msg);
     } finally {
       setDryRunLoading(false);
     }

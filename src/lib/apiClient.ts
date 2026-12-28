@@ -1301,13 +1301,20 @@ export const tlcApi = {
   },
 
   async dryRunMasterSheetSync() {
-    return apiRequest<{
-      ok: boolean;
-      dryRun: true;
-      preview: MasterSheetDryRunPreview;
-    }>('/api/admin/sync/master-sheet/dry-run', {
-      method: 'POST',
-    });
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 45_000);
+    try {
+      return await apiRequest<{
+        ok: boolean;
+        dryRun: true;
+        preview: MasterSheetDryRunPreview;
+      }>('/api/admin/sync/master-sheet/dry-run', {
+        method: 'POST',
+        signal: controller.signal,
+      });
+    } finally {
+      window.clearTimeout(timer);
+    }
   },
 
   async syncMasterSheet() {
