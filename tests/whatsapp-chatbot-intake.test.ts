@@ -394,3 +394,82 @@ test('ShareIntakeScreen includes Post via WhatsApp CTA linking to 919766080099',
   assert.match(src, /data-post-via-whatsapp="true"/);
   assert.match(src, /https:\/\/wa\.me\/919766080099\?text=I%20want%20to%20post%20a%20property/);
 });
+
+test('Standalone tlc27 opens AWAITING_MATERIAL and inline tlc27 strips prefix & feeds 4s buffer directly', async () => {
+  const rec = createRecorder();
+  const engine = createWhatsAppChatbotEngine({
+    sessionStore: createInMemoryChatbotSessionStore(),
+    messaging: rec.adapter,
+    debounceMs: 40,
+    listProjects: async () => [
+      { id: 'CP-0101', officialName: 'Gera Imperium Alpha', locality: 'Kharadi', reraNumber: 'P52100000101' },
+    ],
+    listProperties: async () => [],
+  });
+
+  // Standalone tlc27
+  const standalone = await engine.tryHandleMessage({
+    wa_message_id: 't1',
+    sender_phone: '919822990011',
+    message_type: 'text',
+    raw_text: 'tlc27',
+    media_id: null,
+    media_mime: null,
+  });
+  assert.equal(standalone.handled, true);
+  assert.equal(standalone.reason, 'session_started');
+  assert.ok(rec.interactives.some((m) => m.payload.type === 'button'));
+
+  // Inline #tlc27 on another sender feeds text straight into debounce buffer without re-prompting upload
+  const inline = await engine.tryHandleMessage({
+    wa_message_id: 't2',
+    sender_phone: '919822990022',
+    message_type: 'text',
+    raw_text: '#tlc27 Gera Imperium Alpha 494 carpet 55k',
+    media_id: null,
+    media_mime: null,
+  });
+  assert.equal(inline.handled, true);
+  assert.equal(inline.reason, 'session_started_inline_buffered');
+
+  await new Promise((r) => setTimeout(r, 120));
+  assert.ok(
+    rec.interactives.length >= 2,
+    'Inline tlc27 should flush and reply with interactive slot-filling prompt automatically'
+  );
+  engine.clearPendingTimers();
+});
+
+test('GET /api/whatsapp/status returns safe non-secret booleans and telemetry with Cache-Control: no-store', async () => {
+  const { createTlcApiApp } = await import('../server/app.js');
+  const app = createTlcApiApp({
+    config: { isProduction: true, resolvedAllowedOrigins: [] },
+    authService: { verifyAccessToken: async () => null },
+    db: { isConfigured: () => false },
+  } as any);
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('listening', resolve);
+      server.once('error', reject);
+    });
+    const addr = server.address() as { port: number };
+    const res = await fetch(`http://127.0.0.1:${addr.port}/api/whatsapp/status`);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('cache-control') || '', /no-store/i);
+    const body = await res.json();
+    assert.equal(body.ok, true);
+    assert.equal(typeof body.hasAccessToken, 'boolean');
+    assert.equal(typeof body.hasPhoneNumberId, 'boolean');
+    assert.equal(typeof body.hasVerifyToken, 'boolean');
+    assert.ok(body.sessionStoreMode === 'postgres' || body.sessionStoreMode === 'memory');
+    assert.ok('lastWebhookReceivedAt' in body);
+    assert.ok('lastWebhookEventTypes' in body);
+    assert.ok('lastOutboundStatus' in body);
+    assert.ok('lastOutboundErrorCode' in body);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+

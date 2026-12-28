@@ -22,7 +22,8 @@ export const CHATBOT_SESSION_TTL_MS = 30 * 60 * 1000; // 30 minutes
 export const CHATBOT_DEBOUNCE_MS = 4000; // 4 seconds album/burst debounce
 
 export const CHATBOT_TRIGGER_REGEX =
-  /^(i want (to )?post (a )?property|post property|add property|#intake)\b/i;
+  /^(i want (to )?post (a )?property|post property|add property|#intake|#?tlc\s*27)\b/i;
+export const CHATBOT_INLINE_TLC27_PREFIX_REGEX = /^#?tlc\s*27\b[:\-\s]*/i;
 export const CHATBOT_CANCEL_REGEX = /^(cancel|exit|stop|abort|quit)$/i;
 export const CHATBOT_DONE_REGEX = /^(done|done uploading|finish|proceed)$/i;
 
@@ -966,6 +967,33 @@ export function createWhatsAppChatbotEngine(deps: WhatsAppChatbotEngineDeps): Wh
         created_at: new Date(now).toISOString(),
         updated_at: new Date(now).toISOString(),
       };
+      const isInlineTlc27 = CHATBOT_INLINE_TLC27_PREFIX_REGEX.test(text);
+      const inlineRemainder = isInlineTlc27
+        ? text.replace(CHATBOT_INLINE_TLC27_PREFIX_REGEX, '').trim()
+        : '';
+      const hasInlineMedia = Boolean(
+        msg.media_id &&
+          (msg.message_type === 'image' || msg.message_type === 'document' || msg.message_type === 'audio')
+      );
+
+      if (isInlineTlc27 && (inlineRemainder || hasInlineMedia)) {
+        const inlineMsg: ChatbotIncomingMessage = {
+          ...msg,
+          raw_text: inlineRemainder || null,
+        };
+        fresh.buffer_messages = [inlineMsg];
+        await deps.sessionStore.upsert(fresh);
+        clearTimer(senderPhone10);
+        const timer = setTimeout(() => {
+          void flushSenderBuffer(senderPhone10).catch((err) => {
+            logger.error('[wa-chatbot] inline tlc27 debounce flush failed:', err);
+          });
+        }, debounceMs);
+        if (typeof timer.unref === 'function') timer.unref();
+        debounceTimers.set(senderPhone10, timer);
+        return { handled: true, reason: 'session_started_inline_buffered' };
+      }
+
       await deps.sessionStore.upsert(fresh);
       await deps.messaging.sendWhatsAppReply(
         senderPhone10,

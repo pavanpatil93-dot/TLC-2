@@ -28,6 +28,38 @@ export const DEFAULT_INTERNAL_TEAM_PHONES: readonly string[] = ['9766880099', '9
 export const WA_TRIGGER_REGEX = /\btlc\s*27\b/i;
 export const WA_BUFFER_TTL_MS = 90_000;
 
+export interface WhatsAppWebhookTelemetry {
+  lastWebhookReceivedAt: string | null;
+  lastWebhookEventTypes: string[];
+  lastInboundSenderMasked: string | null;
+  lastOutboundStatus: number | null;
+  lastOutboundErrorCode: string | null;
+}
+
+const waTelemetry: WhatsAppWebhookTelemetry = {
+  lastWebhookReceivedAt: null,
+  lastWebhookEventTypes: [],
+  lastInboundSenderMasked: null,
+  lastOutboundStatus: null,
+  lastOutboundErrorCode: null,
+};
+
+function maskPhoneLast4(phone: string | null | undefined): string | null {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (digits.length < 4) return null;
+  return `******${digits.slice(-4)}`;
+}
+
+export function getWhatsAppWebhookTelemetry(): WhatsAppWebhookTelemetry {
+  return {
+    lastWebhookReceivedAt: waTelemetry.lastWebhookReceivedAt,
+    lastWebhookEventTypes: [...waTelemetry.lastWebhookEventTypes],
+    lastInboundSenderMasked: waTelemetry.lastInboundSenderMasked,
+    lastOutboundStatus: waTelemetry.lastOutboundStatus,
+    lastOutboundErrorCode: waTelemetry.lastOutboundErrorCode,
+  };
+}
+
 export type WhatsAppIntakeMessageType = 'text' | 'image' | 'document' | 'audio' | 'interactive' | 'unsupported';
 export type WhatsAppIntakeStatus = 'queued' | 'processing' | 'published' | 'needs_review' | 'failed';
 
@@ -829,6 +861,8 @@ export function createMetaCloudMediaAdapter(config: {
           }),
         }
       );
+      waTelemetry.lastOutboundStatus = res.status;
+      waTelemetry.lastOutboundErrorCode = res.ok ? null : `HTTP_${res.status}`;
       if (!res.ok) {
         throw new Error(`WhatsApp Cloud API reply failed (${res.status}).`);
       }
@@ -851,6 +885,8 @@ export function createMetaCloudMediaAdapter(config: {
           }),
         }
       );
+      waTelemetry.lastOutboundStatus = res.status;
+      waTelemetry.lastOutboundErrorCode = res.ok ? null : `HTTP_${res.status}`;
       if (!res.ok) {
         throw new Error(`WhatsApp Cloud API interactive reply failed (${res.status}).`);
       }
@@ -1490,6 +1526,13 @@ export function createWhatsAppIntakeRouter(deps: WhatsAppIntakeDeps): Router {
       }
 
       const incoming = extractIncomingWhatsAppMessages(payload);
+      waTelemetry.lastWebhookReceivedAt = new Date().toISOString();
+      waTelemetry.lastWebhookEventTypes = Array.from(
+        new Set(incoming.map((m) => m.message_type))
+      );
+      if (incoming[0]?.sender_phone) {
+        waTelemetry.lastInboundSenderMasked = maskPhoneLast4(incoming[0].sender_phone);
+      }
       let queued = 0;
       let ignored = 0;
       let buffered = 0;

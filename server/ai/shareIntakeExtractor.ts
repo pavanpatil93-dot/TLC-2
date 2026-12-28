@@ -16,6 +16,10 @@ import {
   stripBase64FromResponse,
 } from '../../src/utils/aiPropertyParser.js';
 import {
+  type IntakeFileCategory,
+  classifyIntakeFile,
+} from '../../src/utils/inventoryStudio.js';
+import {
   invokeGeminiStructuredJson,
   type GeminiContentPart,
   type GeminiInteractionsClient,
@@ -68,6 +72,7 @@ export interface ShareIntakeExtractionResult {
   missingForUnit: ShareIntakeChecklistItem[];
   usedAi: boolean;
   warnings: string[];
+  fileCategories?: Array<{ fileName: string; fileCategory: IntakeFileCategory }>;
 }
 
 export interface ShareIntakeExtractionInput {

@@ -36,6 +36,13 @@ import {
   WhatsappIntakeQueuePanel,
   type WhatsappIntakeRow,
 } from '../components/WhatsappIntakeQueuePanel';
+import { InventoryStudioPanel } from '../components/InventoryStudioPanel';
+import {
+  INTAKE_FILE_CATEGORY_OPTIONS,
+  type IntakeFileCategory,
+  classifyIntakeFile,
+  filterPublicGalleryFiles,
+} from '../utils/inventoryStudio';
 import {
   ArchiveStatus,
   AvailabilityStatus,
@@ -145,6 +152,8 @@ interface ShareIntakeItem {
   previewUrl: string;
   blob: Blob;
   category: ShareFileCategory;
+  fileCategory?: IntakeFileCategory;
+  manualCategoryOverride?: boolean;
 }
 
 interface ExtractedDraftFields {
@@ -795,6 +804,15 @@ export const ShareIntakeScreen: React.FC = () => {
         seen.add(key);
         const isPdf =
           file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+        const autoTag = classifyIntakeFile(file.name, file.type || (isPdf ? 'application/pdf' : 'image/jpeg'));
+        const legacyCat: ShareFileCategory =
+          autoTag === 'brochure_pdf' || autoTag === 'costing_doc'
+            ? 'Brochure PDF'
+            : autoTag === 'floor_plan'
+              ? 'Floor Plan'
+              : autoTag === 'project_exterior'
+                ? 'Project Photos'
+                : 'Unit Interior Photos';
         added.push({
           id: `manual-${Date.now()}-${idx}`,
           name: file.name,
@@ -803,7 +821,9 @@ export const ShareIntakeScreen: React.FC = () => {
           isPdf,
           previewUrl: isPdf ? '' : URL.createObjectURL(file),
           blob: file,
-          category: isPdf ? 'Brochure PDF' : defaultCategory,
+          category: legacyCat,
+          fileCategory: autoTag,
+          manualCategoryOverride: false,
         });
       });
       if (skipped > 0) {
@@ -2563,43 +2583,9 @@ export const ShareIntakeScreen: React.FC = () => {
           </label>
         </div>
 
-        {/* Compact Category Pill Row */}
-        <div
-          role="group"
-          aria-label="Default media category"
-          className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none]"
-        >
-          {(
-            [
-              'Project Photos',
-              'Unit Interior Photos',
-              'Floor Plan',
-              'Brochure PDF',
-            ] as ShareFileCategory[]
-          ).map((cat) => {
-            const active = defaultCategory === cat;
-            return (
-              <button
-                key={cat}
-                type="button"
-                aria-pressed={active}
-                onClick={() => {
-                  setDefaultCategory(cat);
-                  setItems((prev) =>
-                    prev.map((it) => (it.isPdf ? it : { ...it, category: cat }))
-                  );
-                }}
-                className={`h-8 px-2.5 rounded-full text-[11px] font-semibold border whitespace-nowrap shrink-0 transition-colors ${
-                  active
-                    ? 'bg-[#E96932] text-[#121619] border-[#E96932]'
-                    : 'border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-[#525A5F] dark:text-[#B4BDC2]'
-                }`}
-              >
-                {cat}
-              </button>
-            );
-          })}
-        </div>
+        <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+          Each file is auto-tagged individually (costing sheets stay private for AI extraction only). Adjust any file&apos;s tag below.
+        </p>
 
         {/* Compact Queued File Rows */}
         {loadingBatch ? (
@@ -2609,14 +2595,18 @@ export const ShareIntakeScreen: React.FC = () => {
           </div>
         ) : items.length === 0 ? (
           <p className="py-2 px-3 rounded-xl border border-dashed border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-xs text-[#646D72] dark:text-[#9AA3A8]">
-            Share a PDF or photo batch from WhatsApp/Gallery, or tap <strong>Add Files</strong>.
+            Drop mixed photos, floor plans, costing sheets, or brochure PDFs — or tap <strong>Add Files</strong>.
           </p>
         ) : (
           <div className="space-y-1.5">
-            {items.map((item, idx) => (
+            {items.map((item, idx) => {
+              const currentFileCat: IntakeFileCategory =
+                item.fileCategory || classifyIntakeFile(item.name, item.mimeType);
+              return (
               <div
                 key={item.id}
-                className="flex items-center gap-2.5 p-2 rounded-xl border border-[#ECE9E3] dark:border-[#272E34] bg-[#FAF9F6] dark:bg-[#121619] min-w-0"
+                data-file-category={currentFileCat}
+                className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 p-2 rounded-xl border border-[#ECE9E3] dark:border-[#272E34] bg-[#FAF9F6] dark:bg-[#121619] min-w-0"
               >
                 {item.isPdf ? (
                   <div className="w-10 h-10 rounded-lg bg-[#FFF1EB] dark:bg-[#2B201B] text-[#C84E1D] dark:text-[#F48A5D] flex items-center justify-center shrink-0">
@@ -2634,20 +2624,49 @@ export const ShareIntakeScreen: React.FC = () => {
                   </div>
                 )}
 
-                <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="min-w-0 flex-1 space-y-1">
                   <p className="text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] truncate">
                     {item.name}
                   </p>
-                  <div className="flex items-center gap-1.5 text-[10.5px] text-[#646D72] dark:text-[#9AA3A8] min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-[#646D72] dark:text-[#9AA3A8] min-w-0">
                     <span className="font-mono-num shrink-0">
                       {item.size >= 1024 * 1024
                         ? `${(item.size / (1024 * 1024)).toFixed(1)} MB`
                         : `${Math.max(1, Math.round(item.size / 1024))} KB`}
                     </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="px-1.5 py-0.5 rounded bg-white dark:bg-[#1B2126] border border-[#E6E3DD] dark:border-[#2F373D] font-medium truncate">
-                      {item.category}
-                    </span>
+                    <select
+                      aria-label={`Category for ${item.name}`}
+                      value={currentFileCat}
+                      onChange={(e) => {
+                        const nextCat = e.target.value as IntakeFileCategory;
+                        const nextLegacy: ShareFileCategory =
+                          nextCat === 'brochure_pdf' || nextCat === 'costing_doc'
+                            ? 'Brochure PDF'
+                            : nextCat === 'floor_plan'
+                              ? 'Floor Plan'
+                              : nextCat === 'project_exterior'
+                                ? 'Project Photos'
+                                : 'Unit Interior Photos';
+                        setItems((prev) =>
+                          prev.map((it) =>
+                            it.id === item.id
+                              ? { ...it, fileCategory: nextCat, category: nextLegacy, manualCategoryOverride: true }
+                              : it
+                          )
+                        );
+                      }}
+                      className={`h-7 px-2 rounded-md border text-[11px] font-semibold ${
+                        currentFileCat === 'costing_doc'
+                          ? 'border-amber-400 bg-amber-50 text-amber-950 dark:bg-[#2C200B] dark:text-amber-200'
+                          : 'border-[#E6E3DD] dark:border-[#2F373D] bg-white dark:bg-[#1B2126] text-[#202629] dark:text-[#F5F5F2]'
+                      }`}
+                    >
+                      {INTAKE_FILE_CATEGORY_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
 
@@ -2680,7 +2699,8 @@ export const ShareIntakeScreen: React.FC = () => {
                   </button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
 
@@ -2823,6 +2843,26 @@ export const ShareIntakeScreen: React.FC = () => {
           </div>
         )}
       </section>
+
+      {/* ZONE 2 — Full Editable Multi-Segment Inventory Studio */}
+      <InventoryStudioPanel
+        parsed={parsed}
+        projects={projects}
+        properties={properties}
+        publicMediaUrls={filterPublicGalleryFiles(
+          items.map((it) => ({
+            ...it,
+            category: it.fileCategory || classifyIntakeFile(it.name, it.mimeType),
+          }))
+        )
+          .map((it) => it.previewUrl)
+          .filter((u): u is string => Boolean(u && !u.startsWith('blob:')))}
+        brochureUrls={items
+          .filter((it) => (it.fileCategory || classifyIntakeFile(it.name, it.mimeType)) === 'brochure_pdf')
+          .map((it) => it.name)}
+        isAdmin={roleKind === 'admin'}
+        onCopyQuickAskBack={() => void handleCopyQuickAskBack()}
+      />
 
       {/* STEP 3 — Attach vs. Create Tabs (Two-Tab Segmented Switcher) */}
       <section

@@ -71,6 +71,7 @@ import {
   createPostgresStaffSenderAuthorizer,
   createPostgresWhatsAppIntakeQueueStore,
   createWhatsAppIntakeRouter,
+  getWhatsAppWebhookTelemetry,
   markQueueRowPublishedAndNotify,
 } from './webhooks/whatsappIntake.js';
 import {
@@ -857,6 +858,29 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       chatbotEngine: waChatbotEngine,
     })
   );
+
+  app.get('/api/whatsapp/status', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const telemetry = getWhatsAppWebhookTelemetry();
+    res.json({
+      ok: true,
+      hasAccessToken: Boolean(
+        (process.env.TLC_WHATSAPP_ACCESS_TOKEN || process.env.WHATSAPP_ACCESS_TOKEN || '').trim()
+      ),
+      hasPhoneNumberId: Boolean(
+        (process.env.TLC_WHATSAPP_PHONE_NUMBER_ID || process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim()
+      ),
+      hasVerifyToken: Boolean(
+        (process.env.TLC_WHATSAPP_VERIFY_TOKEN || process.env.WHATSAPP_VERIFY_TOKEN || '').trim()
+      ),
+      sessionStoreMode: waIntakePool ? 'postgres' : 'memory',
+      lastWebhookReceivedAt: telemetry.lastWebhookReceivedAt,
+      lastWebhookEventTypes: telemetry.lastWebhookEventTypes,
+      lastInboundSenderMasked: telemetry.lastInboundSenderMasked,
+      lastOutboundStatus: telemetry.lastOutboundStatus,
+      lastOutboundErrorCode: telemetry.lastOutboundErrorCode,
+    });
+  });
 
   app.use('/api', express.json({ limit: '10mb' }));
   app.use('/api', attachPrincipal);
