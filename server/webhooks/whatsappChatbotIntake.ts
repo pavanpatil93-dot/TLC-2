@@ -51,13 +51,28 @@ export type ChatbotSlotKey =
 export interface ChatbotIncomingMessage {
   wa_message_id: string;
   sender_phone: string | null;
-  message_type: 'text' | 'image' | 'document' | 'audio' | 'interactive' | 'unsupported';
+  message_type:
+    | 'text'
+    | 'image'
+    | 'document'
+    | 'audio'
+    | 'interactive'
+    | 'location'
+    | 'contacts'
+    | 'unsupported';
   raw_text: string | null;
   media_id: string | null;
   media_mime: string | null;
+  media_filename?: string | null;
   interactive_reply_id?: string | null;
   interactive_reply_title?: string | null;
   push_name?: string | null;
+  location_name?: string | null;
+  location_address?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  contact_card_phone?: string | null;
+  contact_card_name?: string | null;
 }
 
 export interface ChatbotSessionRecord {
@@ -341,6 +356,7 @@ export interface WhatsAppChatbotEngineDeps {
   isAuthorizedStaffSender?: (senderPhone10: string | null) => Promise<boolean>;
   publishProperty?: (input: ChatbotPublishInput) => Promise<ChatbotPublishResult>;
   onAfterPublish?: () => void;
+  resolveMapsUrl?: (url: string) => Promise<ResolvedMapsLocation | null>;
   internalStaffPhones?: readonly string[];
   debounceMs?: number;
   sessionTtlMs?: number;
@@ -381,6 +397,289 @@ const ASSET_ID_TO_LABEL: Record<string, string> = {
   asset_education: 'Education / Institutional',
   asset_land: 'Commercial Land',
 };
+
+export const GOOGLE_MAPS_URL_REGEX =
+  /https?:\/\/(?:maps\.app\.goo\.gl\/[A-Za-z0-9_-]+|goo\.gl\/maps\/[A-Za-z0-9_-]+|(?:www\.)?google\.[a-z.]+\/maps[^\s<>]*)/gi;
+
+export interface ResolvedMapsLocation {
+  resolvedUrl: string;
+  placeName: string | null;
+  locality: string | null;
+  latitude: number | null;
+  longitude: number | null;
+}
+
+const PUNE_PROJECT_ABBREVIATIONS: ReadonlyArray<[RegExp, string]> = [
+  [/\bsbh\b/gi, 'Solitaire Business Hub'],
+  [/\bgia\b/gi, 'Gera Imperium Alpha'],
+  [/\bkwt\b/gi, 'Kohinoor World Towers'],
+  [/\bebc\b/gi, 'Eon Business Centre'],
+  [/\bwtc\b/gi, 'World Trade Center'],
+  [/\bbnr\b/gi, 'Baner'],
+];
+
+const KNOWN_PUNE_LOCALITIES = [
+  'Kharadi',
+  'Viman Nagar',
+  'Baner',
+  'Balewadi',
+  'Hinjewadi',
+  'Wakad',
+  'Magarpatta',
+  'Hadapsar',
+  'Koregaon Park',
+  'Kalyani Nagar',
+  'Yerwada',
+  'Bund Garden',
+  'Shivajinagar',
+  'Aundh',
+  'Senapati Bapat Road',
+  'SB Road',
+  'Pashan',
+  'Pimpri',
+  'Chinchwad',
+  'Kothrud',
+  'Bavdhan',
+  'Mundhwa',
+  'Wagholi',
+  'Camp',
+  'Deccan',
+  'Swargate',
+  'Koregaon',
+] as const;
+
+export function expandPuneProjectAbbreviations(raw: string | null | undefined): string {
+  let out = String(raw || '').trim();
+  if (!out) return '';
+  for (const [pattern, replacement] of PUNE_PROJECT_ABBREVIATIONS) {
+    out = out.replace(pattern, replacement);
+  }
+  return out.replace(/[_\-]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function detectLocalityFromText(text: string): string | null {
+  const lower = text.toLowerCase();
+  for (const loc of KNOWN_PUNE_LOCALITIES) {
+    if (lower.includes(loc.toLowerCase())) return loc;
+  }
+  return null;
+}
+
+export function parseGoogleMapsResolvedUrl(resolvedUrl: string): ResolvedMapsLocation {
+  const cleaned = String(resolvedUrl || '').trim();
+  let placeName: string | null = null;
+  let latitude: number | null = null;
+  let longitude: number | null = null;
+
+  try {
+    const u = new URL(cleaned);
+    const placeMatch = u.pathname.match(/\/maps\/place\/([^/]+)/i);
+    if (placeMatch?.[1]) {
+      placeName = decodeURIComponent(placeMatch[1].replace(/\+/g, ' ')).trim() || null;
+    }
+    if (!placeName) {
+      const q = u.searchParams.get('q') || u.searchParams.get('query') || '';
+      if (q && !/^-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?$/.test(q.trim())) {
+        placeName = decodeURIComponent(q.replace(/\+/g, ' ')).trim() || null;
+      }
+    }
+    const coordMatch =
+      cleaned.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/) ||
+      cleaned.match(/[?&](?:q|ll|query)=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/);
+    if (coordMatch) {
+      const lat = Number(coordMatch[1]);
+      const lng = Number(coordMatch[2]);
+      if (Number.isFinite(lat) && Number.isFinite(lng)) {
+        latitude = lat;
+        longitude = lng;
+      }
+    }
+  } catch {
+    // Non-URL input — fall back cleanly
+  }
+
+  const locality = placeName ? detectLocalityFromText(placeName) : detectLocalityFromText(cleaned);
+  return {
+    resolvedUrl: cleaned,
+    placeName: placeName ? placeName.split(',')[0]?.trim() || placeName : null,
+    locality,
+    latitude,
+    longitude,
+  };
+}
+
+export async function resolveGoogleMapsLink(
+  url: string,
+  fetchFn: typeof fetch = fetch
+): Promise<ResolvedMapsLocation | null> {
+  const raw = String(url || '').trim();
+  if (!raw) return null;
+  // Direct google.com/maps/place/... URLs can be parsed immediately without a network hop
+  if (/google\.[a-z.]+\/maps\/place\//i.test(raw)) {
+    return parseGoogleMapsResolvedUrl(raw);
+  }
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    if (typeof timer.unref === 'function') timer.unref();
+    try {
+      const res = await fetchFn(raw, {
+        method: 'GET',
+        redirect: 'follow',
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; TLCBot/1.0)',
+        },
+      });
+      const finalUrl = res.url || raw;
+      return parseGoogleMapsResolvedUrl(finalUrl);
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return parseGoogleMapsResolvedUrl(raw);
+  }
+}
+
+export function extractGoogleMapsUrls(text: string): string[] {
+  const matches = String(text || '').match(GOOGLE_MAPS_URL_REGEX) ?? [];
+  return Array.from(new Set(matches.map((m) => m.replace(/[),.;]+$/, ''))));
+}
+
+export function parseInlineAreaAndBasis(
+  text: string
+): { areaSqft: number | null; areaBasis: ParsedAreaBasis | null } {
+  const raw = String(text || '').trim();
+  if (!raw) return { areaSqft: null, areaBasis: null };
+
+  // Strip basis words before parsing the numeric area so parseIndianMoney works cleanly
+  let areaBasis: ParsedAreaBasis | null = null;
+  if (/\b(carpet|cpt)\b/i.test(raw)) areaBasis = 'carpet';
+  else if (/\b(built[\s\-]*up|bua)\b/i.test(raw)) areaBasis = 'built_up';
+  else if (/\b(saleable|salable|super[\s\-]*built[\s\-]*up|sba)\b/i.test(raw)) areaBasis = 'saleable';
+
+  const numericMatch = raw.match(/(\d[\d,]*(?:\.\d+)?)/);
+  if (!numericMatch) return { areaSqft: null, areaBasis };
+  const area = Number(numericMatch[1].replace(/,/g, ''));
+  if (!Number.isFinite(area) || area <= 0) return { areaSqft: null, areaBasis };
+  return { areaSqft: Math.round(area), areaBasis };
+}
+
+export function parsePriceOrPsfExpression(
+  text: string,
+  areaSqft: number | null | undefined,
+  transactionType: string | null | undefined
+): {
+  totalAmount: number | null;
+  psf: number | null;
+  areaBasisHint: ParsedAreaBasis | null;
+  isPsfRate: boolean;
+} {
+  const raw = String(text || '').trim();
+  if (!raw) return { totalAmount: null, psf: null, areaBasisHint: null, isPsfRate: false };
+
+  let areaBasisHint: ParsedAreaBasis | null = null;
+  if (/\bcarpet\b/i.test(raw)) areaBasisHint = 'carpet';
+  else if (/\b(built[\s\-]*up|bua)\b/i.test(raw)) areaBasisHint = 'built_up';
+  else if (/\b(saleable|salable)\b/i.test(raw)) areaBasisHint = 'saleable';
+
+  const hasPsfCue =
+    /\b(per|oer|pr)\s*\.?\s*(sq\.?\s*ft\.?|sqft|sft)\b/i.test(raw) ||
+    /\b(psf|\/\s*sq\.?\s*ft\.?|\/\s*sqft|\/\s*sft|sq\.?\s*ft\.?\s*rate)\b/i.test(raw);
+
+  const isLeaseLike = transactionType !== 'sale';
+  const hasMoneyUnit = /\b(cr|crore|crores|lac|lacs|lakh|lakhs|l|k|thousand)\b/i.test(raw);
+
+  if (hasPsfCue) {
+    const numMatch = raw.match(/(\d[\d,]*(?:\.\d+)?)/);
+    const rate = numMatch ? Number(numMatch[1].replace(/,/g, '')) : NaN;
+    if (Number.isFinite(rate) && rate > 0) {
+      const area = Number(areaSqft || 0);
+      const total = area > 0 ? Math.round(rate * area) : null;
+      return {
+        totalAmount: total,
+        psf: rate,
+        areaBasisHint,
+        isPsfRate: true,
+      };
+    }
+  }
+
+  const parsed = parseIndianMoney(raw);
+  if (!parsed || parsed <= 0) {
+    return { totalAmount: null, psf: null, areaBasisHint, isPsfRate: false };
+  }
+
+  // Commercial lease rate heuristic: bare number < 2000 with known area >= 100 sq.ft.
+  const area = Number(areaSqft || 0);
+  if (isLeaseLike && !hasMoneyUnit && parsed < 2000 && area >= 100) {
+    return {
+      totalAmount: Math.round(parsed * area),
+      psf: parsed,
+      areaBasisHint,
+      isPsfRate: true,
+    };
+  }
+
+  const derivedPsf = area > 0 && parsed > 0 ? Number((parsed / area).toFixed(2)) : null;
+  return {
+    totalAmount: parsed,
+    psf: derivedPsf,
+    areaBasisHint,
+    isPsfRate: false,
+  };
+}
+
+export function fuzzySearchProjects(
+  projects: readonly DirectoryProjectGroundCandidate[],
+  rawQuery: string,
+  limit = 5
+): DirectoryProjectGroundCandidate[] {
+  const expanded = expandPuneProjectAbbreviations(rawQuery).toLowerCase();
+  if (!expanded) return [];
+  const rawLower = rawQuery.toLowerCase().trim();
+  const stopWords = new Set(['pune', 'in', 'at', 'near', 'for', 'the', 'and', 'office', 'shop', 'showroom', 'lease', 'sale', 'rent']);
+  const tokens = expanded
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 1 && !stopWords.has(t));
+
+  const scored: Array<{ proj: DirectoryProjectGroundCandidate; score: number }> = [];
+  for (const proj of projects) {
+    const name = (proj.officialName || '').toLowerCase();
+    const alt = (proj.alternateName || '').toLowerCase();
+    const loc = (proj.locality || '').toLowerCase();
+    const combined = `${name} ${alt} ${loc}`;
+
+    let score = 0;
+    if (name === expanded || name === rawLower) score += 100;
+    else if (name.includes(expanded) || (rawLower.length >= 3 && name.includes(rawLower))) score += 50;
+    if (alt && (alt.includes(expanded) || (rawLower.length >= 3 && alt.includes(rawLower)))) score += 35;
+
+    let tokenHits = 0;
+    for (const tok of tokens) {
+      if (name.includes(tok)) {
+        score += tok.length <= 2 ? 8 : 14;
+        tokenHits += 1;
+      } else if (alt.includes(tok)) {
+        score += 10;
+        tokenHits += 1;
+      } else if (loc.includes(tok)) {
+        score += 12;
+        tokenHits += 1;
+      }
+    }
+
+    if (tokens.length > 0 && tokenHits === tokens.length) score += 25;
+    if (score > 0 && combined.trim().length > 0) {
+      scored.push({ proj, score });
+    }
+  }
+
+  return scored
+    .sort((a, b) => b.score - a.score || a.proj.officialName.localeCompare(b.proj.officialName))
+    .slice(0, limit)
+    .map((s) => s.proj);
+}
 
 function isActiveSession(session: ChatbotSessionRecord | null, now: number, ttlMs: number): boolean {
   if (!session) return false;
@@ -481,17 +780,27 @@ function buildPreviewSummary(session: ChatbotSessionRecord): string {
       : unit.area_basis === 'saleable'
         ? 'Saleable'
         : 'Carpet';
+  const psfValue =
+    unit.cost_breakdown?.psf && unit.cost_breakdown.psf > 0
+      ? unit.cost_breakdown.psf
+      : unit.rent_monthly && unit.area_sqft && unit.area_sqft > 0
+        ? Math.round(unit.rent_monthly / unit.area_sqft)
+        : null;
+  const rentLine = unit.rent_monthly
+    ? `• Rent: ${fmtMoney(unit.rent_monthly)}/mo${psfValue ? ` (₹${Math.round(psfValue)}/sq.ft. on ${basisLabel})` : ''}`
+    : null;
+  const willPublishLive = session.is_staff && Boolean(session.matched_project_id);
 
   const lines = [
     '*Review Property Summary*',
     `• Project: ${projectName} (${locality})${session.matched_project_id ? ` [${session.matched_project_id}]` : ' [Review Queue — Unlisted]'}`,
     `• Type: ${unit.asset_type || 'Office'} · ${unit.transaction_type}`,
     `• Area: ${unit.area_sqft?.toLocaleString('en-IN') || 'TBD'} sq.ft. (${basisLabel})`,
-    ...(unit.rent_monthly ? [`• Rent: ${fmtMoney(unit.rent_monthly)}/mo`] : []),
+    ...(rentLine ? [rentLine] : []),
     ...(unit.asking_price ? [`• Price: ${fmtMoney(unit.asking_price)}`] : []),
     ...(unit.deposit ? [`• Deposit: ${fmtMoney(unit.deposit)}`] : []),
     ...(unit.gross_yield_pct ? [`• Gross ROI: ${unit.gross_yield_pct}%`] : []),
-    `• Contact: ${session.contact_phone || 'Missing'} (${session.source_role || 'Role TBD'})`,
+    `• Contact: ${session.contact_phone || 'Missing'}${session.contact_name ? ` — ${session.contact_name}` : ''} (${session.source_role || 'Role TBD'})`,
     `• Photos/Docs: ${session.media_paths.length}`,
   ];
   if (session.duplicate_warnings.length > 0) {
@@ -499,15 +808,16 @@ function buildPreviewSummary(session: ChatbotSessionRecord): string {
   }
   lines.push(
     '',
-    session.is_staff
+    willPublishLive
       ? 'Tap *Confirm & Submit* to publish LIVE immediately.'
-      : 'Tap *Confirm & Submit* to send to TLC Review Queue.'
+      : 'Tap *Confirm & Submit* to send to the TLC Verification Queue.'
   );
   return lines.join('\n');
 }
 
 export function createWhatsAppChatbotEngine(deps: WhatsAppChatbotEngineDeps): WhatsAppChatbotEngine {
   const debounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const inFlightFlushes = new Set<string>();
   const staffPhoneSet = new Set(
     (deps.internalStaffPhones ?? CHATBOT_STAFF_PHONES)
       .map((p) => normalizeIndianPhone10(p))
@@ -573,22 +883,16 @@ export function createWhatsAppChatbotEngine(deps: WhatsAppChatbotEngineDeps): Wh
 
     if (slot === 'project_match') {
       const allProjects = deps.listProjects ? await deps.listProjects().catch(() => []) : [];
-      const query = (session.extracted_payload?.project.name || '').toLowerCase();
-      const matched = query
-        ? allProjects
-            .filter(
-              (p) =>
-                p.officialName.toLowerCase().includes(query) ||
-                (p.alternateName || '').toLowerCase().includes(query) ||
-                (p.locality || '').toLowerCase().includes(query)
-            )
-            .slice(0, 9)
-        : allProjects.slice(0, 9);
+      const query = (session.extracted_payload?.project.name || '').trim();
+      const matched = query ? fuzzySearchProjects(allProjects, query, 5) : [];
       session.candidate_project_ids = matched.map((p) => p.id);
       if (matched.length === 0) {
-        await deps.messaging.sendWhatsAppReply(
+        await sendInteractiveOrFallback(
           to,
-          'Please reply with the *Project / Building Name* and *Locality* (e.g., Gera Imperium Alpha, Kharadi).'
+          buildMetaReplyButtonsMessage(
+            'Which building/project is this? Reply with the project name (e.g., Solitaire Baner) or share its Google Maps link.',
+            [{ id: 'proj_unlisted', title: 'Unlisted Building' }]
+          )
         );
         return;
       }
@@ -598,12 +902,13 @@ export function createWhatsAppChatbotEngine(deps: WhatsAppChatbotEngineDeps): Wh
           title: clampText(p.officialName, 24),
           description: clampText(`${p.id}${p.locality ? ` · ${p.locality}` : ''}`, 72),
         })),
-        { id: 'proj_unlisted', title: 'Unlisted Building', description: 'Send to TLC Review Queue' },
+        { id: 'proj_unlisted', title: 'Unlisted Building', description: 'Send to TLC Verification Queue' },
+        { id: 'proj_search_again', title: 'Search Again', description: 'Type another name or Maps link' },
       ];
       await sendInteractiveOrFallback(
         to,
         buildMetaListMessage(
-          'Select the matching commercial project (or choose Unlisted Building):',
+          `Found ${matched.length} matching project${matched.length === 1 ? '' : 's'}. Select one, or search again:`,
           'Choose Project',
           'Projects',
           rows
@@ -640,7 +945,7 @@ export function createWhatsAppChatbotEngine(deps: WhatsAppChatbotEngineDeps): Wh
     if (slot === 'area_sqft') {
       await deps.messaging.sendWhatsAppReply(
         to,
-        'Please enter the *Area in sq.ft.* (numbers only, e.g., 1250).'
+        'Please enter the *Area in sq.ft.* (e.g., `4020 carpet`, `1250 bua`, or `1250`).'
       );
       return;
     }
@@ -662,7 +967,7 @@ export function createWhatsAppChatbotEngine(deps: WhatsAppChatbotEngineDeps): Wh
       const label = unit.transaction_type === 'sale' ? 'Sale Price' : 'Monthly Rent';
       await deps.messaging.sendWhatsAppReply(
         to,
-        `Please enter the *${label}* (e.g., 55k, 1.2 Lac, 1.51 Cr).`
+        `Please enter the *${label}* (e.g., 55k, 1.2 Lac, 1.51 Cr, or \`230 per sq.ft\`).`
       );
       return;
     }
@@ -671,7 +976,7 @@ export function createWhatsAppChatbotEngine(deps: WhatsAppChatbotEngineDeps): Wh
       await sendInteractiveOrFallback(
         to,
         buildMetaReplyButtonsMessage(
-          'No contact phone was found in the listing. Which number should be saved in the private vault?',
+          'No contact phone was found in the listing. Share a Contact Card, type a number, or choose below (saved in private vault):',
           [
             { id: 'phone_use_mine', title: 'Use My Number' },
             { id: 'phone_enter_other', title: 'Enter Owner/CP No.' },
@@ -685,7 +990,7 @@ export function createWhatsAppChatbotEngine(deps: WhatsAppChatbotEngineDeps): Wh
     if (slot === 'contact_phone') {
       await deps.messaging.sendWhatsAppReply(
         to,
-        'Please enter the *10-digit Owner / CP mobile number* (saved privately in TLC Vault).'
+        'Please enter the *10-digit Owner / CP mobile number* or share their *WhatsApp Contact Card* (saved privately in TLC Vault).'
       );
       return;
     }
@@ -761,144 +1066,291 @@ export function createWhatsAppChatbotEngine(deps: WhatsAppChatbotEngineDeps): Wh
     );
   }
 
+  async function resolveLocationHintFromText(
+    rawText: string
+  ): Promise<{ placeName: string | null; locality: string | null }> {
+    const urls = extractGoogleMapsUrls(rawText);
+    const resolver = deps.resolveMapsUrl ?? ((u: string) => resolveGoogleMapsLink(u));
+    for (const u of urls) {
+      const resolved = await resolver(u).catch(() => null);
+      if (resolved?.placeName || resolved?.locality) {
+        return { placeName: resolved.placeName, locality: resolved.locality };
+      }
+    }
+    return { placeName: null, locality: null };
+  }
+
   async function flushSenderBuffer(senderPhone10: string): Promise<void> {
     clearTimer(senderPhone10);
-    const session = await deps.sessionStore.get(senderPhone10);
-    if (!session || session.state !== 'AWAITING_MATERIAL') return;
-
-    const buffered = [...session.buffer_messages];
-    session.buffer_messages = [];
-
-    const textParts: string[] = [];
-    const newMediaPaths: string[] = [...session.media_paths];
-    let firstImage: { data: string; mimeType: string; fileName?: string } | undefined;
-    let firstPdf: { data: string; mimeType: string; fileName?: string } | undefined;
-
-    for (const item of buffered) {
-      if (item.raw_text && !CHATBOT_DONE_REGEX.test(item.raw_text.trim())) {
-        textParts.push(item.raw_text.trim());
-      }
-      if (
-        item.media_id &&
-        (item.message_type === 'image' || item.message_type === 'document' || item.message_type === 'audio')
-      ) {
-        try {
-          const downloaded = await deps.messaging.downloadMedia(item.media_id);
-          const sha256 = crypto.createHash('sha256').update(downloaded.buffer).digest('hex');
-          const storagePath = await deps.messaging.uploadToStorage({
-            sha256,
-            mimeType: downloaded.mimeType,
-            buffer: downloaded.buffer,
-            waMessageId: item.wa_message_id,
-          });
-          if (storagePath && !newMediaPaths.includes(storagePath)) {
-            newMediaPaths.push(storagePath);
-          }
-          if (item.message_type === 'image' && !firstImage) {
-            firstImage = {
-              data: downloaded.buffer.toString('base64'),
-              mimeType: downloaded.mimeType,
-            };
-          } else if (item.message_type === 'document' && !firstPdf) {
-            firstPdf = {
-              data: downloaded.buffer.toString('base64'),
-              mimeType: downloaded.mimeType,
-            };
-          }
-        } catch (err) {
-          logger.warn('[wa-chatbot] media download/upload failed:', err);
-        }
-      }
-    }
-
-    session.media_paths = newMediaPaths;
-    const combinedText = textParts.join('\n').trim();
-
-    if (!combinedText && !firstImage && !firstPdf) {
-      await deps.messaging.sendWhatsAppReply(
-        senderPhone10,
-        'I did not receive any property text, photo, or PDF yet. Please send the listing details or tap Cancel.'
-      );
-      await deps.sessionStore.upsert(session);
+    if (inFlightFlushes.has(senderPhone10)) {
       return;
     }
+    inFlightFlushes.add(senderPhone10);
+    try {
+      const session = await deps.sessionStore.get(senderPhone10);
+      if (!session || session.state !== 'AWAITING_MATERIAL') return;
 
-    let parsedPayload: AiPropertyParsePayload;
-    if (deps.extract && (firstImage || firstPdf || combinedText)) {
-      try {
-        const res = await deps.extract({
-          text: combinedText || undefined,
-          images: firstImage ? [firstImage] : undefined,
-          pdf: firstPdf,
-        });
-        parsedPayload = res.parsed;
-      } catch {
+      const buffered = [...session.buffer_messages];
+      session.buffer_messages = [];
+      // Persist cleared buffer before async downloads so concurrent Done taps cannot re-read items
+      await deps.sessionStore.upsert(session);
+
+      const textParts: string[] = [];
+      const docFileNames: string[] = [];
+      const newMediaPaths: string[] = [...session.media_paths];
+      const downloadedImages: Array<{ data: string; mimeType: string; fileName?: string }> = [];
+      let firstPdf: { data: string; mimeType: string; fileName?: string } | undefined;
+      let locationPlaceHint: string | null = null;
+      let locationLocalityHint: string | null = null;
+      let cardPhoneHint: string | null = null;
+      let cardNameHint: string | null = null;
+
+      for (const item of buffered) {
+        if (item.message_type === 'contacts') {
+          const p10 = normalizeIndianPhone10(item.contact_card_phone);
+          if (p10 && !cardPhoneHint) {
+            cardPhoneHint = p10;
+            cardNameHint = item.contact_card_name || null;
+          }
+          continue;
+        }
+        if (item.message_type === 'location') {
+          if (item.location_name && !locationPlaceHint) {
+            locationPlaceHint = item.location_name;
+          }
+          if (item.location_address && !locationLocalityHint) {
+            locationLocalityHint = detectLocalityFromText(item.location_address) || item.location_address;
+          }
+          if (item.raw_text) {
+            textParts.push(item.raw_text.trim());
+          }
+          continue;
+        }
+        if (item.media_filename) {
+          docFileNames.push(item.media_filename);
+        }
+        if (item.raw_text && !CHATBOT_DONE_REGEX.test(item.raw_text.trim())) {
+          textParts.push(item.raw_text.trim());
+        }
+        if (
+          item.media_id &&
+          (item.message_type === 'image' || item.message_type === 'document' || item.message_type === 'audio')
+        ) {
+          try {
+            const downloaded = await deps.messaging.downloadMedia(item.media_id);
+            const sha256 = crypto.createHash('sha256').update(downloaded.buffer).digest('hex');
+            const storagePath = await deps.messaging.uploadToStorage({
+              sha256,
+              mimeType: downloaded.mimeType,
+              buffer: downloaded.buffer,
+              waMessageId: item.wa_message_id,
+            });
+            if (storagePath && !newMediaPaths.includes(storagePath)) {
+              newMediaPaths.push(storagePath);
+            }
+            if (item.message_type === 'image' && downloadedImages.length < 4) {
+              downloadedImages.push({
+                data: downloaded.buffer.toString('base64'),
+                mimeType: downloaded.mimeType,
+                ...(item.media_filename ? { fileName: item.media_filename } : {}),
+              });
+            } else if (item.message_type === 'document' && !firstPdf) {
+              firstPdf = {
+                data: downloaded.buffer.toString('base64'),
+                mimeType: downloaded.mimeType,
+                ...(item.media_filename ? { fileName: item.media_filename } : {}),
+              };
+            }
+          } catch (err) {
+            logger.warn('[wa-chatbot] media download/upload failed:', err);
+          }
+        }
+      }
+
+      session.media_paths = newMediaPaths;
+      if (cardPhoneHint) {
+        session.contact_phone = cardPhoneHint;
+        if (cardNameHint) session.contact_name = cardNameHint;
+      }
+
+      // Resolve any Google Maps links in buffered text
+      const rawJoinedText = textParts.join('\n').trim();
+      if (extractGoogleMapsUrls(rawJoinedText).length > 0) {
+        const mapsHint = await resolveLocationHintFromText(rawJoinedText);
+        if (mapsHint.placeName && !locationPlaceHint) locationPlaceHint = mapsHint.placeName;
+        if (mapsHint.locality && !locationLocalityHint) locationLocalityHint = mapsHint.locality;
+      }
+
+      const enrichedParts = [...textParts];
+      if (docFileNames.length > 0) {
+        enrichedParts.push(docFileNames.map((f) => expandPuneProjectAbbreviations(f.replace(/\.pdf$/i, ''))).join('\n'));
+      }
+      if (locationPlaceHint) {
+        enrichedParts.push(
+          [locationPlaceHint, locationLocalityHint].filter(Boolean).join(', ')
+        );
+      }
+      const combinedText = enrichedParts.join('\n').trim();
+
+      if (!combinedText && downloadedImages.length === 0 && !firstPdf && !cardPhoneHint) {
+        await deps.messaging.sendWhatsAppReply(
+          senderPhone10,
+          'I did not receive any property text, photo, or PDF yet. Please send the listing details or tap Cancel.'
+        );
+        await deps.sessionStore.upsert(session);
+        return;
+      }
+
+      let parsedPayload: AiPropertyParsePayload;
+      if (deps.extract && (downloadedImages.length > 0 || firstPdf || combinedText)) {
+        try {
+          const res = await deps.extract({
+            text: combinedText || undefined,
+            images: downloadedImages.length > 0 ? downloadedImages : undefined,
+            pdf: firstPdf,
+          });
+          parsedPayload = res.parsed;
+        } catch {
+          parsedPayload = deterministicParsePropertyUpload({ text: combinedText });
+        }
+      } else {
         parsedPayload = deterministicParsePropertyUpload({ text: combinedText });
       }
-    } else {
-      parsedPayload = deterministicParsePropertyUpload({ text: combinedText });
-    }
 
-    // Ensure at least one unit exists for slot-filling
-    if (!parsedPayload.units || parsedPayload.units.length === 0) {
-      parsedPayload.units = [emptyUnit()];
-    }
+      // Ensure at least one unit exists for slot-filling
+      if (!parsedPayload.units || parsedPayload.units.length === 0) {
+        parsedPayload.units = [emptyUnit()];
+      }
 
-    // Ground building against live tlc_projects directory
-    const directory = deps.listProjects ? await deps.listProjects().catch(() => []) : [];
-    const grounded = groundParsedProjectAgainstDirectory(
-      {
-        projectName: parsedPayload.project.name,
-        microMarket: parsedPayload.project.micro_market,
-        maharera: parsedPayload.project.maharera,
-      },
-      directory
-    );
-    if (grounded.matchedProject) {
-      session.matched_project_id = grounded.projectId;
-      parsedPayload.project.name = grounded.officialName;
-      parsedPayload.project.micro_market = grounded.microMarket || parsedPayload.project.micro_market;
-      parsedPayload.project.maharera = grounded.mahareraNo || parsedPayload.project.maharera;
-    }
+      // Clear generic non-building phrases so Type-to-Search triggers properly
+      if (
+        parsedPayload.project.name &&
+        /^(office|shop|showroom|retail|warehouse|industrial|commercial|space|property|unit)(\s+(space|for|on|in|at|lease|rent|sale|buy|pre[\s\-]*leased))*$/i.test(
+          parsedPayload.project.name.trim()
+        )
+      ) {
+        parsedPayload.project.name = null;
+      }
 
-    // Apply deterministic PSF/Deposit/ROI math to every parsed unit
-    parsedPayload.units = parsedPayload.units.map((u) => {
-      const fin = computeDeterministicUnitFinancials({
-        transactionType: u.transaction_type,
-        areaSqft: u.area_sqft,
-        psf: u.cost_breakdown?.psf ?? null,
-        rentMonthly: u.rent_monthly,
-        askingPrice: u.asking_price,
-        deposit: u.deposit,
-        depositMonths: u.deposit_months ?? null,
+      // Lightweight fallback enrichment from combinedText/filename when extractor missed basics
+      if (combinedText) {
+        const u0 = parsedPayload.units[0];
+        if (!u0.asset_type) {
+          if (/\bshowroom\b/i.test(combinedText)) u0.asset_type = 'Showroom';
+          else if (/\b(retail|shop)\b/i.test(combinedText)) u0.asset_type = 'Retail';
+          else if (/\b(coworking|flex)\b/i.test(combinedText)) u0.asset_type = 'Coworking / Flex';
+          else if (/\bwarehouse\b/i.test(combinedText)) u0.asset_type = 'Warehouse / Logistics';
+          else if (/\bindustrial\b/i.test(combinedText)) u0.asset_type = 'Industrial';
+          else if (/\boffice\b/i.test(combinedText)) u0.asset_type = 'Office';
+        }
+        if (!u0.transaction_type || u0.transaction_type === 'unknown') {
+          if (/\bpre[\s\-]*leased\b/i.test(combinedText)) u0.transaction_type = 'pre_leased';
+          else if (/\b(for\s+lease|for\s+rent|lease|rent|leave\s*&\s*license)\b/i.test(combinedText)) {
+            u0.transaction_type = 'lease';
+          } else if (/\b(for\s+sale|outright|sale)\b/i.test(combinedText)) {
+            u0.transaction_type = 'sale';
+          }
+        }
+        if (!u0.area_sqft) {
+          const areaLineMatch = combinedText.match(
+            /\b(\d[\d,]*(?:\.\d+)?)\s*(?:sq\.?\s*ft\.?|sqft|sft)?\s*(carpet|cpt|bua|built[\s\-]*up|saleable|salable)\b/i
+          );
+          if (areaLineMatch) {
+            const inline = parseInlineAreaAndBasis(areaLineMatch[0]);
+            if (inline.areaSqft && inline.areaSqft > 0) {
+              u0.area_sqft = inline.areaSqft;
+              if (inline.areaBasis) {
+                u0.area_basis = inline.areaBasis;
+                if (inline.areaBasis === 'carpet') u0.carpet_sqft = inline.areaSqft;
+                if (inline.areaBasis === 'built_up') u0.built_up_sqft = inline.areaSqft;
+                if (inline.areaBasis === 'saleable') u0.saleable_sqft = inline.areaSqft;
+              }
+            }
+          }
+        }
+      }
+
+      // Apply Maps/location hints and abbreviation expansion before directory grounding
+      if (locationPlaceHint && !parsedPayload.project.name) {
+        parsedPayload.project.name = expandPuneProjectAbbreviations(locationPlaceHint);
+      } else if (parsedPayload.project.name) {
+        parsedPayload.project.name = expandPuneProjectAbbreviations(parsedPayload.project.name);
+      }
+      if (locationLocalityHint && !parsedPayload.project.micro_market) {
+        parsedPayload.project.micro_market = locationLocalityHint;
+      }
+
+      // Ground building against live tlc_projects directory (with abbreviation-expanded fallback)
+      const directory = deps.listProjects ? await deps.listProjects().catch(() => []) : [];
+      const grounded = groundParsedProjectAgainstDirectory(
+        {
+          projectName: parsedPayload.project.name,
+          microMarket: parsedPayload.project.micro_market,
+          maharera: parsedPayload.project.maharera,
+        },
+        directory
+      );
+      if (grounded.matchedProject) {
+        session.matched_project_id = grounded.projectId;
+        parsedPayload.project.name = grounded.officialName;
+        parsedPayload.project.micro_market = grounded.microMarket || parsedPayload.project.micro_market;
+        parsedPayload.project.maharera = grounded.mahareraNo || parsedPayload.project.maharera;
+      } else {
+        const searchSeed = [parsedPayload.project.name, locationPlaceHint, ...docFileNames]
+          .filter(Boolean)
+          .join(' ');
+        const fuzzy = searchSeed ? fuzzySearchProjects(directory, searchSeed, 2) : [];
+        if (fuzzy.length === 1) {
+          session.matched_project_id = fuzzy[0].id;
+          parsedPayload.project.name = fuzzy[0].officialName;
+          parsedPayload.project.micro_market = fuzzy[0].locality || parsedPayload.project.micro_market;
+          parsedPayload.project.maharera = fuzzy[0].reraNumber || parsedPayload.project.maharera;
+        }
+      }
+
+      // Apply deterministic PSF/Deposit/ROI math to every parsed unit
+      parsedPayload.units = parsedPayload.units.map((u) => {
+        const fin = computeDeterministicUnitFinancials({
+          transactionType: u.transaction_type,
+          areaSqft: u.area_sqft,
+          psf: u.cost_breakdown?.psf ?? null,
+          rentMonthly: u.rent_monthly,
+          askingPrice: u.asking_price,
+          deposit: u.deposit,
+          depositMonths: u.deposit_months ?? null,
+        });
+        return {
+          ...u,
+          rent_monthly: fin.rentMonthly,
+          asking_price: fin.askingPrice,
+          deposit: fin.deposit,
+          gross_yield_pct: fin.grossYieldPct,
+        };
       });
-      return {
-        ...u,
-        rent_monthly: fin.rentMonthly,
-        asking_price: fin.askingPrice,
-        deposit: fin.deposit,
-        gross_yield_pct: fin.grossYieldPct,
-      };
-    });
 
-    session.extracted_payload = parsedPayload;
-    session.selected_unit_index = parsedPayload.units.length > 1 ? -1 : 0;
+      session.extracted_payload = parsedPayload;
+      session.selected_unit_index = parsedPayload.units.length > 1 ? -1 : 0;
 
-    // Smart contact phone default
-    const explicitPhone = parsedPayload.contacts_vault
-      .map((c) => normalizeIndianPhone10(c.phone))
-      .find((p): p is string => Boolean(p));
-    if (explicitPhone) {
-      session.contact_phone = explicitPhone;
-      session.contact_name = parsedPayload.contacts_vault[0]?.name || session.push_name || null;
-    } else if (!session.is_staff) {
-      session.contact_phone = senderPhone10;
-      session.contact_name = session.push_name || null;
-    } else {
-      session.contact_phone = null;
+      // Smart contact phone default (preserve contact card if already received)
+      if (!session.contact_phone) {
+        const explicitPhone = parsedPayload.contacts_vault
+          .map((c) => normalizeIndianPhone10(c.phone))
+          .find((p): p is string => Boolean(p));
+        if (explicitPhone) {
+          session.contact_phone = explicitPhone;
+          session.contact_name = parsedPayload.contacts_vault[0]?.name || session.push_name || null;
+        } else if (!session.is_staff) {
+          session.contact_phone = senderPhone10;
+          session.contact_name = session.push_name || null;
+        } else {
+          session.contact_phone = null;
+        }
+      }
+
+      await advanceSession(session);
+    } finally {
+      inFlightFlushes.delete(senderPhone10);
     }
-
-    await advanceSession(session);
   }
 
   async function tryHandleMessage(
@@ -916,7 +1368,8 @@ export function createWhatsAppChatbotEngine(deps: WhatsAppChatbotEngineDeps): Wh
     const text = String(msg.raw_text || msg.interactive_reply_title || '').trim();
 
     // Coexistence Safety Gate: ignore normal human chat when no active session and no trigger.
-    const isTrigger = CHATBOT_TRIGGER_REGEX.test(text);
+    const isTrigger =
+      replyId === 'action_post_another' || CHATBOT_TRIGGER_REGEX.test(text);
     if (!active && !isTrigger) {
       return { handled: false, reason: 'coexistence_ignored' };
     }
@@ -997,7 +1450,7 @@ export function createWhatsAppChatbotEngine(deps: WhatsAppChatbotEngineDeps): Wh
       await deps.sessionStore.upsert(fresh);
       await deps.messaging.sendWhatsAppReply(
         senderPhone10,
-        'Welcome to TLC Property Intake! Send your raw listing text, forwarded note, PDF brochure, calculation screenshot, photos, or voice note.'
+        'Welcome to TLC Property Intake! Send your raw listing text, forwarded note, PDF brochure, Google Maps link, location pin, Contact Card, photos, or voice note.'
       );
       await sendInteractiveOrFallback(
         senderPhone10,
@@ -1019,14 +1472,18 @@ export function createWhatsAppChatbotEngine(deps: WhatsAppChatbotEngineDeps): Wh
     // State: AWAITING_MATERIAL (4s burst/album debounce)
     if (session.state === 'AWAITING_MATERIAL') {
       const flushNow = replyId === 'action_done_uploading' || CHATBOT_DONE_REGEX.test(text);
-      if (!flushNow) {
-        session.buffer_messages = [...session.buffer_messages, msg];
-      }
-      await deps.sessionStore.upsert(session);
       if (flushNow) {
+        clearTimer(senderPhone10);
+        if (inFlightFlushes.has(senderPhone10)) {
+          await deps.sessionStore.upsert(session);
+          return { handled: true, reason: 'flush_already_in_progress', flushed: false };
+        }
+        await deps.sessionStore.upsert(session);
         await flushSenderBuffer(senderPhone10);
         return { handled: true, reason: 'flushed_manual', flushed: true };
       }
+      session.buffer_messages = [...session.buffer_messages, msg];
+      await deps.sessionStore.upsert(session);
       clearTimer(senderPhone10);
       const timer = setTimeout(() => {
         void flushSenderBuffer(senderPhone10).catch((err) => {
@@ -1071,11 +1528,16 @@ export function createWhatsAppChatbotEngine(deps: WhatsAppChatbotEngineDeps): Wh
           };
         }
 
+        const exploreUrl =
+          microMarket && microMarket.toLowerCase() !== 'pune'
+            ? `https://www.theleasingcompany.in/properties?locality=${encodeURIComponent(microMarket)}`
+            : 'https://www.theleasingcompany.in/properties';
+
         if (publishLive) {
           deps.onAfterPublish?.();
           await deps.messaging.sendWhatsAppReply(
             senderPhone10,
-            `✅ Published LIVE on TLC!\nRef: ${result.propertyCode}${result.liveUrl ? `\nLink: ${result.liveUrl}` : ''}`
+            `✅ Published LIVE on TLC!\nRef: ${result.propertyCode}${result.liveUrl ? `\nLink: ${result.liveUrl}` : ''}\n\nExplore more verified commercial spaces at ${exploreUrl}`
           );
           const sanitizedPitch = buildVaultStrippedShareText({
             projectName,
@@ -1087,9 +1549,17 @@ export function createWhatsAppChatbotEngine(deps: WhatsAppChatbotEngineDeps): Wh
         } else {
           await deps.messaging.sendWhatsAppReply(
             senderPhone10,
-            `✅ Submitted to TLC Review Queue!\nReference ID: ${result.propertyCode}\nOur team will verify and publish shortly.`
+            `✅ Submitted to TLC Review Queue!\nReference ID: ${result.propertyCode}\nOur team will verify and publish shortly.\n\nMeanwhile, explore verified commercial properties on https://www.theleasingcompany.in\n${exploreUrl}`
           );
         }
+
+        await sendInteractiveOrFallback(
+          senderPhone10,
+          buildMetaReplyButtonsMessage(
+            'Thank you for listing with The Leasing Company! Ready to share another commercial space?',
+            [{ id: 'action_post_another', title: 'Post Another Property' }]
+          )
+        );
 
         session.state = 'COMPLETED';
         session.current_slot = null;
@@ -1133,6 +1603,15 @@ export function createWhatsAppChatbotEngine(deps: WhatsAppChatbotEngineDeps): Wh
       const idxMatch = replyId.match(/^unit_(\d+)$/);
       session.selected_unit_index = idxMatch ? Number(idxMatch[1]) : 0;
     } else if (slot === 'project_match') {
+      if (replyId === 'proj_search_again') {
+        if (session.extracted_payload) {
+          session.extracted_payload.project.name = null;
+        }
+        session.candidate_project_ids = [];
+        await deps.sessionStore.upsert(session);
+        await promptForSlot(session, 'project_match');
+        return { handled: true, reason: 'project_search_again' };
+      }
       if (replyId === 'proj_unlisted') {
         session.matched_project_id = null;
         if (!session.extracted_payload?.project.name) {
@@ -1152,26 +1631,77 @@ export function createWhatsAppChatbotEngine(deps: WhatsAppChatbotEngineDeps): Wh
         session.matched_project_id = pid;
         if (deps.listProjects) {
           const proj = (await deps.listProjects().catch(() => [])).find((p) => p.id === pid);
-          if (proj && session.extracted_payload) {
+          if (proj) {
+            session.extracted_payload = session.extracted_payload ?? {
+              kind: 'supply',
+              brand: 'TLC',
+              project: { name: proj.officialName, developer: null, micro_market: proj.locality || 'Pune', maharera: proj.reraNumber || null, phase_or_tower: null },
+              units: [unit],
+              contacts_vault: [],
+              missing_fields: [],
+              warnings: [],
+            };
             session.extracted_payload.project.name = proj.officialName;
             session.extracted_payload.project.micro_market = proj.locality || session.extracted_payload.project.micro_market;
             session.extracted_payload.project.maharera = proj.reraNumber || session.extracted_payload.project.maharera;
           }
         }
-      } else if (text) {
+      } else if (msg.message_type === 'location' || text) {
+        let searchQuery = text;
+        let localityHint: string | null = null;
+        if (msg.message_type === 'location') {
+          searchQuery = msg.location_name || msg.location_address || text;
+          localityHint = msg.location_address
+            ? detectLocalityFromText(msg.location_address) || msg.location_address
+            : null;
+        } else if (extractGoogleMapsUrls(text).length > 0) {
+          const mapsHint = await resolveLocationHintFromText(text);
+          if (mapsHint.placeName) searchQuery = mapsHint.placeName;
+          if (mapsHint.locality) localityHint = mapsHint.locality;
+        }
+        const expandedQuery = expandPuneProjectAbbreviations(searchQuery);
+        const allProjects = deps.listProjects ? await deps.listProjects().catch(() => []) : [];
+        const matches = fuzzySearchProjects(allProjects, expandedQuery, 5);
+
         if (!session.extracted_payload) {
           session.extracted_payload = {
             kind: 'supply',
             brand: 'TLC',
-            project: { name: text, developer: null, micro_market: 'Pune', maharera: null, phase_or_tower: null },
+            project: { name: expandedQuery || searchQuery, developer: null, micro_market: localityHint || 'Pune', maharera: null, phase_or_tower: null },
             units: [unit],
             contacts_vault: [],
             missing_fields: [],
             warnings: [],
           };
         } else {
-          session.extracted_payload.project.name = text;
+          session.extracted_payload.project.name = expandedQuery || searchQuery;
+          if (localityHint) session.extracted_payload.project.micro_market = localityHint;
         }
+
+        if (matches.length > 0) {
+          session.candidate_project_ids = matches.map((p) => p.id);
+          await deps.sessionStore.upsert(session);
+          const rows: MetaListRow[] = [
+            ...matches.map((p) => ({
+              id: `proj_${p.id}`,
+              title: clampText(p.officialName, 24),
+              description: clampText(`${p.id}${p.locality ? ` · ${p.locality}` : ''}`, 72),
+            })),
+            { id: 'proj_unlisted', title: 'Unlisted Building', description: 'Send to TLC Verification Queue' },
+            { id: 'proj_search_again', title: 'Search Again', description: 'Type another name or Maps link' },
+          ];
+          await sendInteractiveOrFallback(
+            senderPhone10,
+            buildMetaListMessage(
+              `Top matches for "${clampText(searchQuery, 40)}":`,
+              'Choose Project',
+              'Projects',
+              rows
+            )
+          );
+          return { handled: true, reason: 'project_search_results' };
+        }
+        // No match in directory — keep typed name and continue to next slot (will route to Verification Queue)
       }
     } else if (slot === 'asset_type') {
       unit.asset_type = ASSET_ID_TO_LABEL[replyId] || text || 'Office';
@@ -1182,18 +1712,27 @@ export function createWhatsAppChatbotEngine(deps: WhatsAppChatbotEngineDeps): Wh
       else if (replyId === 'tx_pre_leased' || /pre/i.test(text)) unit.transaction_type = 'pre_leased';
       setActiveUnit(session, unit);
     } else if (slot === 'area_sqft') {
-      const parsedArea = parseIndianMoney(text);
-      if (!parsedArea || parsedArea <= 0) {
-        await deps.messaging.sendWhatsAppReply(senderPhone10, 'Please enter a valid positive area in sq.ft. (e.g., 1250).');
+      const inline = parseInlineAreaAndBasis(text);
+      if (!inline.areaSqft || inline.areaSqft <= 0) {
+        await deps.messaging.sendWhatsAppReply(
+          senderPhone10,
+          'Please enter a valid positive area in sq.ft. (e.g., `4020 carpet`, `1250 bua`, or `1250`).'
+        );
         return { handled: true, reason: 'invalid_area' };
       }
-      unit.area_sqft = parsedArea;
+      unit.area_sqft = inline.areaSqft;
+      if (inline.areaBasis) {
+        unit.area_basis = inline.areaBasis;
+        if (inline.areaBasis === 'carpet') unit.carpet_sqft = inline.areaSqft;
+        if (inline.areaBasis === 'built_up') unit.built_up_sqft = inline.areaSqft;
+        if (inline.areaBasis === 'saleable') unit.saleable_sqft = inline.areaSqft;
+      }
       setActiveUnit(session, unit);
     } else if (slot === 'area_basis') {
       let basis: ParsedAreaBasis = 'unknown';
       if (replyId === 'area_carpet' || /carpet/i.test(text)) basis = 'carpet';
-      else if (replyId === 'area_builtup' || /built/i.test(text)) basis = 'built_up';
-      else if (replyId === 'area_saleable' || /saleable/i.test(text)) basis = 'saleable';
+      else if (replyId === 'area_builtup' || /built|bua/i.test(text)) basis = 'built_up';
+      else if (replyId === 'area_saleable' || /saleable|salable/i.test(text)) basis = 'saleable';
       if (basis === 'unknown') {
         await promptForSlot(session, 'area_basis');
         return { handled: true, reason: 'area_basis_reprompt' };
@@ -1204,16 +1743,44 @@ export function createWhatsAppChatbotEngine(deps: WhatsAppChatbotEngineDeps): Wh
       if (basis === 'saleable') unit.saleable_sqft = unit.area_sqft;
       setActiveUnit(session, unit);
     } else if (slot === 'price_or_rent') {
-      const amount = parseIndianMoney(text);
-      if (!amount || amount <= 0) {
-        await deps.messaging.sendWhatsAppReply(senderPhone10, 'Please enter a valid price or rent (e.g., 55k, 1.2 Lac, 1.51 Cr).');
+      const parsedPrice = parsePriceOrPsfExpression(text, unit.area_sqft, unit.transaction_type);
+      if (!parsedPrice.totalAmount || parsedPrice.totalAmount <= 0) {
+        await deps.messaging.sendWhatsAppReply(
+          senderPhone10,
+          'Please enter a valid price or rent (e.g., 55k, 1.2 Lac, 1.51 Cr, or `230 per sq.ft`).'
+        );
         return { handled: true, reason: 'invalid_price' };
       }
-      if (unit.transaction_type === 'sale') unit.asking_price = amount;
-      else unit.rent_monthly = amount;
+      if (parsedPrice.areaBasisHint && (!unit.area_basis || unit.area_basis === 'unknown')) {
+        unit.area_basis = parsedPrice.areaBasisHint;
+        if (parsedPrice.areaBasisHint === 'carpet') unit.carpet_sqft = unit.area_sqft;
+        if (parsedPrice.areaBasisHint === 'built_up') unit.built_up_sqft = unit.area_sqft;
+        if (parsedPrice.areaBasisHint === 'saleable') unit.saleable_sqft = unit.area_sqft;
+      }
+      if (unit.transaction_type === 'sale') unit.asking_price = parsedPrice.totalAmount;
+      else unit.rent_monthly = parsedPrice.totalAmount;
+      if (parsedPrice.psf) {
+        unit.cost_breakdown = {
+          ...(unit.cost_breakdown ?? {
+            psf: null,
+            agreement_value: null,
+            stamp_duty: null,
+            gst: null,
+            gst_rate_pct: null,
+            gst_segment_cue: 'commercial',
+            registration: null,
+            parking_cost: null,
+            parking_note: null,
+            other_charges: null,
+            total_all_inclusive: null,
+          }),
+          psf: parsedPrice.psf,
+        };
+      }
       const fin = computeDeterministicUnitFinancials({
         transactionType: unit.transaction_type,
         areaSqft: unit.area_sqft,
+        psf: parsedPrice.psf,
         rentMonthly: unit.rent_monthly,
         askingPrice: unit.asking_price,
         deposit: unit.deposit,
@@ -1223,7 +1790,18 @@ export function createWhatsAppChatbotEngine(deps: WhatsAppChatbotEngineDeps): Wh
       unit.gross_yield_pct = fin.grossYieldPct;
       setActiveUnit(session, unit);
     } else if (slot === 'contact_phone_choice') {
-      if (replyId === 'phone_use_mine' || /use my/i.test(text)) {
+      if (msg.message_type === 'contacts') {
+        const cardPhone = normalizeIndianPhone10(msg.contact_card_phone);
+        if (cardPhone) {
+          session.contact_phone = cardPhone;
+          if (msg.contact_card_name) session.contact_name = msg.contact_card_name;
+        } else {
+          session.current_slot = 'contact_phone';
+          await deps.sessionStore.upsert(session);
+          await promptForSlot(session, 'contact_phone');
+          return { handled: true, reason: 'prompt_manual_phone' };
+        }
+      } else if (replyId === 'phone_use_mine' || /use my/i.test(text)) {
         session.contact_phone = senderPhone10;
         session.contact_name = session.push_name || 'TLC Team';
       } else {
@@ -1233,12 +1811,25 @@ export function createWhatsAppChatbotEngine(deps: WhatsAppChatbotEngineDeps): Wh
         return { handled: true, reason: 'prompt_manual_phone' };
       }
     } else if (slot === 'contact_phone') {
-      const phone10 = normalizeIndianPhone10(text);
-      if (!phone10) {
-        await deps.messaging.sendWhatsAppReply(senderPhone10, 'Please enter a valid 10-digit Indian mobile number.');
-        return { handled: true, reason: 'invalid_phone' };
+      if (msg.message_type === 'contacts') {
+        const cardPhone = normalizeIndianPhone10(msg.contact_card_phone);
+        if (!cardPhone) {
+          await deps.messaging.sendWhatsAppReply(
+            senderPhone10,
+            'That Contact Card did not contain a valid 10-digit Indian mobile number. Please type the number manually.'
+          );
+          return { handled: true, reason: 'invalid_phone' };
+        }
+        session.contact_phone = cardPhone;
+        if (msg.contact_card_name) session.contact_name = msg.contact_card_name;
+      } else {
+        const phone10 = normalizeIndianPhone10(text);
+        if (!phone10) {
+          await deps.messaging.sendWhatsAppReply(senderPhone10, 'Please enter a valid 10-digit Indian mobile number.');
+          return { handled: true, reason: 'invalid_phone' };
+        }
+        session.contact_phone = phone10;
       }
-      session.contact_phone = phone10;
     } else if (slot === 'source_role') {
       if (replyId === 'role_owner' || /owner/i.test(text)) session.source_role = 'Direct Owner';
       else if (replyId === 'role_broker' || /broker|cp/i.test(text)) session.source_role = 'Broker Partner';

@@ -79,6 +79,7 @@ import {
   createPostgresChatbotSessionStore,
   createWhatsAppChatbotEngine,
 } from './webhooks/whatsappChatbotIntake.js';
+import { extractShareIntakePackage } from './ai/shareIntakeExtractor.js';
 import { classifyBrokerConnectSegments, inferPuneZoneFromLocality } from '../src/utils/developerRepInvite.js';
 import {
   buildCanonicalProjectSlug,
@@ -765,6 +766,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   const waChatbotEngine = createWhatsAppChatbotEngine({
     sessionStore: waChatbotSessionStore,
     messaging: waMediaAdapter,
+    extract: extractShareIntakePackage,
     isAuthorizedStaffSender: waStaffAuthorizer,
     listProjects: async () => (db.isConfigured() ? db.listProjects().catch(() => []) : []),
     listProperties: async () => (db.isConfigured() ? db.listProperties().catch(() => []) : []),

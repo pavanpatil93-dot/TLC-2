@@ -9,7 +9,13 @@ import {
   buildMetaReplyButtonsMessage,
   createInMemoryChatbotSessionStore,
   createWhatsAppChatbotEngine,
+  expandPuneProjectAbbreviations,
+  fuzzySearchProjects,
+  parseGoogleMapsResolvedUrl,
+  parseInlineAreaAndBasis,
+  parsePriceOrPsfExpression,
 } from '../server/webhooks/whatsappChatbotIntake.js';
+import { extractIncomingWhatsAppMessages } from '../server/webhooks/whatsappIntake.js';
 
 function createRecorder() {
   const texts: Array<{ to: string; body: string }> = [];
@@ -472,4 +478,412 @@ test('GET /api/whatsapp/status returns safe non-secret booleans and telemetry wi
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('Debounce + Done Uploading single-execution lock prevents duplicate prompts and retains all media', async () => {
+  const rec = createRecorder();
+  let extractCalls = 0;
+  const slowAdapter = {
+    ...rec.adapter,
+    async downloadMedia(mediaId: string) {
+      await new Promise((r) => setTimeout(r, 25));
+      return { buffer: Buffer.from(`media-${mediaId}`), mimeType: 'image/jpeg' };
+    },
+  };
+  const engine = createWhatsAppChatbotEngine({
+    sessionStore: createInMemoryChatbotSessionStore(),
+    messaging: slowAdapter,
+    debounceMs: 30,
+    extract: async (input) => {
+      extractCalls += 1;
+      return {
+        extracted: {} as any,
+        parsed: {
+          kind: 'supply',
+          brand: 'TLC',
+          project: { name: 'Gera Imperium Alpha', developer: null, micro_market: 'Kharadi', maharera: null, phase_or_tower: null },
+          units: [
+            {
+              unit_number: null,
+              floor: null,
+              label: null,
+              asset_type: 'Office',
+              transaction_type: 'lease',
+              area_sqft: null,
+              area_basis: 'unknown',
+              carpet_sqft: null,
+              usable_sqft: null,
+              built_up_sqft: null,
+              saleable_sqft: null,
+              rent_monthly: null,
+              asking_price: null,
+              deposit: null,
+              deposit_months: null,
+              lease_tenure: null,
+              lock_in: null,
+              escalation: null,
+              fitout_status: null,
+              parking: null,
+              preleased_tenant_category: null,
+              gross_yield_pct: null,
+              features: [],
+              cost_breakdown: null,
+            },
+          ],
+          contacts_vault: [],
+          missing_fields: [],
+          warnings: [],
+        },
+        missingForProject: [],
+        missingForUnit: [],
+        usedAi: false,
+        warnings: [],
+      };
+    },
+    listProjects: async () => [
+      { id: 'CP-0101', officialName: 'Gera Imperium Alpha', locality: 'Kharadi', reraNumber: 'P52100000101' },
+    ],
+  });
+
+  await engine.tryHandleMessage({
+    wa_message_id: 'lock1',
+    sender_phone: '919822009911',
+    message_type: 'text',
+    raw_text: 'post property',
+    media_id: null,
+    media_mime: null,
+  });
+  await engine.tryHandleMessage({
+    wa_message_id: 'lock2',
+    sender_phone: '919822009911',
+    message_type: 'image',
+    raw_text: null,
+    media_id: 'img-a',
+    media_mime: 'image/jpeg',
+  });
+  await engine.tryHandleMessage({
+    wa_message_id: 'lock3',
+    sender_phone: '919822009911',
+    message_type: 'image',
+    raw_text: null,
+    media_id: 'img-b',
+    media_mime: 'image/jpeg',
+  });
+  await engine.tryHandleMessage({
+    wa_message_id: 'lock4',
+    sender_phone: '919822009911',
+    message_type: 'document',
+    raw_text: null,
+    media_id: 'pdf-1',
+    media_mime: 'application/pdf',
+    media_filename: 'SBH 3 BNR SHOWROOM NO.1.pdf',
+  });
+
+  // Fire Done Uploading and flush concurrently
+  await Promise.all([
+    engine.tryHandleMessage({
+      wa_message_id: 'lock5',
+      sender_phone: '919822009911',
+      message_type: 'interactive',
+      raw_text: 'Done Uploading',
+      media_id: null,
+      media_mime: null,
+      interactive_reply_id: 'action_done_uploading',
+    }),
+    engine.flushSenderBuffer('9822009911'),
+  ]);
+  await new Promise((r) => setTimeout(r, 80));
+
+  assert.equal(extractCalls, 1, 'Extraction must execute exactly once');
+  assert.equal(rec.uploads.length, 3, 'All 3 buffered media items (2 images + 1 PDF) must be retained');
+  engine.clearPendingTimers();
+});
+
+test('Google Maps URL parsing, Pune abbreviation expansion (SBH -> Solitaire Business Hub), and fuzzy top-5 search', () => {
+  const parsedMaps = parseGoogleMapsResolvedUrl(
+    'https://www.google.com/maps/place/Solitaire+Business+Hub+3,+Baner/@18.5590,73.7868,17z'
+  );
+  assert.equal(parsedMaps.placeName, 'Solitaire Business Hub 3');
+  assert.equal(parsedMaps.locality, 'Baner');
+  assert.equal(parsedMaps.latitude, 18.559);
+  assert.equal(parsedMaps.longitude, 73.7868);
+
+  assert.equal(
+    expandPuneProjectAbbreviations('SBH 3 BNR SHOWROOM'),
+    'Solitaire Business Hub 3 Baner SHOWROOM'
+  );
+  const results = fuzzySearchProjects(
+    [
+      { id: 'CP-1', officialName: 'Solitaire Business Hub 3', locality: 'Baner' },
+      { id: 'CP-2', officialName: 'Gera Imperium Alpha', locality: 'Kharadi' },
+      { id: 'CP-3', officialName: 'World Trade Center', locality: 'Kharadi' },
+    ],
+    'SBH 3 Baner',
+    5
+  );
+  assert.equal(results[0]?.id, 'CP-1');
+});
+
+test('Inline area+basis ("4020 carpet") skips Area Basis prompt and PSF rent ("230 rs oer sq.ft on carpet") computes ₹9.25 Lac/mo', async () => {
+  const inlineArea = parseInlineAreaAndBasis('4020 carpet');
+  assert.deepEqual(inlineArea, { areaSqft: 4020, areaBasis: 'carpet' });
+  assert.deepEqual(parseInlineAreaAndBasis('1250 bua'), { areaSqft: 1250, areaBasis: 'built_up' });
+  assert.deepEqual(parseInlineAreaAndBasis('900 saleable'), { areaSqft: 900, areaBasis: 'saleable' });
+
+  const psf = parsePriceOrPsfExpression('230 rs oer sq.ft on carpet', 4020, 'lease');
+  assert.equal(psf.totalAmount, 924600);
+  assert.equal(psf.psf, 230);
+  assert.equal(psf.areaBasisHint, 'carpet');
+  assert.equal(psf.isPsfRate, true);
+
+  // Full interactive walkthrough: area -> skipped basis -> PSF rent -> summary
+  const rec = createRecorder();
+  const engine = createWhatsAppChatbotEngine({
+    sessionStore: createInMemoryChatbotSessionStore(),
+    messaging: rec.adapter,
+    listProjects: async () => [
+      { id: 'CP-SBH3', officialName: 'Solitaire Business Hub 3', locality: 'Baner' },
+    ],
+    listProperties: async () => [],
+  });
+
+  await engine.tryHandleMessage({
+    wa_message_id: 'p1',
+    sender_phone: '919766080099',
+    message_type: 'text',
+    raw_text: 'post property',
+    media_id: null,
+    media_mime: null,
+  });
+  await engine.tryHandleMessage({
+    wa_message_id: 'p2',
+    sender_phone: '919766080099',
+    message_type: 'text',
+    raw_text: 'SBH 3 Baner Showroom for lease',
+    media_id: null,
+    media_mime: null,
+  });
+  await engine.tryHandleMessage({
+    wa_message_id: 'p3',
+    sender_phone: '919766080099',
+    message_type: 'interactive',
+    raw_text: 'Done Uploading',
+    media_id: null,
+    media_mime: null,
+    interactive_reply_id: 'action_done_uploading',
+  });
+
+  // Should prompt for area_sqft
+  assert.match(rec.texts[rec.texts.length - 1].body, /Area in sq\.ft/i);
+
+  // Reply "4020 carpet" — MUST skip Area Basis button prompt and ask Monthly Rent directly!
+  await engine.tryHandleMessage({
+    wa_message_id: 'p4',
+    sender_phone: '919766080099',
+    message_type: 'text',
+    raw_text: '4020 carpet',
+    media_id: null,
+    media_mime: null,
+  });
+  assert.match(rec.texts[rec.texts.length - 1].body, /Monthly Rent/i);
+
+  // Reply PSF with typo "230 rs oer sq.ft on carpet"
+  await engine.tryHandleMessage({
+    wa_message_id: 'p5',
+    sender_phone: '919766080099',
+    message_type: 'text',
+    raw_text: '230 rs oer sq.ft on carpet',
+    media_id: null,
+    media_mime: null,
+  });
+
+  // Staff is asked for contact phone -> supply a Contact Card (vCard)!
+  await engine.tryHandleMessage({
+    wa_message_id: 'p6',
+    sender_phone: '919766080099',
+    message_type: 'contacts',
+    raw_text: 'Ramesh Owner 9850099887',
+    media_id: null,
+    media_mime: null,
+    contact_card_phone: '9850099887',
+    contact_card_name: 'Ramesh Owner',
+  });
+
+  // Select Source Role -> Direct Owner
+  await engine.tryHandleMessage({
+    wa_message_id: 'p7',
+    sender_phone: '919766080099',
+    message_type: 'interactive',
+    raw_text: 'Direct Owner',
+    media_id: null,
+    media_mime: null,
+    interactive_reply_id: 'role_owner',
+  });
+
+  const summary = rec.interactives[rec.interactives.length - 1].payload.body.text;
+  assert.match(summary, /₹9\.25 Lac\/mo \(₹230\/sq\.ft\. on Carpet\)/);
+  assert.match(summary, /9850099887/);
+  assert.match(summary, /Ramesh Owner/);
+  assert.match(summary, /publish LIVE immediately/i);
+  engine.clearPendingTimers();
+});
+
+test('extractIncomingWhatsAppMessages parses native contacts (vCard), location pin, and document filename', () => {
+  const messages = extractIncomingWhatsAppMessages({
+    entry: [
+      {
+        changes: [
+          {
+            field: 'messages',
+            value: {
+              contacts: [{ profile: { name: 'Pawan' } }],
+              messages: [
+                {
+                  id: 'wamid.card1',
+                  from: '919766080099',
+                  type: 'contacts',
+                  contacts: [
+                    {
+                      name: { formatted_name: 'Aarti Salvi' },
+                      phones: [{ phone: '+91 97634 60613' }],
+                    },
+                  ],
+                },
+                {
+                  id: 'wamid.loc1',
+                  from: '919766080099',
+                  type: 'location',
+                  location: {
+                    name: 'Solitaire Business Hub 3',
+                    address: 'Baner, Pune',
+                    latitude: 18.559,
+                    longitude: 73.7868,
+                  },
+                },
+                {
+                  id: 'wamid.doc1',
+                  from: '919766080099',
+                  type: 'document',
+                  document: {
+                    id: 'media-doc-1',
+                    mime_type: 'application/pdf',
+                    filename: 'SBH 3 BNR SHOWROOM NO.1.pdf',
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  });
+
+  assert.equal(messages.length, 3);
+  assert.equal(messages[0].message_type, 'contacts');
+  assert.equal(messages[0].contact_card_phone, '9763460613');
+  assert.equal(messages[0].contact_card_name, 'Aarti Salvi');
+
+  assert.equal(messages[1].message_type, 'location');
+  assert.equal(messages[1].location_name, 'Solitaire Business Hub 3');
+  assert.equal(messages[1].latitude, 18.559);
+
+  assert.equal(messages[2].message_type, 'document');
+  assert.equal(messages[2].media_filename, 'SBH 3 BNR SHOWROOM NO.1.pdf');
+});
+
+test('Accurate Verification Queue copy, engaging website CTA, and Post Another Property button', async () => {
+  const rec = createRecorder();
+  const engine = createWhatsAppChatbotEngine({
+    sessionStore: createInMemoryChatbotSessionStore(),
+    messaging: rec.adapter,
+    listProjects: async () => [],
+    listProperties: async () => [],
+  });
+
+  await engine.tryHandleMessage({
+    wa_message_id: 'q1',
+    sender_phone: '919822445566',
+    message_type: 'text',
+    raw_text: 'post property',
+    media_id: null,
+    media_mime: null,
+  });
+  await engine.tryHandleMessage({
+    wa_message_id: 'q2',
+    sender_phone: '919822445566',
+    message_type: 'text',
+    raw_text: 'Office for lease\n1000 carpet\nRent 80k',
+    media_id: null,
+    media_mime: null,
+  });
+  await engine.tryHandleMessage({
+    wa_message_id: 'q3',
+    sender_phone: '919822445566',
+    message_type: 'interactive',
+    raw_text: 'Done Uploading',
+    media_id: null,
+    media_mime: null,
+    interactive_reply_id: 'action_done_uploading',
+  });
+
+  // Type-to-Search prompt with Unlisted Building button (NOT blind 10-item list!)
+  const projPrompt = rec.interactives[rec.interactives.length - 1];
+  assert.equal(projPrompt.payload.type, 'button');
+  assert.match(projPrompt.payload.body.text, /Which building\/project is this/i);
+
+  // Tap Unlisted Building -> asks Source Role
+  await engine.tryHandleMessage({
+    wa_message_id: 'q4',
+    sender_phone: '919822445566',
+    message_type: 'interactive',
+    raw_text: 'Unlisted Building',
+    media_id: null,
+    media_mime: null,
+    interactive_reply_id: 'proj_unlisted',
+  });
+  await engine.tryHandleMessage({
+    wa_message_id: 'q5',
+    sender_phone: '919822445566',
+    message_type: 'interactive',
+    raw_text: 'Broker Partner',
+    media_id: null,
+    media_mime: null,
+    interactive_reply_id: 'role_broker',
+  });
+
+  // Verify confirm copy says Verification Queue (NOT publish LIVE!)
+  const confirmCard = rec.interactives[rec.interactives.length - 1].payload.body.text;
+  assert.match(confirmCard, /TLC Verification Queue/i);
+  assert.doesNotMatch(confirmCard, /publish LIVE immediately/i);
+
+  await engine.tryHandleMessage({
+    wa_message_id: 'q6',
+    sender_phone: '919822445566',
+    message_type: 'interactive',
+    raw_text: 'Confirm & Submit',
+    media_id: null,
+    media_mime: null,
+    interactive_reply_id: 'action_confirm',
+  });
+
+  // Check engaging website CTA and Post Another Property button
+  assert.ok(rec.texts.some((t) => /https:\/\/www\.theleasingcompany\.in/.test(t.body)));
+  const postAnother = rec.interactives[rec.interactives.length - 1];
+  assert.equal(postAnother.payload.type, 'button');
+  const buttons = postAnother.payload.action.buttons as Array<{ reply: { id: string; title: string } }>;
+  assert.equal(buttons[0].reply.id, 'action_post_another');
+
+  // Tapping Post Another Property cleanly starts a new session
+  const restart = await engine.tryHandleMessage({
+    wa_message_id: 'q7',
+    sender_phone: '919822445566',
+    message_type: 'interactive',
+    raw_text: 'Post Another Property',
+    media_id: null,
+    media_mime: null,
+    interactive_reply_id: 'action_post_another',
+  });
+  assert.equal(restart.reason, 'session_started');
+  engine.clearPendingTimers();
+});
+
 

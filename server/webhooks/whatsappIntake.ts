@@ -60,7 +60,15 @@ export function getWhatsAppWebhookTelemetry(): WhatsAppWebhookTelemetry {
   };
 }
 
-export type WhatsAppIntakeMessageType = 'text' | 'image' | 'document' | 'audio' | 'interactive' | 'unsupported';
+export type WhatsAppIntakeMessageType =
+  | 'text'
+  | 'image'
+  | 'document'
+  | 'audio'
+  | 'interactive'
+  | 'location'
+  | 'contacts'
+  | 'unsupported';
 export type WhatsAppIntakeStatus = 'queued' | 'processing' | 'published' | 'needs_review' | 'failed';
 
 export interface WhatsAppIntakeQueueRow {
@@ -93,9 +101,16 @@ export interface IncomingWhatsAppMessage {
   raw_text: string | null;
   media_id: string | null;
   media_mime: string | null;
+  media_filename?: string | null;
   interactive_reply_id?: string | null;
   interactive_reply_title?: string | null;
   push_name?: string | null;
+  location_name?: string | null;
+  location_address?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  contact_card_phone?: string | null;
+  contact_card_name?: string | null;
 }
 
 export interface WhatsAppIntakeQueueStore {
@@ -311,8 +326,12 @@ export function extractIncomingWhatsAppMessages(payload: unknown): IncomingWhats
           });
         } else if (rawType === 'document') {
           const docObj = msg.document as
-            | { id?: unknown; mime_type?: unknown; caption?: unknown }
+            | { id?: unknown; mime_type?: unknown; caption?: unknown; filename?: unknown }
             | undefined;
+          const fileName =
+            typeof docObj?.filename === 'string' && docObj.filename.trim()
+              ? docObj.filename.trim()
+              : null;
           results.push({
             wa_message_id: waMessageId,
             sender_phone: senderPhone,
@@ -321,6 +340,80 @@ export function extractIncomingWhatsAppMessages(payload: unknown): IncomingWhats
             media_id: typeof docObj?.id === 'string' ? docObj.id.trim() : null,
             media_mime:
               typeof docObj?.mime_type === 'string' ? docObj.mime_type.trim() : 'application/pdf',
+            ...(fileName ? { media_filename: fileName } : {}),
+            ...(contactPushName ? { push_name: contactPushName } : {}),
+          });
+        } else if (rawType === 'location') {
+          const locObj = msg.location as
+            | { name?: unknown; address?: unknown; latitude?: unknown; longitude?: unknown }
+            | undefined;
+          const locName =
+            typeof locObj?.name === 'string' && locObj.name.trim() ? locObj.name.trim() : null;
+          const locAddress =
+            typeof locObj?.address === 'string' && locObj.address.trim()
+              ? locObj.address.trim()
+              : null;
+          const latitude =
+            typeof locObj?.latitude === 'number' && Number.isFinite(locObj.latitude)
+              ? locObj.latitude
+              : null;
+          const longitude =
+            typeof locObj?.longitude === 'number' && Number.isFinite(locObj.longitude)
+              ? locObj.longitude
+              : null;
+          const summaryParts = [locName, locAddress].filter(Boolean);
+          results.push({
+            wa_message_id: waMessageId,
+            sender_phone: senderPhone,
+            message_type: 'location',
+            raw_text:
+              summaryParts.length > 0
+                ? summaryParts.join(', ')
+                : latitude !== null && longitude !== null
+                  ? `Location: ${latitude}, ${longitude}`
+                  : null,
+            media_id: null,
+            media_mime: null,
+            ...(locName ? { location_name: locName } : {}),
+            ...(locAddress ? { location_address: locAddress } : {}),
+            ...(latitude !== null ? { latitude } : {}),
+            ...(longitude !== null ? { longitude } : {}),
+            ...(contactPushName ? { push_name: contactPushName } : {}),
+          });
+        } else if (rawType === 'contacts') {
+          const cardList = Array.isArray(msg.contacts) ? msg.contacts : [];
+          const firstCard =
+            cardList[0] && typeof cardList[0] === 'object'
+              ? (cardList[0] as {
+                  name?: { formatted_name?: unknown; first_name?: unknown; last_name?: unknown };
+                  phones?: Array<{ phone?: unknown; wa_id?: unknown }>;
+                })
+              : null;
+          const formattedName =
+            (typeof firstCard?.name?.formatted_name === 'string' &&
+              firstCard.name.formatted_name.trim()) ||
+            [firstCard?.name?.first_name, firstCard?.name?.last_name]
+              .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
+              .join(' ')
+              .trim() ||
+            null;
+          const firstPhoneRaw =
+            (typeof firstCard?.phones?.[0]?.phone === 'string' &&
+              firstCard.phones[0].phone.trim()) ||
+            (typeof firstCard?.phones?.[0]?.wa_id === 'string' &&
+              firstCard.phones[0].wa_id.trim()) ||
+            null;
+          const phoneDigits = firstPhoneRaw ? normalizePhoneDigits(firstPhoneRaw) : '';
+          const phone10 = phoneDigits.length === 10 ? phoneDigits : firstPhoneRaw;
+          results.push({
+            wa_message_id: waMessageId,
+            sender_phone: senderPhone,
+            message_type: 'contacts',
+            raw_text: [formattedName, phone10].filter(Boolean).join(' ') || null,
+            media_id: null,
+            media_mime: null,
+            ...(phone10 ? { contact_card_phone: phone10 } : {}),
+            ...(formattedName ? { contact_card_name: formattedName } : {}),
             ...(contactPushName ? { push_name: contactPushName } : {}),
           });
         } else if (rawType === 'audio') {
