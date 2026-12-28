@@ -64,6 +64,10 @@ export interface ParsedPropertyUnit {
   parking_note: string | null;
   features: string[];
   tenant_name: string | null;
+  record_type?: 'PROPERTY_UNIT' | 'COMMERCIAL_PROJECT' | 'COWORKING_MANAGED';
+  preleasedTenantCategory?: string | null;
+  privateNotes?: string | null;
+  deposit_months?: number | null;
   cost_breakdown: ParsedCostBreakdown | null;
 }
 
@@ -772,6 +776,10 @@ export function deterministicParsePropertyUpload(input: {
     .join('\n');
   const normalized = normalizeDigits(combinedText);
 
+  if (isStructuredKeyValueIntake(normalized)) {
+    return parseStructuredKeyValueBlocks(normalized);
+  }
+
   const kind = detectListingKind(normalized, {
     hasPdf: input.hasPdf,
     fileNames: input.fileNames,
@@ -1346,4 +1354,485 @@ export function findIntakeDuplicateUnitMatches<T extends IntakeDuplicateUnitCand
   }
   return matches;
 }
+
+/**
+ * Normalizes an Indian mobile number to its 10-digit form (starting with 6-9), or null if invalid.
+ */
+export function normalizeIndianPhone10(raw?: string | number | null): string | null {
+  const digits = normalizeDigits(String(raw ?? '')).replace(/\D/g, '');
+  if (!digits) return null;
+  const trimmed =
+    digits.length === 12 && digits.startsWith('91')
+      ? digits.slice(2)
+      : digits.length === 11 && digits.startsWith('0')
+        ? digits.slice(1)
+        : digits;
+  return /^[6-9]\d{9}$/.test(trimmed) ? trimmed : null;
+}
+
+/**
+ * Maps a raw pre-leased tenant brand name or description to a safe public industry category.
+ * Exact brand names must stay inside privateNotes / internal vault only.
+ */
+export function mapPreleasedTenantCategory(brandOrText?: string | null): string {
+  const low = String(brandOrText || '').toLowerCase();
+  if (!low.trim()) return 'Corporate / Commercial Tenant';
+  if (/(bank|hdfc|icici|sbi|axis|kotak|yes\s*bank|indusind|bajaj|finserv|nbfc|insurance|finance|lic)/.test(low)) {
+    return 'Banking & Financial Services';
+  }
+  if (/(starbucks|coffee|cafe|café|mcdonald|kfc|domino|pizza|subway|burger|zomato|swiggy|restaurant|food|qsr|bakery|biryani|barista)/.test(low)) {
+    return 'Food & Beverage / QSR';
+  }
+  if (/(apollo|pharma|clinic|hospital|diagnostic|pathology|health|medplus|wellness|dental|optical|lenskart)/.test(low)) {
+    return 'Healthcare & Pharma';
+  }
+  if (/(infosys|tcs|wipro|accenture|cognizant|capgemini|tech\s*mahindra|ibm|microsoft|google|amazon|software|\bit\b|saas|analytics|bpo|kpo)/.test(low)) {
+    return 'IT & Technology';
+  }
+  if (/(cowork|co-work|wework|awfis|regus|tablespace|smartworks|indiqube|devx|managed\s*workspace)/.test(low)) {
+    return 'Managed Workspace / Coworking';
+  }
+  if (/(reliance|dmart|d-mart|tata|zudio|croma|nike|puma|adidas|westside|pantaloons|decathlon|retail|showroom|apparel|supermarket|mart)/.test(low)) {
+    return 'Retail & Apparel';
+  }
+  if (/(school|college|academy|institute|education|coaching|edtech|byju|allen)/.test(low)) {
+    return 'Education & Training';
+  }
+  if (/(logistics|warehouse|delhivery|bluedart|dhl|fedex|supply\s*chain|ecommerce|flipkart)/.test(low)) {
+    return 'Logistics & Warehousing';
+  }
+  return 'Corporate / Commercial Tenant';
+}
+
+export interface DeterministicUnitFinancialsInput {
+  transactionType: ParsedPropertyUnit['transaction_type'];
+  areaSqft?: number | null;
+  psf?: number | null;
+  rentMonthly?: number | null;
+  askingPrice?: number | null;
+  deposit?: number | null;
+  depositMonths?: number | null;
+}
+
+export interface DeterministicUnitFinancialsOutput {
+  rentMonthly: number | null;
+  askingPrice: number | null;
+  deposit: number | null;
+  grossYieldPct: number | null;
+}
+
+/**
+ * Deterministic commercial math:
+ * - PSF * Area -> Monthly Rent (lease/pre_leased) or Sale Price (sale) when explicit total is missing
+ * - Deposit Months * Monthly Rent -> Deposit INR when explicit deposit is missing
+ * - (Monthly Rent * 12 / Sale Price) * 100 -> Gross ROI %
+ */
+export function computeDeterministicUnitFinancials(
+  input: DeterministicUnitFinancialsInput
+): DeterministicUnitFinancialsOutput {
+  const area = typeof input.areaSqft === 'number' && Number.isFinite(input.areaSqft) && input.areaSqft > 0 ? input.areaSqft : null;
+  const psf = typeof input.psf === 'number' && Number.isFinite(input.psf) && input.psf > 0 ? input.psf : null;
+  let rentMonthly = typeof input.rentMonthly === 'number' && Number.isFinite(input.rentMonthly) && input.rentMonthly > 0 ? input.rentMonthly : null;
+  let askingPrice = typeof input.askingPrice === 'number' && Number.isFinite(input.askingPrice) && input.askingPrice > 0 ? input.askingPrice : null;
+  let deposit = typeof input.deposit === 'number' && Number.isFinite(input.deposit) && input.deposit > 0 ? input.deposit : null;
+  const depositMonths =
+    typeof input.depositMonths === 'number' && Number.isFinite(input.depositMonths) && input.depositMonths > 0
+      ? input.depositMonths
+      : null;
+
+  if (area && psf) {
+    const computed = Math.round(area * psf);
+    if (input.transactionType === 'sale' && !askingPrice) {
+      askingPrice = computed;
+    } else if ((input.transactionType === 'lease' || input.transactionType === 'pre_leased') && !rentMonthly) {
+      rentMonthly = computed;
+    }
+  }
+
+  if (!deposit && rentMonthly && depositMonths) {
+    deposit = Math.round(rentMonthly * depositMonths);
+  }
+
+  const grossYieldPct = calculateGrossYieldPct(rentMonthly, askingPrice);
+
+  return { rentMonthly, askingPrice, deposit, grossYieldPct };
+}
+
+/**
+ * Detects structured `KEY: Value` fast-track intake text containing `RECORD_TYPE:` or `PROJECT:` lines.
+ */
+export function isStructuredKeyValueIntake(text?: string | null): boolean {
+  if (!text) return false;
+  return /^\s*(RECORD_TYPE|PROJECT)\s*:/im.test(String(text));
+}
+
+function splitKeyValueBlocks(text: string): string[] {
+  const normalized = normalizeDigits(text).replace(/\r\n/g, '\n');
+  const bySeparator = normalized
+    .split(/^\s*---+\s*$/m)
+    .map((b) => b.trim())
+    .filter(Boolean);
+
+  const blocks: string[] = [];
+  for (const chunk of bySeparator) {
+    const lines = chunk.split('\n');
+    let current: string[] = [];
+    let sawRecordHeader = false;
+    for (const line of lines) {
+      const isNewRecordStart = /^\s*(RECORD_TYPE)\s*:/i.test(line);
+      const isNewProjectStart = /^\s*(PROJECT)\s*:/i.test(line) && !sawRecordHeader;
+      if (current.length > 0 && (isNewRecordStart || (isNewProjectStart && current.some((l) => /^\s*(PROJECT)\s*:/i.test(l))))) {
+        blocks.push(current.join('\n').trim());
+        current = [line];
+        sawRecordHeader = isNewRecordStart;
+      } else {
+        if (isNewRecordStart) sawRecordHeader = true;
+        current.push(line);
+      }
+    }
+    if (current.length > 0 && current.some((l) => l.trim())) {
+      blocks.push(current.join('\n').trim());
+    }
+  }
+  return blocks.filter((b) => /^\s*[A-Z_][A-Z0-9_ ]*\s*:/im.test(b));
+}
+
+function parseKvBlockMap(block: string): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const rawLine of block.split('\n')) {
+    const match = rawLine.match(/^\s*([A-Za-z][A-Za-z0-9_ ]{1,36})\s*:\s*(.+?)\s*$/);
+    if (!match) continue;
+    const key = match[1].trim().toUpperCase().replace(/[\s-]+/g, '_');
+    const value = match[2].trim();
+    if (!value) continue;
+    map[key] = map[key] ? `${map[key]}, ${value}` : value;
+  }
+  return map;
+}
+
+function normalizeRecordType(raw?: string): 'PROPERTY_UNIT' | 'COMMERCIAL_PROJECT' | 'COWORKING_MANAGED' {
+  const up = String(raw || '').toUpperCase().replace(/[\s-]+/g, '_');
+  if (up.includes('PROJECT')) return 'COMMERCIAL_PROJECT';
+  if (up.includes('COWORK') || up.includes('FLEX') || up.includes('MANAGED')) return 'COWORKING_MANAGED';
+  return 'PROPERTY_UNIT';
+}
+
+function normalizeKvTransaction(raw?: string, hasRent?: boolean, hasPrice?: boolean): ParsedPropertyUnit['transaction_type'] {
+  const low = String(raw || '').toLowerCase();
+  if (/pre[\s-]*leased|preleased/.test(low)) return 'pre_leased';
+  if (/sale|buy|outright|resale|invest/.test(low)) return 'sale';
+  if (/lease|rent|license/.test(low)) return 'lease';
+  if (hasRent && hasPrice) return 'pre_leased';
+  if (hasRent) return 'lease';
+  if (hasPrice) return 'sale';
+  return 'unknown';
+}
+
+function normalizeKvAreaBasis(raw?: string): ParsedAreaBasis {
+  const low = String(raw || '').toLowerCase();
+  if (/carpet/.test(low)) return 'carpet';
+  if (/built[\s-]*up|builtup|\bbua\b/.test(low)) return 'built_up';
+  if (/saleable|super[\s-]*built/.test(low)) return 'saleable';
+  return 'unknown';
+}
+
+/**
+ * Deterministically parses one or more `KEY: Value` structured blocks (`PROPERTY_UNIT`,
+ * `COMMERCIAL_PROJECT`, `COWORKING_MANAGED`) with zero LLM calls.
+ */
+export function parseStructuredKeyValueBlocks(text: string): AiPropertyParsePayload {
+  const rawBlocks = splitKeyValueBlocks(text);
+  const units: ParsedPropertyUnit[] = [];
+  const contacts_vault: ParsedContactVaultItem[] = [];
+  const seenPhones = new Set<string>();
+  const warnings: string[] = [];
+
+  let project: ParsedProjectSummary = {
+    name: null,
+    developer: null,
+    micro_market: null,
+    maharera: null,
+    phase_or_tower: null,
+  };
+  let overallKind: ParsedPropertyKind = 'supply';
+
+  for (const block of rawBlocks) {
+    const kv = parseKvBlockMap(block);
+    const recordType = normalizeRecordType(kv.RECORD_TYPE);
+    const projectName = kv.PROJECT || kv.BUILDING || kv.PROJECT_NAME || null;
+    const locality = kv.LOCALITY || kv.MICRO_MARKET || kv.LOCATION || null;
+    const developer = kv.DEVELOPER || kv.BUILDER || null;
+    const reraRaw = kv.MAHARERA || kv.RERA || kv.RERA_NO || null;
+    const reraMatch = reraRaw ? reraRaw.toUpperCase().match(/\bP5\d{9,11}\b/) : null;
+    const tower = kv.TOWER || kv.PHASE || kv.WING || null;
+
+    if (!project.name && projectName) project.name = projectName;
+    if (!project.developer && developer) project.developer = developer;
+    if (!project.micro_market && locality) project.micro_market = locality;
+    if (!project.maharera && reraMatch) project.maharera = reraMatch[0];
+    if (!project.phase_or_tower && tower) project.phase_or_tower = tower;
+
+    if (recordType === 'COMMERCIAL_PROJECT' && rawBlocks.length === 1) {
+      overallKind = 'project_proposal';
+    }
+
+    const rawPhone = kv.PHONE || kv.MOBILE || kv.CONTACT_PHONE || kv.OWNER_PHONE || kv.BROKER_PHONE || '';
+    const phone10 = normalizeIndianPhone10(rawPhone);
+    const contactName = kv.CONTACT_NAME || kv.OWNER || kv.OWNER_NAME || kv.BROKER || kv.CONTACT || null;
+    if (phone10 && !seenPhones.has(phone10)) {
+      seenPhones.add(phone10);
+      contacts_vault.push({
+        name: contactName,
+        phone: phone10,
+        firm: kv.FIRM || kv.COMPANY || null,
+        role: kv.ROLE || (kv.BROKER ? 'Broker' : kv.OWNER || kv.OWNER_NAME ? 'Owner' : 'Contact'),
+      });
+    }
+
+    const unit = emptyUnit();
+    unit.record_type = recordType;
+    unit.unit_number = kv.UNIT_NUMBER || kv.UNIT_NO || kv.UNIT || null;
+    unit.floor = kv.FLOOR || null;
+    unit.wing = kv.WING || kv.TOWER || null;
+    unit.label = projectName && locality ? `${projectName} · ${locality}` : projectName;
+    unit.asset_type =
+      kv.ASSET_TYPE ||
+      kv.TYPE ||
+      (recordType === 'COWORKING_MANAGED' ? 'Coworking / Flex' : null);
+
+    const carpetNum = parseIndianMoney(kv.CARPET || kv.CARPET_SQFT || kv.CARPET_AREA);
+    const builtUpNum = parseIndianMoney(kv.BUILT_UP || kv.BUILTUP || kv.BUILT_UP_SQFT || kv.BUA);
+    const saleableNum = parseIndianMoney(kv.SALEABLE || kv.SALEABLE_SQFT);
+    const genericAreaNum = parseIndianMoney(kv.AREA || kv.AREA_SQFT);
+
+    unit.carpet_sqft = carpetNum;
+    unit.built_up_sqft = builtUpNum;
+    unit.saleable_sqft = saleableNum;
+
+    const explicitBasis = normalizeKvAreaBasis(kv.AREA_BASIS);
+    if (explicitBasis !== 'unknown') {
+      unit.area_basis = explicitBasis;
+    } else if (carpetNum && !builtUpNum && !saleableNum) {
+      unit.area_basis = 'carpet';
+    } else if (builtUpNum && !carpetNum && !saleableNum) {
+      unit.area_basis = 'built_up';
+    } else if (saleableNum && !carpetNum && !builtUpNum) {
+      unit.area_basis = 'saleable';
+    } else {
+      unit.area_basis = 'unknown';
+    }
+
+    const primaryArea = carpetNum ?? builtUpNum ?? saleableNum ?? genericAreaNum;
+    unit.area_sqft = primaryArea;
+
+    const explicitRent = parseIndianMoney(kv.MONTHLY_RENT || kv.RENT);
+    const explicitPrice = parseIndianMoney(kv.ASKING_PRICE || kv.SALE_PRICE || kv.PRICE);
+    const psf = parseIndianMoney(kv.PSF || kv.RATE_PSF || kv.RATE);
+    const explicitDeposit = parseIndianMoney(kv.DEPOSIT || kv.SECURITY_DEPOSIT);
+    const depositMonthsRaw = kv.DEPOSIT_MONTHS ? Number(String(kv.DEPOSIT_MONTHS).match(/\d+(?:\.\d+)?/)?.[0] || '') : NaN;
+    const depositMonths = Number.isFinite(depositMonthsRaw) && depositMonthsRaw > 0 ? depositMonthsRaw : null;
+
+    unit.transaction_type = normalizeKvTransaction(
+      kv.TRANSACTION || kv.TX || kv.TRANSACTION_TYPE,
+      Boolean(explicitRent || (psf && /lease|rent/i.test(kv.TRANSACTION || kv.TX || ''))),
+      Boolean(explicitPrice || (psf && /sale|buy|outright/i.test(kv.TRANSACTION || kv.TX || '')))
+    );
+
+    const fin = computeDeterministicUnitFinancials({
+      transactionType: unit.transaction_type,
+      areaSqft: primaryArea,
+      psf,
+      rentMonthly: explicitRent,
+      askingPrice: explicitPrice,
+      deposit: explicitDeposit,
+      depositMonths,
+    });
+    unit.rent_monthly = fin.rentMonthly;
+    unit.asking_price = fin.askingPrice;
+    unit.deposit = fin.deposit;
+    unit.deposit_months = depositMonths;
+    unit.gross_yield_pct = fin.grossYieldPct;
+
+    if (psf) {
+      unit.cost_breakdown = {
+        psf,
+        agreement_value: fin.askingPrice,
+        stamp_duty: null,
+        gst: null,
+        gst_rate_pct: null,
+        gst_segment_cue: 'commercial',
+        registration: null,
+        parking_cost: null,
+        parking_note: kv.PARKING || null,
+        other_charges: null,
+        total_all_inclusive: null,
+      };
+    }
+
+    unit.maintenance = parseIndianMoney(kv.MAINTENANCE);
+    unit.cam = parseIndianMoney(kv.CAM);
+    unit.escalation = kv.ESCALATION || null;
+    unit.lock_in_years = kv.LOCK_IN ? (Number(kv.LOCK_IN.match(/\d+(?:\.\d+)?/)?.[0] || '') || null) : null;
+    unit.lease_years = kv.LEASE_TERM ? (Number(kv.LEASE_TERM.match(/\d+(?:\.\d+)?/)?.[0] || '') || null) : null;
+    unit.parking_note = kv.PARKING || null;
+
+    // Keep exact pre-leased brand name strictly inside privateNotes; expose only public industry category.
+    const rawBrand = kv.PRELEASED_BRAND || kv.TENANT_BRAND || kv.BRAND || kv.TENANT || null;
+    if (rawBrand) {
+      unit.tenant_name = null;
+      unit.preleasedTenantCategory = kv.PRELEASED_CATEGORY || mapPreleasedTenantCategory(rawBrand);
+      const brandNote = `Pre-leased tenant brand (internal vault): ${rawBrand}`;
+      const existingNotes = kv.PRIVATE_NOTES || kv.NOTES || '';
+      unit.privateNotes = existingNotes ? `${existingNotes}\n${brandNote}` : brandNote;
+    } else {
+      if (kv.PRELEASED_CATEGORY) unit.preleasedTenantCategory = kv.PRELEASED_CATEGORY;
+      if (kv.PRIVATE_NOTES || kv.NOTES) unit.privateNotes = kv.PRIVATE_NOTES || kv.NOTES;
+    }
+
+    const rawFeatures = kv.HIGHLIGHTS || kv.FEATURES || '';
+    if (rawFeatures) {
+      unit.features = rawFeatures
+        .split(/[,|;]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+    if (kv.SEATS) {
+      unit.features = [...unit.features, `${kv.SEATS} seats`];
+    }
+
+    if (unit.area_sqft && unit.area_basis === 'unknown') {
+      warnings.push(`Area (${unit.area_sqft} sq.ft.) missing explicit basis (Carpet / Built-up / Saleable).`);
+    }
+
+    units.push(unit);
+  }
+
+  const partial = { kind: overallKind, brand: 'TLC' as const, project, units, contacts_vault };
+  return {
+    ...partial,
+    missing_fields: computeParserMissingFields(partial),
+    warnings,
+  };
+}
+
+export interface DirectoryProjectGroundCandidate {
+  id: string;
+  officialName: string;
+  alternateName?: string | null;
+  locality?: string | null;
+  zone?: string | null;
+  reraNumber?: string | null;
+}
+
+export interface GroundedProjectResult<T extends DirectoryProjectGroundCandidate = DirectoryProjectGroundCandidate> {
+  matchedProject: T | null;
+  projectId: string | null;
+  officialName: string | null;
+  locality: string | null;
+  microMarket: string | null;
+  mahareraNo: string | null;
+  unmatchedForReview: boolean;
+}
+
+function normProjToken(value?: string | null): string {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '')
+    .trim();
+}
+
+/**
+ * Matches an extracted building name/alias against active tlc_projects (CP-XXXX).
+ * Flags unmatched buildings for Review Queue instead of silently creating duplicates.
+ */
+export function groundParsedProjectAgainstDirectory<T extends DirectoryProjectGroundCandidate>(
+  input: { projectName?: string | null; microMarket?: string | null; maharera?: string | null },
+  directoryProjects: readonly T[]
+): GroundedProjectResult<T> {
+  const target = normProjToken(input.projectName);
+  const targetRera = String(input.maharera || '').trim().toUpperCase();
+  if (!target && !targetRera) {
+    return {
+      matchedProject: null,
+      projectId: null,
+      officialName: null,
+      locality: input.microMarket ?? null,
+      microMarket: input.microMarket ?? null,
+      mahareraNo: input.maharera ?? null,
+      unmatchedForReview: false,
+    };
+  }
+
+  const reraMatch = targetRera
+    ? directoryProjects.find((p) => (p.reraNumber || '').trim().toUpperCase() === targetRera)
+    : undefined;
+  const exactMatch =
+    reraMatch ||
+    directoryProjects.find((p) => {
+      const official = normProjToken(p.officialName);
+      const alt = normProjToken(p.alternateName);
+      return (official && official === target) || (alt && alt === target);
+    });
+  const fuzzyMatch =
+    exactMatch ||
+    (target.length >= 5
+      ? directoryProjects.find((p) => {
+          const official = normProjToken(p.officialName);
+          const alt = normProjToken(p.alternateName);
+          return (
+            (official && (official.includes(target) || target.includes(official))) ||
+            (alt && (alt.includes(target) || target.includes(alt)))
+          );
+        })
+      : undefined);
+
+  if (!fuzzyMatch) {
+    return {
+      matchedProject: null,
+      projectId: null,
+      officialName: input.projectName ?? null,
+      locality: input.microMarket ?? null,
+      microMarket: input.microMarket ?? null,
+      mahareraNo: input.maharera ?? null,
+      unmatchedForReview: true,
+    };
+  }
+
+  return {
+    matchedProject: fuzzyMatch,
+    projectId: fuzzyMatch.id,
+    officialName: fuzzyMatch.officialName,
+    locality: fuzzyMatch.locality || input.microMarket || null,
+    microMarket: fuzzyMatch.locality || fuzzyMatch.zone || input.microMarket || null,
+    mahareraNo: fuzzyMatch.reraNumber || input.maharera || null,
+    unmatchedForReview: false,
+  };
+}
+
+/**
+ * Generates a compact WhatsApp follow-up message asking the broker/owner ONLY for missing required fields.
+ */
+export function buildQuickAskBackWhatsAppText(input: {
+  projectName?: string | null;
+  missingFields: readonly string[];
+}): string {
+  const unique = Array.from(new Set(input.missingFields.map((f) => f.trim()).filter(Boolean)));
+  const subject = input.projectName?.trim() ? ` for *${input.projectName.trim()}*` : '';
+  if (unique.length === 0) {
+    return `Thanks! We have all required details${subject} to publish on TLC.`;
+  }
+  const questions = unique.map((f) => {
+    const low = f.toLowerCase();
+    if (low.includes('area basis')) return 'Carpet or Built-up area?';
+    if (low.includes('area')) return 'Exact Area (sq.ft)?';
+    if (low.includes('price') || low.includes('rent')) return 'Exact Price / Monthly Rent?';
+    if (low.includes('project')) return 'Project / Building Name?';
+    if (low.includes('market') || low.includes('locality')) return 'Locality / Micro-market?';
+    if (low.includes('phone') || low.includes('contact')) return 'Source 10-digit Contact Phone?';
+    if (low.includes('asset') || low.includes('type')) return 'Asset Type (Office/Retail/etc.)?';
+    return `${f}?`;
+  });
+  return `Hi, quick check${subject} before we publish on TLC — please share: ${questions.join(' · ')}`;
+}
+
 

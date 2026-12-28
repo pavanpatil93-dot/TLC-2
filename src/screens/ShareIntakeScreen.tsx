@@ -65,6 +65,7 @@ import {
   type ShareIntakeDraftRecord,
   FLOOR_OPTIONS,
   INTAKE_MODE_OPTIONS,
+  buildQuickAskBackWhatsAppText,
   buildVaultStrippedShareText,
   calculateGrossYieldPct,
   computeFileDedupeKey,
@@ -76,6 +77,7 @@ import {
   emptyUnit,
   extractContactsVault,
   findIntakeDuplicateUnitMatches,
+  groundParsedProjectAgainstDirectory,
   loadLocalReviewDrafts,
   normalizeUnitNumberPreservingFormat,
   parseIndianMoney,
@@ -304,6 +306,7 @@ export const ShareIntakeScreen: React.FC = () => {
   const [batchWing, setBatchWing] = useState('');
   const [batchSource, setBatchSource] = useState('Mobile Share Intake');
   const [sharePreviewCopied, setSharePreviewCopied] = useState(false);
+  const [quickAskBackCopied, setQuickAskBackCopied] = useState(false);
 
   // Step 3: Segmented Attach vs. Create switcher
   const [step3Tab, setStep3Tab] = useState<Step3Tab>(() => {
@@ -1221,6 +1224,7 @@ export const ShareIntakeScreen: React.FC = () => {
       projectName: extracted.projectName || parsed?.project.name || 'Commercial Project',
       microMarket: extracted.microMarket || parsed?.project.micro_market || 'Pune',
       unit: parsed?.units[0] ?? null,
+      highlights: parsed?.units[0]?.features,
     });
     try {
       await navigator.clipboard.writeText(text);
@@ -1235,6 +1239,33 @@ export const ShareIntakeScreen: React.FC = () => {
     () => publishGateItems.filter((item) => !item.ok).map((item) => item.label),
     [publishGateItems]
   );
+
+  const groundedProject = useMemo(
+    () =>
+      groundParsedProjectAgainstDirectory(
+        {
+          projectName: extracted.projectName || parsed?.project.name || null,
+          microMarket: extracted.microMarket || parsed?.project.micro_market || null,
+          maharera: extracted.mahareraNumber || parsed?.project.maharera || null,
+        },
+        projects
+      ),
+    [extracted.projectName, extracted.microMarket, extracted.mahareraNumber, parsed?.project, projects]
+  );
+
+  const handleCopyQuickAskBack = async () => {
+    const text = buildQuickAskBackWhatsAppText({
+      projectName: groundedProject.officialName || extracted.projectName || parsed?.project.name || null,
+      missingFields: missingChecklist,
+    });
+    try {
+      await navigator.clipboard.writeText(text);
+      setQuickAskBackCopied(true);
+      window.setTimeout(() => setQuickAskBackCopied(false), 2000);
+    } catch {
+      setSaveMessage({ ok: true, text });
+    }
+  };
 
   const isPublishBlockedByDuplicate =
     draftMode === 'project' && hasStrongDuplicate && !confirmedNonDuplicate;
@@ -4164,6 +4195,25 @@ export const ShareIntakeScreen: React.FC = () => {
               >
                 {saveMessage.text}
               </p>
+            )}
+
+            {groundedProject.unmatchedForReview && (extracted.projectName || parsed?.project.name) && (
+              <p className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                Unmatched building ({extracted.projectName || parsed?.project.name}) — flagged for Review Queue.
+              </p>
+            )}
+
+            {missingChecklist.length > 0 && parsed?.kind !== 'demand' && (
+              <button
+                type="button"
+                data-copy-quick-ask-back="true"
+                onClick={() => void handleCopyQuickAskBack()}
+                className="min-h-10 w-full rounded-xl border border-amber-400 bg-amber-50 dark:border-amber-700 dark:bg-[#2C200B] px-3 text-xs font-semibold text-amber-950 dark:text-amber-200 transition-colors"
+              >
+                {quickAskBackCopied
+                  ? '✓ Copied Quick Ask-Back (WhatsApp)'
+                  : `Copy Quick Ask-Back (WhatsApp) — ${missingChecklist.length} missing`}
+              </button>
             )}
 
             {parsed && parsed.kind !== 'demand' && (

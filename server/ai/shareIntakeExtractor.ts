@@ -11,6 +11,7 @@ import {
   deterministicParsePropertyUpload,
   emptyUnit,
   extractContactsVault,
+  isStructuredKeyValueIntake,
   parseIndianMoney,
   stripBase64FromResponse,
 } from '../../src/utils/aiPropertyParser.js';
@@ -581,7 +582,8 @@ export async function extractShareIntakePackage(
   let usedAi = false;
   const warnings: string[] = [];
 
-  if (canUseAi) {
+  const isKvFastTrack = isStructuredKeyValueIntake(cleanWorkingText) && !hasPdf && !hasImages;
+  if (canUseAi && !isKvFastTrack) {
     const contentParts: GeminiContentPart[] = [];
     if (redactedText) {
       contentParts.push({

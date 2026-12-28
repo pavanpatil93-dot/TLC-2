@@ -644,3 +644,150 @@ test('extractShareIntakePackage retries once in summary mode and falls back clea
   assert.equal(fallback.extracted.microMarket, 'Viman Nagar');
   assert.ok(fallback.warnings.some((w) => /partial\/summary extraction shown/i.test(w)));
 });
+
+test('KEY: Value fast-track parses multi-block batches without LLM, normalizes numbers/phones, protects pre-leased brands, computes math, grounds projects, and builds Quick Ask-Back', async () => {
+  const {
+    isStructuredKeyValueIntake,
+    parseStructuredKeyValueBlocks,
+    normalizeIndianPhone10,
+    computeDeterministicUnitFinancials,
+    groundParsedProjectAgainstDirectory,
+    buildQuickAskBackWhatsAppText,
+    buildVaultStrippedShareText,
+    findIntakeDuplicateUnitMatches,
+  } = await import('../src/utils/aiPropertyParser.js');
+
+  const multiPaste = `RECORD_TYPE: PROPERTY_UNIT
+PROJECT: Gera Imperium Alpha
+LOCALITY: Kharadi
+TX: pre_leased
+TYPE: Office
+UNIT: 412
+CARPET: 1000
+RENT: 55k
+PRICE: 1.51 Cr
+DEPOSIT_MONTHS: 6
+PRELEASED_BRAND: HDFC Bank
+PHONE: +91 98220 01122
+HIGHLIGHTS: Corner unit, 2 car parks
+---
+RECORD_TYPE: COWORKING_MANAGED
+PROJECT: Awfis Space
+LOCALITY: Viman Nagar
+TX: lease
+AREA: 2000
+PSF: 90
+DEPOSIT_MONTHS: 3
+SEATS: 40
+PHONE: 09811122233`;
+
+  assert.equal(isStructuredKeyValueIntake(multiPaste), true);
+  const parsed = parseStructuredKeyValueBlocks(multiPaste);
+  assert.equal(parsed.units.length, 2);
+
+  // Block 1 assertions
+  const u1 = parsed.units[0];
+  assert.equal(u1.record_type, 'PROPERTY_UNIT');
+  assert.equal(u1.rent_monthly, 55000);
+  assert.equal(u1.asking_price, 15100000);
+  assert.equal(u1.deposit, 330000); // 6 * 55000
+  assert.equal(u1.gross_yield_pct, 4.37); // (55000 * 12 / 15100000) * 100
+  assert.equal(u1.area_basis, 'carpet');
+  assert.equal(u1.tenant_name, null);
+  assert.equal(u1.preleasedTenantCategory, 'Banking & Financial Services');
+  assert.match(u1.privateNotes || '', /HDFC Bank/);
+
+  // Block 2 assertions (PSF * Area -> Monthly Rent, unknown area basis flagged!)
+  const u2 = parsed.units[1];
+  assert.equal(u2.record_type, 'COWORKING_MANAGED');
+  assert.equal(u2.asset_type, 'Coworking / Flex');
+  assert.equal(u2.area_basis, 'unknown');
+  assert.equal(u2.rent_monthly, 180000); // 2000 * 90
+  assert.equal(u2.deposit, 540000); // 3 * 180000
+  assert.ok(parsed.warnings.some((w) => /missing explicit basis/i.test(w)));
+
+  // Contacts normalized to 10 digits
+  assert.equal(normalizeIndianPhone10('+91 98220 01122'), '9822001122');
+  assert.equal(normalizeIndianPhone10('09811122233'), '9811122233');
+  assert.equal(normalizeIndianPhone10('12345'), null);
+  assert.deepEqual(
+    parsed.contacts_vault.map((c) => c.phone),
+    ['9822001122', '9811122233']
+  );
+
+  // Sanitized WhatsApp pitch must strip private unit number & brand name
+  const pitch = buildVaultStrippedShareText({
+    projectName: 'Gera Imperium Alpha',
+    microMarket: 'Kharadi',
+    unit: u1,
+    highlights: u1.features,
+  });
+  assert.doesNotMatch(pitch, /412/);
+  assert.doesNotMatch(pitch, /HDFC/i);
+  assert.doesNotMatch(pitch, /9822001122/);
+  assert.match(pitch, /theleasingcompany\.in/);
+
+  // Pure math helper check
+  const saleFin = computeDeterministicUnitFinancials({
+    transactionType: 'sale',
+    areaSqft: 1000,
+    psf: 12000,
+  });
+  assert.equal(saleFin.askingPrice, 12000000);
+
+  // Server extractor must skip LLM when pure KEY: Value text is passed
+  let llmCalls = 0;
+  const spyClient: GeminiInteractionsClient = {
+    interactions: {
+      create: async () => {
+        llmCalls++;
+        return { output_text: '{}' };
+      },
+    },
+  };
+  const extracted = await extractShareIntakePackage({
+    text: multiPaste,
+    clientOverride: spyClient,
+  });
+  assert.equal(llmCalls, 0);
+  assert.equal(extracted.usedAi, false);
+
+  // Alias grounding against tlc_projects
+  const directory = [
+    { id: 'CP-0101', officialName: 'Gera Imperium Alpha', alternateName: 'GIA Kharadi', locality: 'Kharadi', reraNumber: 'P52100000101' },
+  ];
+  const matched = groundParsedProjectAgainstDirectory({ projectName: 'GIA Kharadi' }, directory);
+  assert.equal(matched.projectId, 'CP-0101');
+  assert.equal(matched.locality, 'Kharadi');
+  assert.equal(matched.mahareraNo, 'P52100000101');
+  assert.equal(matched.unmatchedForReview, false);
+
+  const unmatched = groundParsedProjectAgainstDirectory({ projectName: 'Mystery Tower X' }, directory);
+  assert.equal(unmatched.projectId, null);
+  assert.equal(unmatched.unmatchedForReview, true);
+
+  // Quick Ask-Back lists only missing items
+  const askBack = buildQuickAskBackWhatsAppText({
+    projectName: 'Gera Imperium Alpha',
+    missingFields: ['Area Basis', 'Price / Rent'],
+  });
+  assert.match(askBack, /Carpet or Built-up area\?/);
+  assert.match(askBack, /Exact Price \/ Monthly Rent\?/);
+  assert.doesNotMatch(askBack, /Contact Phone/i);
+
+  // Duplicate unit matcher (±5% area + phone OR identical unit number)
+  const existing = [
+    { id: 'e1', propertyCode: 'CP-1', projectId: 'CP-0101', projectName: 'Gera Imperium Alpha', unitNumber: '412', ownerPhone: '9822001122', carpetAreaSqFt: 1000, portfolio: 'Commercial' as const, archiveStatus: 'Active' as const },
+  ];
+  const dupByUnit = findIntakeDuplicateUnitMatches({ projectId: 'CP-0101', unitNumber: '412' }, existing);
+  assert.equal(dupByUnit.length, 1);
+  assert.ok(dupByUnit[0].reasons.includes('Same Project & Unit Number'));
+
+  const dupByPhoneArea = findIntakeDuplicateUnitMatches({ projectId: 'CP-0101', ownerPhone: '+91 98220 01122', carpetAreaSqFt: 1040 }, existing);
+  assert.equal(dupByPhoneArea.length, 1);
+  assert.ok(dupByPhoneArea[0].reasons.includes('Same Project, Contact & Area (±5%)'));
+
+  const notDupArea = findIntakeDuplicateUnitMatches({ projectId: 'CP-0101', ownerPhone: '9822001122', carpetAreaSqFt: 1200 }, existing);
+  assert.equal(notDupArea.length, 0);
+});
+
