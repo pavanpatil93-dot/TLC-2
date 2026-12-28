@@ -36,6 +36,7 @@ All 17 additive migrations now have unique timestamp prefixes and are audited re
 | 16 | `20261224010000_developer_partner_hub.sql` | `public.tlc_developer_reconfirmations`, `public.tlc_developer_cp_offers`, `public.tlc_developer_cp_empanelments`, `public.tlc_developer_registration_terms` | RLS enabled; `PUBLIC, anon, authenticated` revoked | Developer 30-day reconfirmations, CP offers, empanelments & client registration terms (PR #295) |
 | 17 | `20261224130000_project_claim_requests_workflow.sql` | `public.tlc_developer_project_claims` (extended metadata, verification docs, admin review notes & audit history) | Inherits RLS & `REVOKE ALL` from migration #10 | Super Admin Project Claim & Developer Association review workflow (PR #310) |
 | 18 | `20261226120000_whatsapp_intake_queue.sql` | `public.whatsapp_intake_queue` | RLS enabled; internal-only queue (service role only) | WhatsApp Business Cloud API background intake queue (idempotent `wa_message_id`, SHA-256 dedupe, vault separation) |
+| 19 | `20261228130000_whatsapp_intake_sessions.sql` | `public.tlc_whatsapp_intake_sessions` | RLS enabled; `anon, authenticated` revoked (service role only) | Stateful session store for interactive WhatsApp property intake chatbot (+91 9766080099) |
 
 ---
 
