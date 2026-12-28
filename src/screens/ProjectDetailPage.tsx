@@ -48,6 +48,10 @@ import {
 } from '../components/ProjectUnitMatrix';
 import { StickyEnquiryBookingRail } from '../components/StickyEnquiryBookingRail';
 import { BrochurePreviewCarousel } from '../components/BrochurePreviewCarousel';
+import {
+  ProjectUnitAvailabilityTable,
+  type PublicAvailableProjectUnit,
+} from '../components/ProjectUnitAvailabilityTable';
 import { applyPageSeoMeta, buildVaultSafeProjectJsonLd } from '../utils/seoMeta';
 
 const LazyProjectFourTabEditDrawer = React.lazy(
@@ -200,6 +204,27 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
       : [...commercialDirectory, project];
     return matchPublicProjectProperties(project, properties, directory, false);
   }, [project, loadedFromServer, fetchedUnits, properties, projects]);
+
+  const [masterUnits, setMasterUnits] = useState<PublicAvailableProjectUnit[]>([]);
+  useEffect(() => {
+    if (!project?.id || typeof window === 'undefined' || typeof fetch !== 'function') {
+      setMasterUnits([]);
+      return;
+    }
+    let active = true;
+    fetch(`/api/projects/${encodeURIComponent(project.id)}/units`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data || !Array.isArray(data.units)) return;
+        setMasterUnits(data.units);
+      })
+      .catch(() => {
+        if (active) setMasterUnits([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [project?.id]);
 
   // Dynamic SEO & Schema.org structured metadata for canonical project pages
   useEffect(() => {
@@ -860,6 +885,11 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
               }}
             />
           </div>
+
+          <ProjectUnitAvailabilityTable
+            projectName={project.officialName}
+            units={masterUnits}
+          />
 
           <BrochurePreviewCarousel
             projectId={project.id}

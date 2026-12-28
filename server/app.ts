@@ -65,6 +65,7 @@ import { createDeveloperRouter } from './developerRoute.js';
 import { createDeveloperRepInviteRouter, createDeveloperRepSessionSigner, decodeDeveloperInviteLabel } from './developerRepInviteRoute.js';
 import { createLeadsRouter } from './leadsRoute.js';
 import { createBrochureRouter } from './brochureRoute.js';
+import { createProjectUnitMasterRouter } from './projectUnitMasterRoute.js';
 import {
   createInMemoryWhatsAppIntakeQueueStore,
   createMetaCloudMediaAdapter,
@@ -7755,6 +7756,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       config,
       resolvePrincipal: async (req) => req.principal ?? null,
       loadProjects: () => loadAllEffectiveCommercialProjectsForPortals(),
+    }),
+  );
+  app.use(
+    createProjectUnitMasterRouter({
+      pool: crmPgPool,
+      resolvePrincipal: async (req) => req.principal ?? null,
     }),
   );
 
