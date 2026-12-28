@@ -61,6 +61,13 @@ test('Brochure upload, 15-page cap, graceful conversion fallback, public payload
     },
   };
 
+  const recordedInquiries: Array<{
+    inquiryId: string;
+    source: 'brochure_download';
+    projectId: string;
+    userId: string;
+  }> = [];
+
   const app = express();
   app.use(express.json({ limit: '4mb' }));
   app.use(
@@ -70,6 +77,14 @@ test('Brochure upload, 15-page cap, graceful conversion fallback, public payload
       resolvePrincipal: async () => activePrincipal,
       loadProjects: async () => [SAMPLE_PROJECT],
       storageOverride: mockStorage,
+      onBrochureInquiry: (inq) => {
+        recordedInquiries.push({
+          inquiryId: inq.inquiryId,
+          source: inq.source,
+          projectId: inq.projectId,
+          userId: inq.userId,
+        });
+      },
     })
   );
 
@@ -143,7 +158,7 @@ test('Brochure upload, 15-page cap, graceful conversion fallback, public payload
     assert.equal(publicJson.pageCount, 15);
     assert.equal(publicJson.hasPrivatePdf, true);
 
-    // 4. Gated download rejects unauthenticated empty request (401) and bad lead (400)
+    // 4. Gated download rejects unauthenticated empty request (401 LOGIN_REQUIRED) and bad lead (400)
     const unauthDownload = await fetch(
       `${baseUrl}/api/projects/gera-imperium-alpha-kharadi/brochure-download`,
       {
@@ -153,6 +168,10 @@ test('Brochure upload, 15-page cap, graceful conversion fallback, public payload
       }
     );
     assert.equal(unauthDownload.status, 401);
+    assert.match(unauthDownload.headers.get('cache-control') || '', /no-store/i);
+    const unauthJson = (await unauthDownload.json()) as { ok: boolean; code?: string };
+    assert.equal(unauthJson.ok, false);
+    assert.equal(unauthJson.code, 'LOGIN_REQUIRED');
 
     const badLeadDownload = await fetch(
       `${baseUrl}/api/projects/gera-imperium-alpha-kharadi/brochure-download`,
@@ -181,6 +200,9 @@ test('Brochure upload, 15-page cap, graceful conversion fallback, public payload
     const leadJson = (await leadDownload.json()) as {
       ok: boolean;
       signedUrl: string;
+      downloadUrl: string;
+      fileName: string;
+      inquiryId: string;
       expiresInSeconds: number;
       tlcTag: string;
     };
@@ -188,8 +210,11 @@ test('Brochure upload, 15-page cap, graceful conversion fallback, public payload
     assert.equal(leadJson.expiresInSeconds, BROCHURE_SIGNED_URL_TTL_SECONDS);
     assert.match(leadJson.tlcTag, /^TLC-TAG-[A-F0-9]{4}$/);
     assert.ok(leadJson.signedUrl.includes('token=signed123'));
+    assert.equal(leadJson.downloadUrl, leadJson.signedUrl);
+    assert.equal(leadJson.fileName, 'gera-imperium-alpha-brochure.pdf');
+    assert.ok(leadJson.inquiryId);
 
-    // 6. Logged-in TLC member downloads immediately without lead form
+    // 6. Logged-in TLC member downloads immediately, logs 1 inquiry, and deduplicates repeat downloads within 24h
     activePrincipal = {
       userId: 'client-1',
       email: 'client@example.com',
@@ -205,9 +230,44 @@ test('Brochure upload, 15-page cap, graceful conversion fallback, public payload
       }
     );
     assert.equal(memberDownload.status, 200);
-    const memberJson = (await memberDownload.json()) as { ok: boolean; signedUrl: string };
+    assert.match(memberDownload.headers.get('cache-control') || '', /no-store/i);
+    const memberJson = (await memberDownload.json()) as {
+      ok: boolean;
+      signedUrl: string;
+      downloadUrl: string;
+      fileName: string;
+      inquiryId: string;
+      deduplicated: boolean;
+    };
     assert.equal(memberJson.ok, true);
     assert.ok(memberJson.signedUrl.includes('token=signed123'));
+    assert.equal(memberJson.downloadUrl, memberJson.signedUrl);
+    assert.equal(memberJson.fileName, 'gera-imperium-alpha-brochure.pdf');
+    assert.equal(memberJson.deduplicated, false);
+    assert.equal(recordedInquiries.length, 1);
+    assert.equal(recordedInquiries[0].source, 'brochure_download');
+    assert.equal(recordedInquiries[0].projectId, SAMPLE_PROJECT.id);
+    assert.equal(recordedInquiries[0].userId, 'client-1');
+
+    // Repeat download by same user for same project within 24h -> deduplicated!
+    const repeatDownload = await fetch(
+      `${baseUrl}/api/projects/gera-imperium-alpha-kharadi/brochure-download`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      }
+    );
+    assert.equal(repeatDownload.status, 200);
+    const repeatJson = (await repeatDownload.json()) as {
+      ok: boolean;
+      inquiryId: string;
+      deduplicated: boolean;
+    };
+    assert.equal(repeatJson.ok, true);
+    assert.equal(repeatJson.deduplicated, true);
+    assert.equal(repeatJson.inquiryId, memberJson.inquiryId);
+    assert.equal(recordedInquiries.length, 1, 'Repeat download within 24h must not create duplicate inquiry');
 
     // 7. Graceful fallback when PDF is uploaded without pre-rendered pages and pdftoppm is absent
     activePrincipal = {

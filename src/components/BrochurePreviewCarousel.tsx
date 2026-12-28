@@ -24,7 +24,7 @@ export const BrochurePreviewCarousel: React.FC<BrochurePreviewCarouselProps> = (
   projectName,
   microMarket,
 }) => {
-  const { activeAccount } = useTlcStore();
+  const { activeAccount, openAuthModal } = useTlcStore();
   const isLoggedIn = Boolean(activeAccount?.id && activeAccount.status === 'Active');
 
   const [pages, setPages] = useState<Array<{ pageNumber: number; imageUrl: string }>>([]);
@@ -32,6 +32,7 @@ export const BrochurePreviewCarousel: React.FC<BrochurePreviewCarouselProps> = (
   const [activeIndex, setActiveIndex] = useState(0);
   const [zoomedPageIdx, setZoomedPageIdx] = useState<number | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const pendingDownloadAfterLoginRef = useRef(false);
 
   // Gated download state
   const [gateOpen, setGateOpen] = useState(false);
@@ -41,6 +42,7 @@ export const BrochurePreviewCarousel: React.FC<BrochurePreviewCarouselProps> = (
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [confirmedTag, setConfirmedTag] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -58,10 +60,6 @@ export const BrochurePreviewCarousel: React.FC<BrochurePreviewCarouselProps> = (
       active = false;
     };
   }, [projectId, projectSlug]);
-
-  if (pages.length === 0) {
-    return null;
-  }
 
   const scrollToIndex = (idx: number) => {
     const clamped = Math.max(0, Math.min(pages.length - 1, idx));
@@ -88,16 +86,23 @@ export const BrochurePreviewCarousel: React.FC<BrochurePreviewCarouselProps> = (
         projectSlug || projectId,
         leadPayload
       );
-      if (!res.ok || !res.data?.signedUrl) {
+      const url = res.data?.downloadUrl || res.data?.signedUrl;
+      if (!res.ok || !url) {
+        if ((res as { code?: string }).code === 'LOGIN_REQUIRED') {
+          pendingDownloadAfterLoginRef.current = true;
+          openAuthModal('signin');
+          return;
+        }
         setDownloadError(res.message || 'Unable to generate brochure download link.');
         return;
       }
-      if (res.data.tlcTag) {
-        setConfirmedTag(res.data.tlcTag);
+      if (res.data?.inquiryId || res.data?.tlcTag) {
+        setConfirmedTag(res.data.inquiryId || res.data.tlcTag || null);
       }
+      setToastMessage('Brochure ready — saved to your enquiries');
       setGateOpen(false);
       if (typeof window !== 'undefined') {
-        window.open(res.data.signedUrl, '_blank', 'noopener,noreferrer');
+        window.open(url, '_blank', 'noopener,noreferrer');
       }
     } catch (err) {
       setDownloadError(err instanceof Error ? err.message : 'Download failed.');
@@ -106,13 +111,26 @@ export const BrochurePreviewCarousel: React.FC<BrochurePreviewCarouselProps> = (
     }
   };
 
+  // Automatically resume brochure download once visitor logs in
+  useEffect(() => {
+    if (isLoggedIn && pendingDownloadAfterLoginRef.current) {
+      pendingDownloadAfterLoginRef.current = false;
+      void triggerSignedDownload();
+    }
+  }, [isLoggedIn]);
+
+  if (pages.length === 0 && !hasPrivatePdf) {
+    return null;
+  }
+
   const handleDownloadClick = () => {
     if (isLoggedIn) {
       void triggerSignedDownload();
       return;
     }
     setDownloadError(null);
-    setGateOpen(true);
+    pendingDownloadAfterLoginRef.current = true;
+    openAuthModal('signin');
   };
 
   const handleLeadSubmit = (e: React.FormEvent) => {
@@ -123,6 +141,46 @@ export const BrochurePreviewCarousel: React.FC<BrochurePreviewCarouselProps> = (
       company: leadCompany.trim() || undefined,
     });
   };
+
+  if (pages.length === 0 && hasPrivatePdf) {
+    return (
+      <section
+        aria-label="Project Brochure Download"
+        className="rounded-2xl border border-[#E6E3DD] bg-white dark:bg-[#171C20] dark:border-[#272E34] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3"
+      >
+        <div className="flex items-center gap-2.5">
+          <FileText className="w-5 h-5 text-[#E96932]" />
+          <div>
+            <h2 className="text-sm sm:text-base font-bold text-[#202629] dark:text-[#F5F5F2]">
+              Official Project Brochure
+            </h2>
+            <p className="text-xs text-[#646D72]">
+              {isLoggedIn ? 'Download the full PDF brochure.' : 'Sign in to download the full PDF brochure.'}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          disabled={downloading}
+          onClick={handleDownloadClick}
+          className="min-h-11 px-4 rounded-xl bg-[#E96932] text-[#121619] font-semibold text-xs sm:text-sm inline-flex items-center gap-2"
+        >
+          {downloading ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <Download className="w-4 h-4" />
+          )}
+          Download Brochure (PDF)
+        </button>
+        {toastMessage ? (
+          <p className="w-full text-xs font-semibold text-emerald-700">{toastMessage}</p>
+        ) : null}
+        {downloadError ? (
+          <p className="w-full text-xs font-semibold text-red-600">{downloadError}</p>
+        ) : null}
+      </section>
+    );
+  }
 
   return (
     <section
@@ -152,15 +210,18 @@ export const BrochurePreviewCarousel: React.FC<BrochurePreviewCarouselProps> = (
             ) : (
               <Download className="w-4 h-4" />
             )}
-            Download Full PDF Brochure
+            Download Brochure (PDF)
           </button>
         ) : null}
       </div>
 
-      {confirmedTag ? (
+      {toastMessage || confirmedTag ? (
         <p className="text-xs font-semibold text-emerald-700">
-          Brochure unlocked ({confirmedTag}) — your PDF download has started.
+          {toastMessage || `Brochure ready — saved to your enquiries${confirmedTag ? ` (${confirmedTag})` : ''}`}
         </p>
+      ) : null}
+      {downloadError ? (
+        <p className="text-xs font-semibold text-red-600">{downloadError}</p>
       ) : null}
 
       <div className="relative">

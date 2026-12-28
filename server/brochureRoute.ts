@@ -185,9 +185,25 @@ export function createBrochureRouter(deps: {
   resolvePrincipal: (req: Request) => Promise<AuthenticatedPrincipal | null>;
   loadProjects: () => Promise<DirectoryProject[]>;
   storageOverride?: BrochureStorageAdapter;
+  onBrochureInquiry?: (inquiry: {
+    inquiryId: string;
+    source: 'brochure_download';
+    projectId: string;
+    projectName: string;
+    userId: string;
+    name: string;
+    email: string;
+    phone: string;
+    timestamp: string;
+  }) => Promise<void> | void;
 }): Router {
   const router = Router();
   const inMemoryBundles = new Map<string, ProjectBrochureBundle>();
+  const recentMemberInquiries = new Map<
+    string,
+    { inquiryId: string; tlcTag: string; createdAtMs: number }
+  >();
+  const BROCHURE_INQUIRY_DEDUPE_MS = 24 * 60 * 60 * 1000;
   const storage = deps.storageOverride ?? createSupabaseStorageAdapter(deps.config);
 
   const loadBundle = async (projectId: string): Promise<ProjectBrochureBundle | null> => {
@@ -394,6 +410,10 @@ export function createBrochureRouter(deps: {
     const projectName = resolved?.project.officialName || projectId;
     const microMarket = resolved?.project.locality || '';
 
+    let inquiryId = '';
+    let deduplicated = false;
+    const bundle = await loadBundle(projectId);
+
     if (!isLoggedInMember) {
       const hasAnyLeadInput = Boolean(
         String(body.name || '').trim() || String(body.phone || '').trim()
@@ -401,7 +421,8 @@ export function createBrochureRouter(deps: {
       if (!hasAnyLeadInput) {
         res.status(401).json({
           ok: false,
-          message: 'Sign in or submit your name and WhatsApp number to download the full PDF brochure.',
+          code: 'LOGIN_REQUIRED',
+          message: 'Please log in to download the full PDF brochure.',
         });
         return;
       }
@@ -416,16 +437,26 @@ export function createBrochureRouter(deps: {
         return;
       }
 
+      if (!bundle || !bundle.privatePdfPath) {
+        res.status(404).json({
+          ok: false,
+          message: 'Original PDF brochure is not yet uploaded for this project.',
+        });
+        return;
+      }
+
       if (!tlcTag) tlcTag = generateTlcLeadTag();
+      inquiryId = tlcTag;
       if (deps.pool) {
         try {
-          await deps.pool.query(
+          const ins = await deps.pool.query<{ id: string }>(
             `INSERT INTO public.tlc_leads (
                tlc_tag, project_id, project_name, micro_market, page_url,
                requirement_type, carpet_area_band, fit_out, client_name, phone, intent, status
              )
              VALUES ($1,$2,$3,$4,$5,'Lease','Brochure Download','Furnished',$6,$7,'brochure_download','New')
-             ON CONFLICT (tlc_tag) DO NOTHING`,
+             ON CONFLICT (tlc_tag) DO NOTHING
+             RETURNING id::text`,
             [
               tlcTag,
               projectId,
@@ -436,20 +467,134 @@ export function createBrochureRouter(deps: {
               phone,
             ]
           );
+          if (ins.rows[0]?.id) inquiryId = ins.rows[0].id;
         } catch {
           // Non-fatal fallback
         }
       }
+    } else {
+      if (!bundle || !bundle.privatePdfPath) {
+        res.status(404).json({
+          ok: false,
+          message: 'Original PDF brochure is not yet uploaded for this project.',
+        });
+        return;
+      }
+
+      const pAny = principal as {
+        userId?: string;
+        id?: string;
+        email?: string;
+        name?: string;
+        fullName?: string;
+        phone?: string;
+        mobile?: string;
+      };
+      const memberUserId = String(pAny?.userId || pAny?.id || pAny?.email || 'member').trim();
+      const memberName = String(pAny?.fullName || pAny?.name || pAny?.email || 'TLC Member').trim();
+      const memberEmail = String(pAny?.email || '').trim();
+      const memberPhone =
+        normalizeIndianMobile(pAny?.phone || pAny?.mobile || '') ||
+        String(pAny?.phone || pAny?.mobile || '').trim();
+      const dedupeKey = `${memberUserId}:${projectId}`;
+      const nowMs = Date.now();
+      const cached = recentMemberInquiries.get(dedupeKey);
+
+      if (cached && nowMs - cached.createdAtMs < BROCHURE_INQUIRY_DEDUPE_MS) {
+        inquiryId = cached.inquiryId;
+        tlcTag = cached.tlcTag;
+        deduplicated = true;
+      } else {
+        let existingDbId: string | null = null;
+        let existingDbTag: string | null = null;
+        if (deps.pool) {
+          try {
+            const existing = await deps.pool.query<{ id: string; tlc_tag: string }>(
+              `SELECT id::text, tlc_tag
+               FROM public.tlc_leads
+               WHERE project_id = $1
+                 AND intent = 'brochure_download'
+                 AND created_at >= NOW() - INTERVAL '24 hours'
+                 AND (
+                   ($2 <> '' AND phone = $2)
+                   OR ($3 <> '' AND LOWER(client_name) = LOWER($3))
+                 )
+               ORDER BY created_at DESC
+               LIMIT 1`,
+              [projectId, memberPhone, memberName]
+            );
+            if (existing.rows[0]?.id) {
+              existingDbId = existing.rows[0].id;
+              existingDbTag = existing.rows[0].tlc_tag;
+            }
+          } catch {
+            // Non-fatal fallback
+          }
+        }
+
+        if (existingDbId) {
+          inquiryId = existingDbId;
+          tlcTag = existingDbTag || tlcTag || generateTlcLeadTag();
+          deduplicated = true;
+          recentMemberInquiries.set(dedupeKey, {
+            inquiryId,
+            tlcTag,
+            createdAtMs: nowMs,
+          });
+        } else {
+          if (!tlcTag) tlcTag = generateTlcLeadTag();
+          inquiryId = tlcTag;
+          if (deps.pool) {
+            try {
+              const ins = await deps.pool.query<{ id: string }>(
+                `INSERT INTO public.tlc_leads (
+                   tlc_tag, project_id, project_name, micro_market, page_url,
+                   requirement_type, carpet_area_band, fit_out, client_name, phone, intent, status
+                 )
+                 VALUES ($1,$2,$3,$4,$5,'Lease','Brochure Download','Furnished',$6,$7,'brochure_download','New')
+                 ON CONFLICT (tlc_tag) DO NOTHING
+                 RETURNING id::text`,
+                [
+                  tlcTag,
+                  projectId,
+                  projectName,
+                  microMarket,
+                  `/projects/${encodeURIComponent(String(req.params.slug || ''))}`,
+                  memberName,
+                  memberPhone || 'N/A',
+                ]
+              );
+              if (ins.rows[0]?.id) inquiryId = ins.rows[0].id;
+            } catch {
+              // Non-fatal fallback
+            }
+          }
+          recentMemberInquiries.set(dedupeKey, {
+            inquiryId,
+            tlcTag,
+            createdAtMs: nowMs,
+          });
+          await deps.onBrochureInquiry?.({
+            inquiryId,
+            source: 'brochure_download',
+            projectId,
+            projectName,
+            userId: memberUserId,
+            name: memberName,
+            email: memberEmail,
+            phone: memberPhone,
+            timestamp: new Date(nowMs).toISOString(),
+          });
+        }
+      }
     }
 
-    const bundle = await loadBundle(projectId);
-    if (!bundle || !bundle.privatePdfPath) {
-      res.status(404).json({
-        ok: false,
-        message: 'Original PDF brochure is not yet uploaded for this project.',
-      });
-      return;
-    }
+    const safeFileSlug =
+      projectName
+        .replace(/[^a-z0-9]+/gi, '-')
+        .replace(/^-|-$/g, '')
+        .toLowerCase() || projectId;
+    const fileName = `${safeFileSlug}-brochure.pdf`;
 
     let signedUrl = '';
     if (storage) {
@@ -469,6 +614,10 @@ export function createBrochureRouter(deps: {
     res.status(200).json({
       ok: true,
       signedUrl,
+      downloadUrl: signedUrl,
+      fileName,
+      inquiryId,
+      deduplicated,
       expiresInSeconds: BROCHURE_SIGNED_URL_TTL_SECONDS,
       ...(tlcTag ? { tlcTag } : {}),
     });

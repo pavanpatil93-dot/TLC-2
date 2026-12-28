@@ -3164,6 +3164,10 @@ export const tlcApi = {
     return apiRequest<{
       ok: boolean;
       signedUrl: string;
+      downloadUrl?: string;
+      fileName?: string;
+      inquiryId?: string;
+      deduplicated?: boolean;
       expiresInSeconds: number;
       tlcTag?: string;
     }>(`/api/projects/${encodeURIComponent(slugOrId)}/brochure-download`, {
