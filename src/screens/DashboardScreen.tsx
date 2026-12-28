@@ -1239,7 +1239,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             </div>
           </div>
         </div>
-        <div className="border-t border-white/15 px-5 py-4 text-xs text-[#C8CFD3] flex flex-wrap items-center justify-between gap-2"><span>© {new Date().getFullYear()} The Leasing Company</span><div className="flex items-center gap-4"><a href="/list-property" className="text-[#D4AF37] hover:underline font-semibold">List Property</a><span>theleasingcompany.in · Pune, India</span></div></div>
+        <div className="border-t border-white/15 px-5 py-4 text-xs text-[#C8CFD3] flex flex-wrap items-center justify-between gap-2"><span>© {new Date().getFullYear()} The Leasing Company</span><div className="flex items-center gap-4"><a href="/space-calculator" className="hover:text-[#D4AF37] font-medium">Space Calculator</a><a href="/list-property" className="text-[#D4AF37] hover:underline font-semibold">List Property</a><span>theleasingcompany.in · Pune, India</span></div></div>
       </footer>
       <RequirementMatcherModal
         open={matcherOpen}
