@@ -3,6 +3,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { applyPageSeoMeta } from '../utils/seoMeta';
 import { CascadingSearchBar } from '../components/CascadingSearchBar';
 import { RevealOnScroll, Tilt3DCard } from '../components/ui/MotionPrimitives';
+import { PropertyCompareDrawer } from '../components/PropertyCompareDrawer';
+import { saveShortlistIds } from '../utils/propertyShortlist';
 import {
   type CascadingFilterState,
   classifyItemPropertyType,
@@ -134,6 +136,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     resetFilter,
     compareIds,
     toggleCompare,
+    clearCompare,
     shortlistIds,
     toggleShortlist,
     clearShortlist,
@@ -616,6 +619,10 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
   useEffect(() => {
     return applyPageSeoMeta({ noindex: cascadingFilteredProperties.length === 0 });
   }, [cascadingFilteredProperties.length]);
+
+  useEffect(() => {
+    saveShortlistIds(compareIds);
+  }, [compareIds]);
 
   const shortlistedItems = useMemo(
     () => selectPublicShortlist(properties, shortlistIds).items,
@@ -1868,6 +1875,29 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
           </table>
         </div>
       )}
+      {!isStaff && compareIds.length > 0 ? (
+        <PropertyCompareDrawer
+          items={compareIds
+            .map((id) => properties.find((p) => p.id === id))
+            .filter((p): p is PropertyItem => Boolean(p))
+            .map((p) => ({
+              id: p.id,
+              propertyCode: p.propertyCode,
+              projectName: p.projectName,
+              location: p.location,
+              propertyType: p.propertyType,
+              transactionType: p.transactionType,
+              carpetAreaSqFt: p.carpetAreaSqFt,
+              builtUpAreaSqFt: p.builtUpAreaSqFt,
+              priceOrRent: p.priceOrRent,
+              priceSale: p.priceSale,
+              furnishing: p.furnishing,
+              canonicalUrl: `https://www.theleasingcompany.in/properties?q=${encodeURIComponent(p.propertyCode || p.id)}`,
+            }))}
+          onRemove={(id) => toggleCompare(id)}
+          onClear={clearCompare}
+        />
+      ) : null}
     </div>
   );
 };
