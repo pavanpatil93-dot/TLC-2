@@ -1,5 +1,6 @@
 import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { CascadingSearchBar } from '../components/CascadingSearchBar';
+import { AnimatedCounter, RevealOnScroll } from '../components/ui/MotionPrimitives';
 import {
   EMPTY_CASCADING_FILTERS,
   type CascadingFilterState,
@@ -752,16 +753,35 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   // ============================================================================
   return (
     <div className="space-y-3 sm:space-y-5">
-      <header className="flex flex-wrap items-center justify-between gap-2 px-1 py-1 sm:py-0">
-        <div className="min-w-0">
-          <span className="inline-flex items-center rounded-full border border-[#E6E3DD] dark:border-[#2F373D] bg-[#FFF8F4] dark:bg-[#1E1916] px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-[#B84514] dark:text-[#F48A5D] mb-1.5">
-            India&apos;s First &amp; Only Commercial Property Portal
-          </span>
-          <h1 className="text-2xl leading-tight sm:text-2xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">Commercial properties in Pune</h1>
-          <p className="mt-0.5 text-xs sm:text-sm text-[#646D72] dark:text-[#9AA3A8]">Lease, buy, projects and coworking across Pune.</p>
-        </div>
-
-      </header>
+      <RevealOnScroll>
+        <header className="tlc-hero-depth rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] px-4 py-4 sm:px-6 sm:py-5 flex flex-wrap items-center justify-between gap-4 shadow-sm">
+          <div className="relative z-10 min-w-0 max-w-xl">
+            <span className="inline-flex items-center rounded-full border border-[#E6E3DD] dark:border-[#2F373D] bg-[#FFF8F4] dark:bg-[#1E1916] px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-[#B84514] dark:text-[#F48A5D] mb-1.5">
+              India&apos;s First &amp; Only Commercial Property Portal
+            </span>
+            <h1 className="text-2xl leading-tight sm:text-3xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">Commercial properties in Pune</h1>
+            <p className="mt-1 text-xs sm:text-sm text-[#646D72] dark:text-[#9AA3A8]">Lease, buy, projects and coworking across Pune.</p>
+          </div>
+          <div className="relative z-10 flex flex-wrap items-center gap-2.5">
+            <div className="tlc-glass-badge rounded-xl px-3.5 py-2 min-w-[104px]">
+              <span className="block text-base sm:text-lg font-bold text-[#202629] dark:text-[#F5F5F2] leading-tight">
+                <AnimatedCounter value={Math.max(projects.length, 0)} suffix={projects.length > 0 ? '+' : ''} />
+              </span>
+              <span className="block text-[10.5px] font-medium text-[#646D72] dark:text-[#9AA3A8]">
+                Commercial Projects
+              </span>
+            </div>
+            <div className="tlc-glass-badge tlc-glass-badge--delayed rounded-xl px-3.5 py-2 min-w-[104px]">
+              <span className="block text-base sm:text-lg font-bold text-[#E96932] leading-tight">
+                <AnimatedCounter value={Math.max(properties.length, 0)} />
+              </span>
+              <span className="block text-[10.5px] font-medium text-[#646D72] dark:text-[#9AA3A8]">
+                Verified Listings
+              </span>
+            </div>
+          </div>
+        </header>
+      </RevealOnScroll>
       <nav aria-label="Quick discovery shortcuts" className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         {(
           [
@@ -775,7 +795,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             key={shortcut.label}
             type="button"
             onClick={shortcut.onClick}
-            className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] px-3 py-2 text-left hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
+            className="tlc-cta-glow active:scale-[0.98] flex min-h-11 items-center justify-between gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] px-3 py-2 text-left hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
           >
             <span className="min-w-0">
               <span className="block text-xs sm:text-sm font-bold text-[#202629] dark:text-[#F5F5F2] truncate">{shortcut.label}</span>

@@ -2,6 +2,7 @@ import { apiRequest } from '../lib/apiClient';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { applyPageSeoMeta } from '../utils/seoMeta';
 import { CascadingSearchBar } from '../components/CascadingSearchBar';
+import { RevealOnScroll, Tilt3DCard } from '../components/ui/MotionPrimitives';
 import {
   type CascadingFilterState,
   classifyItemPropertyType,
@@ -692,23 +693,26 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     (minPowerLoadKw !== null ? 1 : 0) +
     (parkingOnly ? 1 : 0);
 
-  const chip = (selected:boolean) => `min-h-11 rounded-lg border px-3 py-2 text-xs sm:text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932] ${selected?'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]':'border-[#E6E3DD] dark:border-[#343D44] hover:border-[#E96932]'}`;
+  const chip = (selected:boolean) => `active:scale-[0.98] transition-all min-h-11 rounded-lg border px-3 py-2 text-xs sm:text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932] ${selected?'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]':'border-[#E6E3DD] dark:border-[#343D44] hover:border-[#E96932]'}`;
   const renderPropertyCards = (gridClassName: string) => (
     <div className={gridClassName}>
-      {displayedProperties.map((p) => (
-        <PropertyCard
-          key={p.id}
-          property={p}
-          areaBasis={AreaRateBasis.BUILT_UP}
-          isCompared={compareIds.includes(p.id)}
-          isShortlisted={shortlistIds.includes(p.id)}
-          revealPhones={canRevealPhones}
-          onOpenDetail={() => onOpenProperty(p)}
-          onToggleCompare={() => toggleCompare(p.id)}
-          onToggleShortlist={() => toggleShortlist(p.id)}
-          onToggleFavorite={() => toggleFavorite(p.id)}
-          onShareWhatsApp={() => onShareProperties([p])}
-        />
+      {displayedProperties.map((p, idx) => (
+        <RevealOnScroll key={p.id} delayMs={Math.min(idx % 6, 5) * 45}>
+          <Tilt3DCard className="rounded-2xl tlc-img-zoom">
+            <PropertyCard
+              property={p}
+              areaBasis={AreaRateBasis.BUILT_UP}
+              isCompared={compareIds.includes(p.id)}
+              isShortlisted={shortlistIds.includes(p.id)}
+              revealPhones={canRevealPhones}
+              onOpenDetail={() => onOpenProperty(p)}
+              onToggleCompare={() => toggleCompare(p.id)}
+              onToggleShortlist={() => toggleShortlist(p.id)}
+              onToggleFavorite={() => toggleFavorite(p.id)}
+              onShareWhatsApp={() => onShareProperties([p])}
+            />
+          </Tilt3DCard>
+        </RevealOnScroll>
       ))}
     </div>
   );

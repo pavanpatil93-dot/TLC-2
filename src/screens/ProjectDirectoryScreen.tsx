@@ -18,6 +18,7 @@ import {
 import { DirectoryProject, PropertyItem, UserRole } from '../types/tlc';
 import { useTlcStore } from '../store/useTlcStore';
 import { ProjectCard, type ProjectCardAdminOverlay } from '../components/ProjectCard';
+import { RevealOnScroll, Tilt3DCard } from '../components/ui/MotionPrimitives';
 import { isInternalStaffRole } from '../utils/permissions';
 import {
   buildPublicDirectoryEntries,
@@ -1018,24 +1019,27 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
             </div>
           ) : viewMode === 'grid' ? (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              {visibleEntries.map((entry) => (
-                <ProjectCard
-                  key={entry.project.id}
-                  project={entry.project}
-                  cardMedia={entry.cardMedia}
-                  telemetry={entry.telemetry}
-                  safeDeveloperName={entry.safeDeveloperName}
-                  safeReraNumber={entry.safeReraNumber}
-                  isVerified={entry.isVerifiedBadgeVisible}
-                  layout="grid"
-                  adminOverlay={buildCardAdminOverlay(entry)}
-                  compareSelected={compareIds.includes(entry.project.id)}
-                  compareDisabled={compareIds.length >= 3}
-                  onToggleCompare={() => toggleCompareProject(entry.project.id)}
-                  onViewProperties={() => openProjectToSection(entry.project, 'tlc-project-units')}
-                  onRequestInventory={() => openProjectToSection(entry.project, 'tlc-project-enquiry')}
-                  onOpenFullPage={() => openProjectPage(entry.project)}
-                />
+              {visibleEntries.map((entry, idx) => (
+                <RevealOnScroll key={entry.project.id} delayMs={Math.min(idx % 6, 5) * 45}>
+                  <Tilt3DCard className="rounded-2xl tlc-img-zoom">
+                    <ProjectCard
+                      project={entry.project}
+                      cardMedia={entry.cardMedia}
+                      telemetry={entry.telemetry}
+                      safeDeveloperName={entry.safeDeveloperName}
+                      safeReraNumber={entry.safeReraNumber}
+                      isVerified={entry.isVerifiedBadgeVisible}
+                      layout="grid"
+                      adminOverlay={buildCardAdminOverlay(entry)}
+                      compareSelected={compareIds.includes(entry.project.id)}
+                      compareDisabled={compareIds.length >= 3}
+                      onToggleCompare={() => toggleCompareProject(entry.project.id)}
+                      onViewProperties={() => openProjectToSection(entry.project, 'tlc-project-units')}
+                      onRequestInventory={() => openProjectToSection(entry.project, 'tlc-project-enquiry')}
+                      onOpenFullPage={() => openProjectPage(entry.project)}
+                    />
+                  </Tilt3DCard>
+                </RevealOnScroll>
               ))}
             </div>
           ) : (
