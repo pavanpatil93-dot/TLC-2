@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Building2,
   CheckCircle2,
+  ExternalLink,
   FileCheck2,
   FileQuestion,
   Image as ImageIcon,
@@ -13,7 +15,14 @@ import {
 } from 'lucide-react';
 import { tlcApi, type AdminManagedUserRecord } from '../lib/apiClient';
 import { useTlcStore } from '../store/useTlcStore';
-import { ArchiveStatus, UserRole } from '../types/tlc';
+import {
+  ArchiveStatus,
+  AvailabilityStatus,
+  UserRole,
+  VerificationStatus,
+  type PropertyItem,
+} from '../types/tlc';
+import { findSilentDuplicateUnitMatches } from '../utils/aiPropertyParser';
 import { WhatsappIntakeQueuePanel } from './WhatsappIntakeQueuePanel';
 
 type ApprovalTab =
@@ -87,6 +96,7 @@ export const SuperAdminApprovalsCenter: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notesById, setNotesById] = useState<Record<string, string>>({});
+  const [mapProjectById, setMapProjectById] = useState<Record<string, string>>({});
   const [statusFilter, setStatusFilter] = useState<'pending' | 'all'>('pending');
 
   const isSuperAdmin = activeAccount.role === UserRole.SUPER_ADMIN;
@@ -380,6 +390,158 @@ export const SuperAdminApprovalsCenter: React.FC = () => {
     await reviewPropertySubmission(propId, decision, note || undefined);
     setBusyId(null);
     await refreshAdminSummary();
+  };
+
+  const handleMapUnlistedAndPublish = async (p: PropertyItem) => {
+    const targetId = mapProjectById[p.id];
+    const target = projects.find((pr) => pr.id === targetId);
+    if (!target) {
+      notify('Select an existing project from the dropdown before mapping.', 'warning');
+      return;
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    setBusyId(p.id);
+    const res = await tlcApi.updateProperty(
+      p.id,
+      {
+        projectId: target.id,
+        projectName: target.officialName,
+        location: target.locality || p.location,
+        unlistedProjectName: '',
+        approvalStatus: 'Approved',
+        verificationStatus: VerificationStatus.VERIFIED,
+        availabilityStatus: AvailabilityStatus.AVAILABLE,
+        lastVerifiedDate: today,
+        verifiedBy: activeAccount.name,
+      },
+      true,
+      { confirmDistinctUnit: true }
+    );
+    setBusyId(null);
+    if (res.ok) {
+      notify(`Mapped ${p.propertyCode} to ${target.officialName} and published live.`, 'success');
+      await Promise.all([refreshLiveWorkspace(false), refreshAdminSummary()]);
+    } else {
+      notify(res.message || 'Could not map and publish listing.', 'warning');
+    }
+  };
+
+  const handleCreateProjectAndPublish = async (p: PropertyItem) => {
+    const officialName = (p.unlistedProjectName || p.projectName || '').trim();
+    const locality = (p.location || 'Pune').trim();
+    if (!officialName) {
+      notify('Missing project name on this submission.', 'warning');
+      return;
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    setBusyId(p.id);
+    const draftRes = await tlcApi.createAdminProjectDraft({
+      officialName,
+      locality,
+      developerName: p.developerName?.trim() || 'Developer TBD',
+      constructionStatus: 'Ready to Move',
+    });
+    const createdProject = draftRes.data?.project;
+    if (!draftRes.ok || !createdProject?.id) {
+      setBusyId(null);
+      notify(draftRes.message || 'Could not create new project draft.', 'warning');
+      return;
+    }
+    const pubRes = await tlcApi.publishAdminProjectDraft(createdProject.id);
+    if (!pubRes.ok) {
+      setBusyId(null);
+      notify(pubRes.message || 'Project draft created, but could not publish it yet.', 'warning');
+      return;
+    }
+    const mapRes = await tlcApi.updateProperty(
+      p.id,
+      {
+        projectId: createdProject.id,
+        projectName: createdProject.officialName,
+        location: createdProject.locality,
+        unlistedProjectName: '',
+        approvalStatus: 'Approved',
+        verificationStatus: VerificationStatus.VERIFIED,
+        availabilityStatus: AvailabilityStatus.AVAILABLE,
+        lastVerifiedDate: today,
+        verifiedBy: activeAccount.name,
+      },
+      true,
+      { confirmDistinctUnit: true }
+    );
+    setBusyId(null);
+    if (mapRes.ok) {
+      notify(`Created ${createdProject.officialName}, published it, and published ${p.propertyCode}.`, 'success');
+      await Promise.all([refreshLiveWorkspace(false), refreshAdminSummary()]);
+    } else {
+      notify(mapRes.message || 'Project published, but could not link & publish the unit.', 'warning');
+    }
+  };
+
+  const handleMergeDuplicateProperty = async (p: PropertyItem, match: PropertyItem) => {
+    setBusyId(p.id);
+    const mergePatch: Partial<PropertyItem> = {};
+    if (p.remarks?.trim()) {
+      mergePatch.remarks = [match.remarks?.trim(), `Merged from ${p.propertyCode}: ${p.remarks.trim()}`]
+        .filter(Boolean)
+        .join(' | ');
+    }
+    if (!match.googleMapsUrl && p.googleMapsUrl) {
+      mergePatch.googleMapsUrl = p.googleMapsUrl;
+    }
+    if ((!match.carpetAreaSqFt || match.carpetAreaSqFt <= 0) && p.carpetAreaSqFt > 0) {
+      mergePatch.carpetAreaSqFt = p.carpetAreaSqFt;
+    }
+    if ((!match.builtUpAreaSqFt || match.builtUpAreaSqFt <= 0) && p.builtUpAreaSqFt && p.builtUpAreaSqFt > 0) {
+      mergePatch.builtUpAreaSqFt = p.builtUpAreaSqFt;
+    }
+    if (Object.keys(mergePatch).length > 0) {
+      const patchRes = await tlcApi.updateProperty(match.id, mergePatch, false);
+      if (!patchRes.ok) {
+        setBusyId(null);
+        notify(patchRes.message || 'Could not merge details into existing listing.', 'warning');
+        return;
+      }
+    }
+    await reviewPropertySubmission(p.id, 'Rejected', getNote(p.id) || `Merged into ${match.propertyCode}`);
+    await tlcApi.archiveProperty(p.id, true).catch(() => undefined);
+    setBusyId(null);
+    notify(`Merged details into ${match.propertyCode} and archived ${p.propertyCode}.`, 'success');
+    await Promise.all([refreshLiveWorkspace(false), refreshAdminSummary()]);
+  };
+
+  const handleApproveDistinctDuplicate = async (p: PropertyItem) => {
+    const today = new Date().toISOString().slice(0, 10);
+    setBusyId(p.id);
+    const res = await tlcApi.updateProperty(
+      p.id,
+      {
+        approvalStatus: 'Approved',
+        verificationStatus: VerificationStatus.VERIFIED,
+        availabilityStatus: AvailabilityStatus.AVAILABLE,
+        lastVerifiedDate: today,
+        verifiedBy: activeAccount.name,
+        approvalNote: getNote(p.id) || 'Approved both as distinct unit listings',
+      },
+      true,
+      { confirmDistinctUnit: true }
+    );
+    setBusyId(null);
+    if (res.ok) {
+      notify(`Approved ${p.propertyCode} alongside existing listing.`, 'success');
+      await Promise.all([refreshLiveWorkspace(false), refreshAdminSummary()]);
+    } else {
+      notify(res.message || 'Could not approve listing.', 'warning');
+    }
+  };
+
+  const handleRejectAndArchiveDuplicate = async (p: PropertyItem) => {
+    setBusyId(p.id);
+    await reviewPropertySubmission(p.id, 'Rejected', getNote(p.id) || 'Duplicate unit listing');
+    await tlcApi.archiveProperty(p.id, true).catch(() => undefined);
+    setBusyId(null);
+    notify(`Rejected and archived duplicate ${p.propertyCode}.`, 'success');
+    await Promise.all([refreshLiveWorkspace(false), refreshAdminSummary()]);
   };
 
   const handleReviewMedia = async (
@@ -802,28 +964,145 @@ export const SuperAdminApprovalsCenter: React.FC = () => {
                 <div className="space-y-2">
                   <h3 className="font-bold">Pending Property Listings ({pendingProperties.length})</h3>
                   <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32] rounded-lg border border-[#E6E3DD] dark:border-[#272E34] px-3">
-                    {pendingProperties.slice(0, 12).map((p) => (
-                      <div key={p.id} className="py-2.5 space-y-2">
-                        <div>
-                          <span className="font-bold">{p.projectName}</span> · <span className="font-mono-num">{p.propertyCode}</span>
-                          <div className="text-[#646D72] dark:text-[#9AA3A8]">
-                            {p.location} · {p.propertyType} · By {p.submittedByName || 'Partner'} ({p.submittedByRole || 'User'})
+                    {pendingProperties.slice(0, 12).map((p) => {
+                      const isUnlistedProject = Boolean(
+                        p.unlistedProjectName?.trim() || (!p.projectId && !p.isStandaloneProperty)
+                      );
+                      const dupMatches = findSilentDuplicateUnitMatches(p, properties);
+                      const firstMatch = dupMatches[0];
+                      const activeProjects = projects.filter(
+                        (pr) => pr.publicationState !== 'Draft' && pr.publicationState !== 'Archived'
+                      );
+                      return (
+                        <div key={p.id} className="py-3 space-y-2.5">
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-bold">{p.projectName}</span>
+                              <span>·</span>
+                              <span className="font-mono-num">{p.propertyCode}</span>
+                              {isUnlistedProject && (
+                                <span
+                                  data-unlisted-project-badge="true"
+                                  className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-200 text-[10px] font-bold"
+                                >
+                                  Unlisted Project
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[#646D72] dark:text-[#9AA3A8]">
+                              {p.location} · {p.propertyType} · By {p.submittedByName || 'Partner'} ({p.submittedByRole || 'User'})
+                            </div>
+                            {p.googleMapsUrl && (
+                              <a
+                                href={p.googleMapsUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#C84E1D] dark:text-[#F48A5D] underline"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                <span>Google Maps Link</span>
+                              </a>
+                            )}
+                          </div>
+
+                          {isUnlistedProject && (
+                            <div className="rounded-lg border border-amber-300 dark:border-amber-700/70 bg-amber-50/70 dark:bg-[#2C200B] p-2.5 space-y-2">
+                              <div className="text-[11px] font-semibold text-amber-950 dark:text-amber-100">
+                                Resolve Unlisted Project{p.unlistedProjectName ? `: ${p.unlistedProjectName}` : ''}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <select
+                                  aria-label={`Map ${p.propertyCode} to existing project`}
+                                  value={mapProjectById[p.id] || ''}
+                                  onChange={(e) =>
+                                    setMapProjectById((prev) => ({ ...prev, [p.id]: e.target.value }))
+                                  }
+                                  className="flex-1 min-w-[180px] min-h-9 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-[#121619] px-2.5 text-xs"
+                                >
+                                  <option value="">Map to Existing Project…</option>
+                                  {activeProjects.map((pr) => (
+                                    <option key={pr.id} value={pr.id}>
+                                      {pr.officialName} ({pr.locality})
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  disabled={busyId === p.id || !mapProjectById[p.id]}
+                                  onClick={() => void handleMapUnlistedAndPublish(p)}
+                                  className="min-h-9 px-3 rounded-lg bg-[#202629] text-white dark:bg-[#F5F5F2] dark:text-[#121619] text-xs font-semibold disabled:opacity-45"
+                                >
+                                  Map &amp; Publish
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyId === p.id}
+                                  onClick={() => void handleCreateProjectAndPublish(p)}
+                                  className="min-h-9 px-3 rounded-lg bg-[#E96932] text-[#121619] text-xs font-bold disabled:opacity-45"
+                                >
+                                  Create New Project &amp; Publish
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {firstMatch && (
+                            <div
+                              role="alert"
+                              data-silent-duplicate-banner="true"
+                              className="rounded-lg border border-yellow-400 bg-yellow-50 dark:bg-[#2B240E] p-2.5 space-y-2 text-xs"
+                            >
+                              <div className="flex items-start gap-1.5 font-semibold text-yellow-950 dark:text-yellow-100">
+                                <AlertTriangle className="w-4 h-4 text-yellow-700 dark:text-yellow-400 shrink-0 mt-0.5" />
+                                <span>
+                                  Possible Duplicate: Matches existing {firstMatch.projectName} Unit{' '}
+                                  {firstMatch.unitNumber || firstMatch.propertyCode} ({firstMatch.propertyCode})
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={busyId === p.id}
+                                  onClick={() => void handleMergeDuplicateProperty(p, firstMatch)}
+                                  className="min-h-9 px-2.5 rounded-lg border border-yellow-600 text-yellow-950 dark:text-yellow-100 font-semibold disabled:opacity-45"
+                                >
+                                  Merge Details
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyId === p.id}
+                                  onClick={() => void handleApproveDistinctDuplicate(p)}
+                                  className="min-h-9 px-2.5 rounded-lg bg-[#16A34A] text-white font-semibold disabled:opacity-45"
+                                >
+                                  Approve Both
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyId === p.id}
+                                  onClick={() => void handleRejectAndArchiveDuplicate(p)}
+                                  className="min-h-9 px-2.5 rounded-lg border border-red-300 text-red-700 dark:text-red-300 font-semibold disabled:opacity-45"
+                                >
+                                  Reject / Archive
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              value={notesById[p.id] || ''}
+                              onChange={(e) => setNotesById((prev) => ({ ...prev, [p.id]: e.target.value }))}
+                              placeholder="Review note or requested documents/photos"
+                              className="flex-1 min-w-[200px] min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3"
+                            />
+                            <button type="button" disabled={busyId === p.id} onClick={() => void handleReviewProperty(p.id, 'Approved')} className="min-h-10 px-3 rounded-lg bg-[#16A34A] text-white font-semibold">Approve</button>
+                            <button type="button" disabled={busyId === p.id} onClick={() => void handleReviewProperty(p.id, 'Returned for Correction')} className="min-h-10 px-3 rounded-lg border border-amber-400 text-amber-800 dark:text-amber-300 font-semibold">Request Documents</button>
+                            <button type="button" disabled={busyId === p.id} onClick={() => void handleReviewProperty(p.id, 'Rejected')} className="min-h-10 px-3 rounded-lg border border-red-300 text-red-700 font-semibold">Reject</button>
                           </div>
                         </div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <input
-                            type="text"
-                            value={notesById[p.id] || ''}
-                            onChange={(e) => setNotesById((prev) => ({ ...prev, [p.id]: e.target.value }))}
-                            placeholder="Review note or requested documents/photos"
-                            className="flex-1 min-w-[200px] min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3"
-                          />
-                          <button type="button" disabled={busyId === p.id} onClick={() => void handleReviewProperty(p.id, 'Approved')} className="min-h-10 px-3 rounded-lg bg-[#16A34A] text-white font-semibold">Approve</button>
-                          <button type="button" disabled={busyId === p.id} onClick={() => void handleReviewProperty(p.id, 'Returned for Correction')} className="min-h-10 px-3 rounded-lg border border-amber-400 text-amber-800 dark:text-amber-300 font-semibold">Request Documents</button>
-                          <button type="button" disabled={busyId === p.id} onClick={() => void handleReviewProperty(p.id, 'Rejected')} className="min-h-10 px-3 rounded-lg border border-red-300 text-red-700 font-semibold">Reject</button>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}

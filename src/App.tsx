@@ -151,11 +151,15 @@ export const TlcWorkspaceRouter: React.FC = () => {
   };
 
   const renderScreen = () => {
-    if (
-      typeof window !== 'undefined' &&
-      /^\/(intake\/share|share-intake|intake)(?:\/|$)/i.test(window.location.pathname)
-    ) {
-      return <ShareIntakeScreen />;
+    if (typeof window !== 'undefined') {
+      const path = window.location.pathname;
+      if (/^\/(add-listing|add-property|project-intake|post-property)(?:\/|$)/i.test(path)) {
+        window.history.replaceState(null, '', `/share-intake${window.location.search}`);
+        return <ShareIntakeScreen />;
+      }
+      if (/^\/(intake\/share|share-intake|intake|add)(?:\/|$)/i.test(path)) {
+        return <ShareIntakeScreen />;
+      }
     }
     switch (route) {
       case 'share-intake':

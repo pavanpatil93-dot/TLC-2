@@ -26,6 +26,8 @@ export interface CreateAiRouterDeps {
   clientOverride?: GeminiInteractionsClient;
   /** Optional auth middleware injected by ChatGPT's server/app.ts (e.g., requireAuth + staff/submitter role check). */
   authMiddleware?: (req: Request, res: Response, next: NextFunction) => void;
+  /** Optional auth override solely for POST /extract-share-intake so brokers/owners/developers can extract drafts. */
+  extractShareIntakeAuthMiddleware?: (req: Request, res: Response, next: NextFunction) => void;
   /** Optional rate-limit key resolver (e.g., req.auth?.userId || req.ip). */
   getRateLimitKey?: (req: Request) => string;
   /** Optional async providers for duplicate & matching checks against live Postgres inventory/projects. */
@@ -75,7 +77,19 @@ export function createAiRouter(deps: CreateAiRouterDeps = {}): Router {
 
   router.use(express.json({ limit: '16mb' }));
 
-  if (deps.authMiddleware) {
+  if (deps.extractShareIntakeAuthMiddleware) {
+    router.use((req, res, next) => {
+      if (req.path === '/extract-share-intake') {
+        deps.extractShareIntakeAuthMiddleware!(req, res, next);
+        return;
+      }
+      if (deps.authMiddleware) {
+        deps.authMiddleware(req, res, next);
+        return;
+      }
+      next();
+    });
+  } else if (deps.authMiddleware) {
     router.use(deps.authMiddleware);
   }
 

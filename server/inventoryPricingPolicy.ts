@@ -6,6 +6,14 @@ type Input = Record<string,unknown>;
 const owns=(o:Input,k:string)=>Object.prototype.hasOwnProperty.call(o,k);
 const positive=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>0&&v<=Number.MAX_SAFE_INTEGER;
 const kinds:readonly CommercialPriceKind[]=['lease','sale','pre-leased'];
+export function isWithinRoundingTolerance(
+  a: number,
+  b: number,
+  toleranceRatio = 0.02
+): boolean {
+  if (!positive(a) || !positive(b)) return false;
+  return Math.abs(a - b) / Math.max(a, b) <= toleranceRatio;
+}
 // kind and unitEvidence must be resolved from trusted server context, never a client marker.
 // This policy treats INR inputs as literal rupees, and never guesses lakhs/crores.
 export function validateCommercialAskingPrice(kind:CommercialPriceKind,raw:unknown,unitEvidence:'INR'|'unresolved'):PriceDecision {
@@ -19,7 +27,10 @@ export function validateCommercialAskingPrice(kind:CommercialPriceKind,raw:unkno
   const secondary=kind==='lease'?'priceSale':'rent';
   if(!positive(input.priceOrRent))return reject('invalid-primary-amount');
   const amount=input.priceOrRent;
-  if(owns(input,primary)&&input[primary]!==amount)return reject('conflicting-primary-amount');
+  if(owns(input,primary)&&(!positive(input[primary])||!isWithinRoundingTolerance(input[primary],amount,0.02)))return reject('conflicting-primary-amount');
+  if(owns(input,'areaSqFt')&&owns(input,'psf')&&positive(input.areaSqFt)&&positive(input.psf)){
+    if(!isWithinRoundingTolerance(input.areaSqFt*input.psf,amount,0.02))return reject('conflicting-psf-amount');
+  }
   if(kind!=='pre-leased'&&owns(input,secondary)&&input[secondary]!==null)return reject('unexpected-secondary-amount');
   let monthlyRent:number|null=null;
   if(kind==='pre-leased'&&owns(input,'rent')&&input.rent!==null){

@@ -257,7 +257,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
           {
             label: 'More & Tools',
             items: [
-              { id: 'upload', label: 'Post Property', icon: Upload },
+              { id: 'share-intake', label: '+ Add / Intake', icon: Upload },
               { id: 'pipeline', label: 'My Deals & Brokerage', icon: Briefcase },
               {
                 id: 'reverification',
@@ -286,6 +286,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               label: 'Developer Workspace',
               items: [
                 { id: 'role-dashboard', label: 'Dashboard', icon: LayoutDashboard },
+                { id: 'share-intake', label: '+ Add / Intake', icon: Upload },
                 { id: 'projects', label: 'My Projects', icon: Building2 },
                 {
                   id: 'my-listings',
@@ -315,7 +316,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             label: 'Owner Workspace',
             items: [
               { id: 'role-dashboard', label: 'Owner Dashboard', icon: LayoutDashboard },
-              { id: 'upload', label: 'Post Property', icon: Upload },
+              { id: 'share-intake', label: 'List My Property', icon: Upload },
               {
                 id: 'my-listings',
                 label: 'My Listings',
@@ -437,7 +438,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
     explore: effectiveRole === 'broker' || isAdminView ? 'Confirmed Inventory' : 'Explore Properties',
     reverification: 'Reverification Required Inventory',
     upload: isAdminView ? 'Manual Unit Entry' : 'Post Property',
-    'share-intake': 'Share Intake & Queue',
+    'share-intake': isAdminView ? 'Share Intake & Queue' : activeAccount.role === UserRole.OWNER ? 'List My Property' : '+ Add / Intake',
     'my-listings': activeAccount.role === UserRole.DEVELOPER ? 'Unit Stock' : 'My Property Listings',
     'tlc-connect': 'TLC Connect',
     enquiries:
@@ -498,7 +499,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
           ['role-dashboard', 'Dashboard'],
           ['my-listings', 'My Listings'],
           ['enquiries', 'Enquiries'],
-          ['upload', 'Post Property'],
+          ['share-intake', 'List Property'],
         ];
       case 'admin':
         return [
@@ -544,7 +545,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
       handleNav('enquiries');
       return;
     }
-    if (isAdminView && canAccessRoute(activeAccount.role, 'share-intake')) {
+    if (canAccessRoute(activeAccount.role, 'share-intake')) {
       handleNav('share-intake');
       return;
     }

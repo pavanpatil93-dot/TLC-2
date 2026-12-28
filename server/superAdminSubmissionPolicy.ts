@@ -20,7 +20,7 @@ type Result = { ok: true; patch: Partial<PropertyItem>; requestedProjectId?: str
   draftRequested: boolean; ignoredFields: string[] } | { ok: false; field: string };
 
 const textFields = [
-  'projectName','location','towerName','unitNumber','floor','propertyType','subType','depositText',
+  'projectName','unlistedProjectName','location','towerName','unitNumber','floor','propertyType','subType','depositText',
   'possession','ownerName','ownerPhone','brokerName','brokerPhone','remarks','parking','tenantName',
   'escalationText','maintenanceText','brochureName','developerName','fsiPotential','zoningType',
   'pantryStatus','powerBackupStatus','waterSupplyStatus','fireNocStatus','occupancyCertificateStatus','societyNocStatus',
@@ -111,6 +111,11 @@ export function sanitizeNonAdminPropertyPayload(raw:unknown,ctx:Context):Result 
   if(own(raw,'buildingGrade')) {
     if(!['Grade A+','Grade A','Grade B','Boutique'].some(v=>v===raw.buildingGrade)) return {ok:false,field:'buildingGrade'};
     accept('buildingGrade',raw.buildingGrade);
+  }
+  if(own(raw,'isStandaloneProperty')) {
+    if(typeof raw.isStandaloneProperty==='boolean') accept('isStandaloneProperty',raw.isStandaloneProperty);
+    else if(raw.isStandaloneProperty===null) accept('isStandaloneProperty',undefined);
+    else return {ok:false,field:'isStandaloneProperty'};
   }
   if(own(raw,'gstApplicable')) {
     if(raw.gstApplicable===null) accept('gstApplicable',undefined);

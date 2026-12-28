@@ -889,10 +889,10 @@ export function computeUnitLiveMetrics(unit: ParsedPropertyUnit): UnitLiveMetric
 
   const discrepancyWarnings: string[] = [];
 
-  // 1. Quoted package vs. itemized total mismatch (> 1% gap)
+  // 1. Quoted package vs. itemized total mismatch (> 2% rounding tolerance)
   if (quotedTotal !== null && itemizedTotal !== null && quotedTotal > 0) {
     const diff = Math.abs(quotedTotal - itemizedTotal);
-    if (diff / quotedTotal > 0.01) {
+    if (diff / quotedTotal > 0.02) {
       discrepancyWarnings.push(
         `Package (${Math.round(quotedTotal).toLocaleString('en-IN')}) differs from itemized total (${Math.round(itemizedTotal).toLocaleString('en-IN')})`
       );
@@ -1155,4 +1155,79 @@ export function removeLocalReviewDraft(id: string): ShareIntakeDraftRecord[] {
     // ignore storage quota errors
   }
   return next;
+}
+
+export interface SilentDuplicateCandidate {
+  id?: string;
+  projectId?: string | null;
+  projectName?: string | null;
+  location?: string | null;
+  unitNumber?: string | null;
+  transactionType?: string | null;
+  tab?: string | null;
+  portfolio?: string | null;
+  archiveStatus?: string | null;
+  propertyCode?: string | null;
+}
+
+function normalizeDupToken(raw: string | null | undefined): string {
+  return String(raw || '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/\b(?:unit|office|shop|showroom|flat|suite|no\.?|number)\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, '')
+    .trim();
+}
+
+function normalizeTxGroup(tx?: string | null, tab?: string | null): 'lease' | 'sale' | '' {
+  const combined = `${tx || ''} ${tab || ''}`.toLowerCase();
+  if (!combined.trim()) return '';
+  if (/pre[\s-]*leased|sale|out|outright|resale/.test(combined)) return 'sale';
+  if (/lease|rent/.test(combined)) return 'lease';
+  return '';
+}
+
+/**
+ * Silent admin-only duplicate detector matching:
+ * (project_id or normalized project_name) + normalized unit_number + transaction group (lease vs sale/pre-leased).
+ */
+export function findSilentDuplicateUnitMatches<T extends SilentDuplicateCandidate>(
+  candidate: SilentDuplicateCandidate,
+  existingProperties: readonly T[]
+): T[] {
+  const candUnit = normalizeDupToken(candidate.unitNumber);
+  if (!candUnit || candUnit === 'na' || candUnit === 'tbd' || candUnit === 'flexible') return [];
+
+  const candTx = normalizeTxGroup(candidate.transactionType, candidate.tab);
+  if (!candTx) return [];
+
+  const candPid = (candidate.projectId || '').trim().toLowerCase();
+  const candProjName = (candidate.projectName || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '')
+    .trim();
+  if (!candPid && !candProjName) return [];
+
+  return existingProperties.filter((item) => {
+    if (candidate.id && item.id === candidate.id) return false;
+    if (item.archiveStatus === 'Archived') return false;
+    if (item.portfolio && item.portfolio !== 'Commercial') return false;
+
+    const itemTx = normalizeTxGroup(item.transactionType, item.tab);
+    if (!itemTx || itemTx !== candTx) return false;
+
+    const itemUnit = normalizeDupToken(item.unitNumber);
+    if (!itemUnit || itemUnit !== candUnit) return false;
+
+    const itemPid = (item.projectId || '').trim().toLowerCase();
+    if (candPid && itemPid) {
+      return candPid === itemPid;
+    }
+
+    const itemProjName = (item.projectName || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '')
+      .trim();
+    return Boolean(candProjName && itemProjName && candProjName === itemProjName);
+  });
 }

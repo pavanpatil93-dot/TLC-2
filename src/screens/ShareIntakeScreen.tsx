@@ -3,19 +3,26 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  Building2,
   CheckCircle2,
   FileText,
+  Home,
   Image as ImageIcon,
+  Layers,
   Link2,
   Loader2,
   Lock,
+  MessageSquare,
   Plus,
+  ShieldCheck,
   Sparkles,
   Trash2,
   UploadCloud,
 } from 'lucide-react';
 import { useTlcStore } from '../store/useTlcStore';
 import { tlcApi } from '../lib/apiClient';
+import { isInternalStaffRole } from '../utils/permissions';
+import { buildPropertySeoSlug } from '../utils/seoUrls';
 import {
   WhatsappIntakeQueuePanel,
   type WhatsappIntakeRow,
@@ -197,15 +204,23 @@ export const ShareIntakeScreen: React.FC = () => {
     isStaffSession,
     openAuthModal,
     setRoute,
-    startUploadProperty,
     projects,
     properties,
   } = useTlcStore();
 
-  const isAuthorizedTeam =
-    activeAccount.status === 'Active' &&
-    isStaffSession &&
-    activeAccount.role !== UserRole.READ_ONLY;
+  const roleKind: 'admin' | 'developer' | 'broker' | 'owner' | 'blocked' =
+    activeAccount.status !== 'Active'
+      ? 'blocked'
+      : isStaffSession && isInternalStaffRole(activeAccount.role) && activeAccount.role !== UserRole.READ_ONLY
+        ? 'admin'
+        : activeAccount.role === UserRole.DEVELOPER
+          ? 'developer'
+          : activeAccount.role === UserRole.BROKER
+            ? 'broker'
+            : activeAccount.role === UserRole.OWNER
+              ? 'owner'
+              : 'blocked';
+  const isAuthorizedTeam = roleKind !== 'blocked';
 
   const [activeIntakeView, setActiveIntakeView] = useState<'intake' | 'wa-queue'>(() => {
     if (typeof window === 'undefined') return 'intake';
@@ -214,6 +229,36 @@ export const ShareIntakeScreen: React.FC = () => {
   });
   const [waReviewNotice, setWaReviewNotice] = useState<string | null>(null);
   const [waNeedsReviewCount, setWaNeedsReviewCount] = useState<number | null>(null);
+  const [activeWhatsappReviewId, setActiveWhatsappReviewId] = useState<string | null>(null);
+
+  // Role-specific unified workspace state
+  const [adminTopCard, setAdminTopCard] = useState<'new_project' | 'unit_type' | 'single_property' | 'wa_queue'>('single_property');
+  const [developerAction, setDeveloperAction] = useState<'unit_type' | 'developer_unit'>('developer_unit');
+  const [developerAssignedIds, setDeveloperAssignedIds] = useState<string[]>([]);
+  const [developerSelectedProjectId, setDeveloperSelectedProjectId] = useState('');
+  const [brokerLocationMode, setBrokerLocationMode] = useState<'project' | 'standalone'>('project');
+  const [brokerSelectedProjectId, setBrokerSelectedProjectId] = useState('');
+  const [standalonePropertyType, setStandalonePropertyType] = useState('Office');
+  const [unlistedProjectName, setUnlistedProjectName] = useState('');
+  const [roadLocalityName, setRoadLocalityName] = useState('');
+  const [googleMapsUrl, setGoogleMapsUrl] = useState('');
+  const [manualTxType, setManualTxType] = useState<'Lease' | 'Sale' | 'Pre-Leased Sale'>('Lease');
+  const [manualAreaSqft, setManualAreaSqft] = useState('');
+  const [manualRentInput, setManualRentInput] = useState('');
+  const [manualSaleInput, setManualSaleInput] = useState('');
+  const [ownerTxType, setOwnerTxType] = useState<'Lease' | 'Sale'>('Lease');
+  const [ownerAreaSqft, setOwnerAreaSqft] = useState('');
+  const [ownerExpectedAmount, setOwnerExpectedAmount] = useState('');
+  const [ownerPropertyType, setOwnerPropertyType] = useState('Office');
+  const [ownerPhoneInput, setOwnerPhoneInput] = useState(() => activeAccount.phone || '');
+  const [ownerContactName, setOwnerContactName] = useState(() => activeAccount.name || '');
+  const [autosaveStatus, setAutosaveStatus] = useState<string | null>(null);
+  const autosaveKey = `tlc_unified_intake_autosave_v1:${activeAccount.id || 'anon'}`;
+
+  useEffect(() => {
+    if (activeAccount.phone && !ownerPhoneInput) setOwnerPhoneInput(activeAccount.phone);
+    if (activeAccount.name && !ownerContactName) setOwnerContactName(activeAccount.name);
+  }, [activeAccount.phone, activeAccount.name]);
 
   // Step 1: Shared files & notes
   const [items, setItems] = useState<ShareIntakeItem[]>([]);
@@ -249,7 +294,9 @@ export const ShareIntakeScreen: React.FC = () => {
   const [sharePreviewCopied, setSharePreviewCopied] = useState(false);
 
   // Step 3: Segmented Attach vs. Create switcher
-  const [step3Tab, setStep3Tab] = useState<Step3Tab>('attach');
+  const [step3Tab, setStep3Tab] = useState<Step3Tab>(() =>
+    roleKind === 'broker' || roleKind === 'developer' || roleKind === 'owner' ? 'create' : 'attach'
+  );
 
   // Attach to Existing state
   const [targetSearch, setTargetSearch] = useState('');
@@ -259,37 +306,142 @@ export const ShareIntakeScreen: React.FC = () => {
   const [attachResult, setAttachResult] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Create New Draft state
-  const [draftMode, setDraftMode] = useState<'project' | 'unit'>('project');
+  const [draftMode, setDraftMode] = useState<'project' | 'unit'>(() =>
+    roleKind === 'admin' ? 'project' : 'unit'
+  );
   const [unitNumber, setUnitNumber] = useState('');
   const [contactInfo, setContactInfo] = useState('');
   const [savingDraft, setSavingDraft] = useState(false);
   const [saveMessage, setSaveMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [confirmedNonDuplicate, setConfirmedNonDuplicate] = useState(false);
 
+  // Keep Broker/Owner/Developer defaulted cleanly into Create mode when auth resolves
+  useEffect(() => {
+    if (roleKind === 'broker' || roleKind === 'developer' || roleKind === 'owner') {
+      setActiveIntakeView('intake');
+      setStep3Tab('create');
+      setDraftMode('unit');
+    }
+  }, [roleKind]);
+
+  // Load assigned project(s) for Developer Salesperson
+  useEffect(() => {
+    if (roleKind !== 'developer') return;
+    let active = true;
+    const localIds = projects
+      .filter((p) => {
+        const authIds = Array.isArray(p.authorizedAccountIds) ? p.authorizedAccountIds : [];
+        return authIds.includes(activeAccount.id) || (p as { submittedById?: string }).submittedById === activeAccount.id;
+      })
+      .map((p) => p.id);
+    if (localIds.length > 0) {
+      setDeveloperAssignedIds(localIds);
+      setDeveloperSelectedProjectId((prev) => prev || localIds[0]);
+    }
+    void tlcApi
+      .getDeveloperAssignedProjects()
+      .then((res) => {
+        if (!active || !res.ok || !Array.isArray(res.data?.projectIds)) return;
+        const merged = Array.from(new Set([...localIds, ...res.data.projectIds]));
+        setDeveloperAssignedIds(merged);
+        if (merged.length > 0) {
+          setDeveloperSelectedProjectId((prev) => (prev && merged.includes(prev) ? prev : merged[0]));
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [roleKind, activeAccount.id, projects]);
+
+  const developerAssignedProjects = useMemo(
+    () => projects.filter((p) => developerAssignedIds.includes(p.id)),
+    [projects, developerAssignedIds]
+  );
+
+  const activeDeveloperProject = useMemo(
+    () =>
+      developerAssignedProjects.find((p) => p.id === developerSelectedProjectId) ??
+      developerAssignedProjects[0] ??
+      null,
+    [developerAssignedProjects, developerSelectedProjectId]
+  );
+
+  // Sync Developer project selection into extracted draft fields
+  useEffect(() => {
+    if (roleKind !== 'developer' || !activeDeveloperProject) return;
+    setExtracted((prev) => ({
+      ...prev,
+      projectName: activeDeveloperProject.officialName,
+      developerName: activeDeveloperProject.developerName || prev.developerName,
+      microMarket: activeDeveloperProject.locality || prev.microMarket,
+      mahareraNumber: activeDeveloperProject.reraNumber || prev.mahareraNumber,
+    }));
+    setSelectedTargetId(activeDeveloperProject.id);
+    setSelectedTargetKind('project');
+  }, [roleKind, activeDeveloperProject]);
+
+  // Restore auto-saved form text from localStorage (skip when opening a fresh share batch or ?reviewId=)
   useEffect(() => {
     let active = true;
     const load = async () => {
       try {
+        const hasReviewId =
+          typeof window !== 'undefined' &&
+          Boolean(new URLSearchParams(window.location.search).get('reviewId'));
         const batch = await readLatestShareBatch();
-        if (!active || !batch) return;
-        setSharedTitle(batch.title || '');
-        setSharedText(batch.text || '');
-        setSharedUrl(batch.url || '');
-        const mapped: ShareIntakeItem[] = batch.files.map((f, idx) => {
-          const isPdf =
-            f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf');
-          return {
-            id: `share-${Date.now()}-${idx}`,
-            name: f.name,
-            mimeType: f.type || (isPdf ? 'application/pdf' : 'image/jpeg'),
-            size: f.size,
-            isPdf,
-            previewUrl: isPdf ? '' : URL.createObjectURL(f.blob),
-            blob: f.blob,
-            category: isPdf ? 'Brochure PDF' : 'Project Photos',
-          };
-        });
-        setItems(mapped);
+        if (!active) return;
+        if (batch) {
+          setSharedTitle(batch.title || '');
+          setSharedText(batch.text || '');
+          setSharedUrl(batch.url || '');
+          const mapped: ShareIntakeItem[] = batch.files.map((f, idx) => {
+            const isPdf =
+              f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf');
+            return {
+              id: `share-${Date.now()}-${idx}`,
+              name: f.name,
+              mimeType: f.type || (isPdf ? 'application/pdf' : 'image/jpeg'),
+              size: f.size,
+              isPdf,
+              previewUrl: isPdf ? '' : URL.createObjectURL(f.blob),
+              blob: f.blob,
+              category: isPdf ? 'Brochure PDF' : 'Project Photos',
+            };
+          });
+          setItems(mapped);
+          return;
+        }
+        if (!hasReviewId && typeof localStorage !== 'undefined') {
+          try {
+            const savedRaw = localStorage.getItem(autosaveKey);
+            if (savedRaw) {
+              const saved = JSON.parse(savedRaw) as Record<string, string>;
+              if (saved.sharedTitle) setSharedTitle(saved.sharedTitle);
+              if (saved.sharedText) setSharedText(saved.sharedText);
+              if (saved.sharedUrl) setSharedUrl(saved.sharedUrl);
+              if (saved.rawInstruction) setRawInstruction(saved.rawInstruction);
+              if (saved.unitNumber) setUnitNumber(saved.unitNumber);
+              if (saved.contactInfo) setContactInfo(saved.contactInfo);
+              if (saved.unlistedProjectName) setUnlistedProjectName(saved.unlistedProjectName);
+              if (saved.roadLocalityName) setRoadLocalityName(saved.roadLocalityName);
+              if (saved.googleMapsUrl) setGoogleMapsUrl(saved.googleMapsUrl);
+              if (saved.ownerAreaSqft) setOwnerAreaSqft(saved.ownerAreaSqft);
+              if (saved.ownerExpectedAmount) setOwnerExpectedAmount(saved.ownerExpectedAmount);
+              if (saved.ownerTxType === 'Lease' || saved.ownerTxType === 'Sale') setOwnerTxType(saved.ownerTxType);
+              if (saved.projectName || saved.microMarket || saved.developerName) {
+                setExtracted((prev) => ({
+                  ...prev,
+                  projectName: saved.projectName || prev.projectName,
+                  microMarket: saved.microMarket || prev.microMarket,
+                  developerName: saved.developerName || prev.developerName,
+                }));
+              }
+            }
+          } catch {
+            // ignore corrupted localStorage
+          }
+        }
       } finally {
         if (active) setLoadingBatch(false);
       }
@@ -298,15 +450,94 @@ export const ShareIntakeScreen: React.FC = () => {
     return () => {
       active = false;
     };
-  }, []);
+  }, [autosaveKey]);
+
+  // Debounced auto-save form text in localStorage so mobile users on 4G/5G don't lose progress
+  useEffect(() => {
+    if (typeof localStorage === 'undefined' || loadingBatch) return;
+    const hasContent = Boolean(
+      sharedTitle ||
+        sharedText ||
+        sharedUrl ||
+        rawInstruction ||
+        unitNumber ||
+        unlistedProjectName ||
+        roadLocalityName ||
+        googleMapsUrl ||
+        ownerAreaSqft ||
+        ownerExpectedAmount ||
+        extracted.projectName ||
+        extracted.microMarket
+    );
+    if (!hasContent) return;
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(
+          autosaveKey,
+          JSON.stringify({
+            sharedTitle,
+            sharedText,
+            sharedUrl,
+            rawInstruction,
+            unitNumber,
+            contactInfo,
+            unlistedProjectName,
+            roadLocalityName,
+            googleMapsUrl,
+            ownerAreaSqft,
+            ownerExpectedAmount,
+            ownerTxType,
+            projectName: extracted.projectName || '',
+            microMarket: extracted.microMarket || '',
+            developerName: extracted.developerName || '',
+          })
+        );
+        setAutosaveStatus('Draft auto-saved');
+      } catch {
+        // ignore quota errors
+      }
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [
+    autosaveKey,
+    loadingBatch,
+    sharedTitle,
+    sharedText,
+    sharedUrl,
+    rawInstruction,
+    unitNumber,
+    contactInfo,
+    unlistedProjectName,
+    roadLocalityName,
+    googleMapsUrl,
+    ownerAreaSqft,
+    ownerExpectedAmount,
+    ownerTxType,
+    extracted.projectName,
+    extracted.microMarket,
+    extracted.developerName,
+  ]);
+
+  const clearAutosave = () => {
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.removeItem(autosaveKey);
+    } catch {
+      // ignore
+    }
+    setAutosaveStatus(null);
+  };
 
   const applyWhatsappQueueRow = (row: WhatsappIntakeRow) => {
     setActiveIntakeView('intake');
+    setAdminTopCard('single_property');
+    setActiveWhatsappReviewId(row.id);
     if (row.raw_text) setSharedText(row.raw_text);
     const payload = row.parsed_payload as AiPropertyParsePayload | null;
     if (payload && typeof payload === 'object' && payload.project) {
       setParsed(payload);
       setHasRunAiExtract(true);
+      setStep3Tab('create');
+      setDraftMode(Array.isArray(payload.units) && payload.units.length > 0 ? 'unit' : 'project');
       setExtracted((prev) => ({
         ...prev,
         projectName: payload.project?.name || prev.projectName,
@@ -316,6 +547,7 @@ export const ShareIntakeScreen: React.FC = () => {
       }));
       if (Array.isArray(payload.units)) {
         setSelectedUnitIndices(payload.units.map((_, idx) => idx));
+        if (payload.units[0]?.unit_number) setUnitNumber(payload.units[0].unit_number);
       }
     }
     const missingLabel = row.missing_fields?.length
@@ -326,15 +558,20 @@ export const ShareIntakeScreen: React.FC = () => {
     );
   };
 
+  // Eagerly load WhatsApp queue count badge and any requested ?reviewId= for Admin / Staff
   useEffect(() => {
-    if (!isAuthorizedTeam || typeof window === 'undefined') return;
+    if (roleKind !== 'admin' || typeof window === 'undefined') return;
     const reviewId = new URLSearchParams(window.location.search).get('reviewId');
-    if (!reviewId) return;
     let active = true;
     void tlcApi
       .listWhatsappIntakeQueue(100)
       .then((res) => {
         if (!active || !res.ok || !Array.isArray(res.data?.items)) return;
+        const pendingCount = res.data.items.filter(
+          (r) => r.status === 'needs_review' || r.status === 'queued' || r.status === 'processing'
+        ).length;
+        setWaNeedsReviewCount(pendingCount);
+        if (!reviewId) return;
         const match = res.data.items.find(
           (item) => item.id === reviewId || item.wa_message_id === reviewId
         );
@@ -343,15 +580,19 @@ export const ShareIntakeScreen: React.FC = () => {
         } else {
           setWaReviewNotice('Requested WhatsApp intake record was not found in the recent queue.');
           setActiveIntakeView('wa-queue');
+          setAdminTopCard('wa_queue');
         }
       })
       .catch(() => {
-        if (active) setActiveIntakeView('wa-queue');
+        if (active && reviewId) {
+          setActiveIntakeView('wa-queue');
+          setAdminTopCard('wa_queue');
+        }
       });
     return () => {
       active = false;
     };
-  }, [isAuthorizedTeam]);
+  }, [roleKind]);
 
   // Reset explicit duplicate override confirmation whenever project name or MahaRERA changes
   useEffect(() => {
@@ -739,24 +980,32 @@ export const ShareIntakeScreen: React.FC = () => {
   const publishGateItems = useMemo(() => {
     const primaryUnit = parsed?.units[0];
     const metrics = primaryUnit ? computeUnitLiveMetrics(primaryUnit) : null;
+    const manualAreaNum = Number(manualAreaSqft.replace(/[^0-9.]/g, '')) || null;
+    const manualRentNum = parseIndianMoney(manualRentInput);
+    const manualSaleNum = parseIndianMoney(manualSaleInput);
+    const effectiveArea = metrics?.effectiveAreaSqft ?? extracted.carpetAreaSqft ?? manualAreaNum ?? null;
     return computePublishGateChecklist({
       draftMode,
       projectName: extracted.projectName || parsed?.project.name || null,
       microMarket: extracted.microMarket || parsed?.project.micro_market || null,
       constructionStatus: extracted.possessionStatus || 'Ready to Move',
-      areaSqft: metrics?.effectiveAreaSqft ?? extracted.carpetAreaSqft ?? null,
-      areaBasis: primaryUnit?.area_basis ?? (extracted.carpetAreaSqft ? 'carpet' : 'unknown'),
+      areaSqft: effectiveArea,
+      areaBasis: primaryUnit?.area_basis ?? (effectiveArea ? 'carpet' : 'unknown'),
       priceOrRent:
         primaryUnit?.rent_monthly ??
         primaryUnit?.asking_price ??
         extracted.askingRent ??
         extracted.askingPsf ??
+        manualRentNum ??
+        manualSaleNum ??
         null,
-      hasSource: Boolean(batchSource.trim() || sharedText.trim() || items.length > 0 || parsed),
+      hasSource: Boolean(
+        batchSource.trim() || sharedText.trim() || items.length > 0 || parsed || manualAreaNum || manualRentNum || manualSaleNum
+      ),
       availabilityStatus: AvailabilityStatus.AVAILABLE,
       archived: false,
     });
-  }, [draftMode, extracted, parsed, batchSource, sharedText, items.length]);
+  }, [draftMode, extracted, parsed, batchSource, sharedText, items.length, manualAreaSqft, manualRentInput, manualSaleInput]);
 
   const combinedStockWarning = useMemo(
     () => (parsed ? detectCombinedStockWarning(parsed.units) : null),
@@ -880,7 +1129,18 @@ export const ShareIntakeScreen: React.FC = () => {
     draftMode === 'project' && hasStrongDuplicate && !confirmedNonDuplicate;
 
   const handleSaveAiDraft = async (publishNow: boolean) => {
-    if (publishNow && isPublishBlockedByDuplicate) return;
+    const canDirectPublish = roleKind === 'admin' || roleKind === 'developer';
+    const effectivePublish = canDirectPublish ? publishNow : false;
+
+    if (effectivePublish && isPublishBlockedByDuplicate) return;
+    if (roleKind === 'developer' && !activeDeveloperProject) {
+      setSaveMessage({
+        ok: false,
+        text: 'No project is currently assigned to your Developer account. Contact TLC Admin to get assigned.',
+      });
+      return;
+    }
+
     setSavingDraft(true);
     setSaveMessage(null);
     if (!publishNow) {
@@ -893,15 +1153,23 @@ export const ShareIntakeScreen: React.FC = () => {
         selected_unit_id: selectedTargetKind === 'unit' ? selectedTargetId : '',
         raw_instruction: rawInstruction,
         missing_fields: parsed?.missing_fields ?? [],
-        projectName: extracted.projectName || parsed?.project.name || 'Untitled Draft',
+        projectName:
+          (brokerLocationMode === 'standalone'
+            ? roadLocalityName.trim()
+            : brokerSelectedProjectId === '__UNLISTED_PROJECT__'
+              ? unlistedProjectName.trim()
+              : extracted.projectName) ||
+          parsed?.project.name ||
+          'Untitled Draft',
         microMarket: extracted.microMarket || parsed?.project.micro_market || 'Pune',
         parsed,
       };
       setReviewDrafts(saveLocalReviewDraft(savedDraftRecord));
       setReviewStatus(savedDraftRecord.status);
     }
+
     try {
-      if (draftMode === 'project') {
+      if (roleKind === 'admin' && draftMode === 'project') {
         const created = await tlcApi.createAdminProjectDraft({
           officialName: extracted.projectName || 'Untitled Commercial Project',
           developerName: extracted.developerName || 'Developer TBD',
@@ -923,9 +1191,9 @@ export const ShareIntakeScreen: React.FC = () => {
               : extracted.possessionStatus === 'Completed'
                 ? 'Completed'
                 : 'Under Construction',
-          publicationState: publishNow ? 'Published' : 'Draft',
         });
-        const newProjectId = (created.data?.project as { id?: string } | undefined)?.id;
+        const createdProject = created.data?.project as { id?: string; slug?: string } | undefined;
+        const newProjectId = createdProject?.id;
         if (newProjectId && items.length > 0) {
           for (let i = 0; i < items.length; i += 1) {
             const item = items[i];
@@ -943,11 +1211,42 @@ export const ShareIntakeScreen: React.FC = () => {
             });
           }
         }
-        await clearLatestShareBatch();
+        let publishedOk = !effectivePublish;
+        let publishError = '';
+        if (effectivePublish && created.ok && newProjectId) {
+          const pubRes = await tlcApi.publishAdminProjectDraft(newProjectId);
+          publishedOk = Boolean(pubRes.ok);
+          if (!pubRes.ok) {
+            publishError = pubRes.message || 'Project draft saved, but publishing failed.';
+          }
+        }
+        if (effectivePublish && created.ok && publishedOk && activeWhatsappReviewId) {
+          try {
+            const slugOrId = createdProject?.slug || newProjectId || '';
+            const liveUrl = slugOrId
+              ? `https://www.theleasingcompany.in/projects/${encodeURIComponent(slugOrId)}`
+              : 'https://www.theleasingcompany.in/projects';
+            await tlcApi.markWhatsappIntakePublished(activeWhatsappReviewId, {
+              title: extracted.projectName || 'Commercial Project',
+              liveUrl,
+              linkedProjectId: newProjectId || null,
+            });
+            setActiveWhatsappReviewId(null);
+            setWaNeedsReviewCount((c) => (c !== null && c > 0 ? c - 1 : c));
+          } catch {
+            // Non-blocking: listing stays published even if WhatsApp send fails
+          }
+        }
+        if (created.ok) {
+          await clearLatestShareBatch();
+          clearAutosave();
+        }
         setSaveMessage({
-          ok: Boolean(created.ok),
+          ok: Boolean(created.ok && publishedOk),
           text: created.ok
-            ? `Saved Project ${publishNow ? 'and Published' : 'Draft'}: ${extracted.projectName || 'Project'}`
+            ? publishedOk
+              ? `Saved Project ${effectivePublish ? 'and Published' : 'Draft'}: ${extracted.projectName || 'Project'}`
+              : publishError
             : created.message || 'Could not save project draft.',
         });
       } else {
@@ -967,23 +1266,81 @@ export const ShareIntakeScreen: React.FC = () => {
               }))
             : [{ label: unitNumber.trim() || 'Unit TBD', unit: null }];
 
+        const selectedBrokerProject =
+          roleKind === 'broker' &&
+          brokerLocationMode === 'project' &&
+          brokerSelectedProjectId &&
+          brokerSelectedProjectId !== '__UNLISTED_PROJECT__'
+            ? projects.find((p) => p.id === brokerSelectedProjectId) ?? null
+            : null;
+        const isBrokerUnlisted =
+          roleKind === 'broker' &&
+          brokerLocationMode === 'project' &&
+          brokerSelectedProjectId === '__UNLISTED_PROJECT__';
+        const isBrokerStandalone = roleKind === 'broker' && brokerLocationMode === 'standalone';
+        const safeGoogleMapsUrl =
+          googleMapsUrl.trim().startsWith('https://') ? googleMapsUrl.trim() : undefined;
+
+        if (roleKind === 'broker' && publishNow) {
+          if (isBrokerUnlisted && !unlistedProjectName.trim() && !extracted.projectName?.trim()) {
+            setSaveMessage({ ok: false, text: 'Enter the new project name before submitting.' });
+            return;
+          }
+          if (isBrokerStandalone && !roadLocalityName.trim() && !extracted.microMarket?.trim()) {
+            setSaveMessage({ ok: false, text: 'Enter the Road / Locality Name before submitting.' });
+            return;
+          }
+        }
+
         let savedCount = 0;
         let lastError = '';
+        let firstSavedItem: PropertyItem | null = null;
         for (let i = 0; i < unitsToSave.length; i += 1) {
           const entry = unitsToSave[i];
           const u = entry.unit;
-          const carpet = u?.carpet_sqft ?? u?.area_sqft ?? extracted.carpetAreaSqft ?? 0;
+          const manualAreaNum = Number(manualAreaSqft.replace(/[^0-9.]/g, '')) || 0;
+          const manualRentNum = parseIndianMoney(manualRentInput);
+          const manualSaleNum = parseIndianMoney(manualSaleInput);
+          const carpet = u?.carpet_sqft ?? u?.area_sqft ?? extracted.carpetAreaSqft ?? manualAreaNum;
           const builtUp =
             u?.built_up_sqft ??
             (carpet > 0
               ? Math.round(carpet * (1 + (extracted.loadingPercent ?? 35) / 100))
               : 0);
-          const rentVal = u?.rent_monthly ?? extracted.askingRent ?? null;
+          const rentVal = u?.rent_monthly ?? extracted.askingRent ?? manualRentNum ?? null;
           const psfVal = u?.cost_breakdown?.psf ?? extracted.askingPsf ?? null;
           const saleVal =
             u?.asking_price ??
+            manualSaleNum ??
             (!rentVal && psfVal && builtUp > 0 ? Math.round(psfVal * builtUp) : null);
-          const isLease = Boolean(rentVal && !saleVal);
+          const hasBothSaleAndRent = Boolean(
+            rentVal && rentVal > 0 && saleVal && saleVal > 0
+          );
+          const isPreLeased =
+            hasBothSaleAndRent ||
+            u?.transaction_type === 'pre_leased' ||
+            (!u && manualTxType === 'Pre-Leased Sale');
+          const isLease =
+            !isPreLeased &&
+            (Boolean(rentVal && !saleVal) || (!u && manualTxType === 'Lease'));
+          const resolvedAssetType = isBrokerStandalone
+            ? standalonePropertyType
+            : u?.asset_type || 'Office';
+          const isRetailAsset = /shop|retail|showroom/i.test(resolvedAssetType);
+          const tab = isPreLeased
+            ? InventoryTab.PRE_LEASED
+            : isLease
+              ? isRetailAsset
+                ? InventoryTab.SHOP_LEASE
+                : InventoryTab.OFFICE_LEASE
+              : isRetailAsset
+                ? InventoryTab.SHOP_OUTRIGHT
+                : InventoryTab.OFFICE_OUTRIGHT;
+          const transactionType = isPreLeased
+            ? 'Pre-Leased Sale'
+            : isLease
+              ? 'Lease'
+              : 'Sale';
           const detailNotes = [
             extracted.description || sharedText || '',
             u?.plan_status ? `Plan: ${u.plan_status}` : '',
@@ -993,27 +1350,72 @@ export const ShareIntakeScreen: React.FC = () => {
               ? `GST: ${u.cost_breakdown.gst_rate_pct}% (${u.cost_breakdown.gst_segment_cue})`
               : '',
             u?.features?.length ? `Features: ${u.features.join(', ')}` : '',
+            isBrokerStandalone && roadLocalityName.trim()
+              ? `Road/Locality: ${roadLocalityName.trim()}`
+              : '',
           ]
             .filter(Boolean)
             .join(' | ');
 
           const primaryVault = parsed?.contacts_vault[0];
+          const resolvedProjectId =
+            roleKind === 'developer' && activeDeveloperProject
+              ? activeDeveloperProject.id
+              : selectedBrokerProject
+                ? selectedBrokerProject.id
+                : roleKind === 'admin' && selectedTargetKind === 'project' && selectedTargetId
+                  ? selectedTargetId
+                  : undefined;
+          const resolvedProjectName =
+            roleKind === 'developer' && activeDeveloperProject
+              ? activeDeveloperProject.officialName
+              : selectedBrokerProject
+                ? selectedBrokerProject.officialName
+                : isBrokerUnlisted
+                  ? unlistedProjectName.trim() || extracted.projectName || 'Unlisted Project'
+                  : isBrokerStandalone
+                    ? roadLocalityName.trim() || extracted.projectName || 'Standalone Commercial Property'
+                    : extracted.projectName || parsed?.project.name || 'Commercial Building';
+          const resolvedLocation =
+            roleKind === 'developer' && activeDeveloperProject
+              ? activeDeveloperProject.locality || extracted.microMarket || 'Pune'
+              : selectedBrokerProject
+                ? selectedBrokerProject.locality || extracted.microMarket || 'Pune'
+                : extracted.microMarket ||
+                  (isBrokerStandalone ? roadLocalityName.trim() : '') ||
+                  parsed?.project.micro_market ||
+                  'Pune';
           const itemPayload: PropertyItem = {
             id: `share-unit-${Date.now()}-${i}`,
             propertyCode: `TLC-SH-${Date.now().toString().slice(-4)}${unitsToSave.length > 1 ? `-${i + 1}` : ''}`,
             dateAdded: now.slice(0, 10),
-            tab: isLease ? InventoryTab.OFFICE_LEASE : InventoryTab.OFFICE_OUTRIGHT,
+            tab,
             portfolio: 'Commercial',
-            transactionType: isLease ? 'Lease' : 'Sale',
-            projectName: extracted.projectName || parsed?.project.name || 'Commercial Building',
-            location: extracted.microMarket || parsed?.project.micro_market || 'Pune',
+            transactionType,
+            projectId: resolvedProjectId,
+            unlistedProjectName: isBrokerUnlisted
+              ? unlistedProjectName.trim() || extracted.projectName || undefined
+              : undefined,
+            isStandaloneProperty: isBrokerStandalone ? true : undefined,
+            googleMapsUrl: safeGoogleMapsUrl,
+            projectName: resolvedProjectName,
+            location: resolvedLocation,
             unitNumber: entry.label,
             floor: u?.floor || '1',
-            propertyType: u?.asset_type || 'Office',
-            subType: u?.asset_type || 'Commercial Office',
+            propertyType: resolvedAssetType,
+            subType:
+              roleKind === 'developer' && developerAction === 'unit_type'
+                ? 'Unit Type / Floor Plan'
+                : isBrokerStandalone
+                  ? standalonePropertyType
+                  : u?.asset_type || 'Commercial Office',
             carpetAreaSqFt: carpet,
             builtUpAreaSqFt: builtUp,
-            priceOrRent: rentVal ?? saleVal ?? 0,
+            priceOrRent: isPreLeased
+              ? saleVal ?? rentVal ?? 0
+              : isLease
+                ? rentVal ?? 0
+                : saleVal ?? rentVal ?? 0,
             priceSale: saleVal,
             rent: rentVal,
             deposit: u?.deposit ?? null,
@@ -1026,28 +1428,85 @@ export const ShareIntakeScreen: React.FC = () => {
               contactInfo.trim() ||
               primaryVault?.name ||
               primaryVault?.firm ||
+              activeAccount.name ||
               'TLC Team Intake',
-            ownerPhone: primaryVault?.phone || '',
-            source: batchSource.trim() || 'Mobile Share Intake',
+            ownerPhone: primaryVault?.phone || activeAccount.phone || '',
+            source:
+              roleKind === 'developer'
+                ? 'Developer Direct'
+                : roleKind === 'broker'
+                  ? 'Broker Submission'
+                  : batchSource.trim() || 'Mobile Share Intake',
             remarks: detailNotes,
             images: [],
             availabilityStatus: AvailabilityStatus.AVAILABLE,
-            verificationStatus: VerificationStatus.PENDING,
+            verificationStatus:
+              effectivePublish && canDirectPublish
+                ? VerificationStatus.VERIFIED
+                : VerificationStatus.PENDING,
             archiveStatus: ArchiveStatus.ACTIVE,
-            approvalStatus: publishNow ? 'Approved' : 'Draft',
+            approvalStatus: effectivePublish
+              ? 'Approved'
+              : publishNow && !canDirectPublish
+                ? 'Pending Review'
+                : 'Draft',
             lastUpdated: now,
           };
-          const res = await tlcApi.createProperty(itemPayload, publishNow);
-          if (res.ok) savedCount += 1;
-          else lastError = res.message || 'Could not save unit draft.';
+          const res = await tlcApi.createProperty(
+            itemPayload,
+            effectivePublish,
+            roleKind === 'broker' && publishNow
+              ? { silentDuplicateReview: true }
+              : undefined
+          );
+          if (res.ok) {
+            savedCount += 1;
+            if (!firstSavedItem) {
+              firstSavedItem = res.data?.item ?? itemPayload;
+            }
+          } else {
+            lastError = res.message || 'Could not save unit draft.';
+          }
         }
 
-        await clearLatestShareBatch();
+        if (
+          effectivePublish &&
+          roleKind === 'admin' &&
+          savedCount > 0 &&
+          activeWhatsappReviewId &&
+          firstSavedItem
+        ) {
+          try {
+            const liveUrl = `https://www.theleasingcompany.in/property/${encodeURIComponent(
+              buildPropertySeoSlug(firstSavedItem)
+            )}`;
+            await tlcApi.markWhatsappIntakePublished(activeWhatsappReviewId, {
+              title: firstSavedItem.projectName,
+              liveUrl,
+              linkedUnitId: firstSavedItem.id,
+              linkedProjectId: firstSavedItem.projectId || null,
+            });
+            setActiveWhatsappReviewId(null);
+            setWaNeedsReviewCount((c) => (c !== null && c > 0 ? c - 1 : c));
+          } catch {
+            // Non-blocking: listing remains live if WhatsApp notification fails
+          }
+        }
+
+        if (savedCount > 0) {
+          await clearLatestShareBatch();
+          clearAutosave();
+        }
+        const statusNoun = effectivePublish
+          ? 'published live'
+          : !canDirectPublish && publishNow
+            ? 'submitted for review'
+            : 'saved as draft';
         setSaveMessage({
           ok: savedCount > 0,
           text:
             savedCount > 0
-              ? `Saved ${savedCount} of ${unitsToSave.length} unit ${publishNow ? 'listing(s)' : 'draft(s)'} successfully.`
+              ? `${savedCount} of ${unitsToSave.length} unit(s) ${statusNoun}.`
               : lastError || 'Could not save unit draft.',
         });
       }
@@ -1061,21 +1520,164 @@ export const ShareIntakeScreen: React.FC = () => {
     }
   };
 
+  const handleSaveOwnerSubmission = async (asDraft: boolean) => {
+    const buildingOrLocation = (
+      brokerLocationMode === 'standalone' ? roadLocalityName : extracted.projectName || ''
+    ).trim();
+    const microMarket = (extracted.microMarket || '').trim();
+    const areaNum = Number(ownerAreaSqft.replace(/[^0-9.]/g, '')) || 0;
+    const amountNum = parseIndianMoney(ownerExpectedAmount) ?? 0;
+    const phoneDigits = ownerPhoneInput.replace(/\D/g, '');
+
+    if (!asDraft) {
+      if (!buildingOrLocation) {
+        setSaveMessage({ ok: false, text: 'Enter the Building Name or Location.' });
+        return;
+      }
+      if (!microMarket) {
+        setSaveMessage({ ok: false, text: 'Enter the Micro-Market / Area (e.g. Kharadi, Baner).' });
+        return;
+      }
+      if (areaNum <= 0) {
+        setSaveMessage({ ok: false, text: 'Enter the property area in sq.ft.' });
+        return;
+      }
+      if (amountNum <= 0) {
+        setSaveMessage({
+          ok: false,
+          text: ownerTxType === 'Lease' ? 'Enter your expected monthly rent.' : 'Enter your expected sale price.',
+        });
+        return;
+      }
+      if (phoneDigits.length < 10) {
+        setSaveMessage({
+          ok: false,
+          text: 'Enter a valid 10-digit mobile number (stored privately in our Contact Vault).',
+        });
+        return;
+      }
+    }
+
+    setSavingDraft(true);
+    setSaveMessage(null);
+    try {
+      const mediaItems: PropertyItem['mediaItems'] = [];
+      const imageFiles = items.filter((it) => !it.isPdf).slice(0, 6);
+      for (let i = 0; i < imageFiles.length; i += 1) {
+        try {
+          const compressed = await compressImageForUpload(imageFiles[i].blob, {
+            maxWidth: 1600,
+            quality: 0.8,
+          });
+          mediaItems.push({
+            id: `owner-img-${Date.now()}-${i}`,
+            url: compressed.dataUrl,
+            category: 'Actual Office Interiors',
+            caption: imageFiles[i].name,
+            scope: 'UNIT',
+            displayOrder: i,
+            isCover: i === 0,
+            approvedForPublic: false,
+            approvalStatus: 'Pending Review',
+            watermarked: false,
+            addedAt: new Date().toISOString().slice(0, 10),
+          });
+        } catch {
+          // continue without blocking submission on a single unreadable photo
+        }
+      }
+
+      const now = new Date().toISOString();
+      const isRetail = /shop|retail|showroom/i.test(ownerPropertyType);
+      const tab =
+        ownerTxType === 'Sale'
+          ? isRetail
+            ? InventoryTab.SHOP_OUTRIGHT
+            : InventoryTab.OFFICE_OUTRIGHT
+          : isRetail
+            ? InventoryTab.SHOP_LEASE
+            : InventoryTab.OFFICE_LEASE;
+      const payload: PropertyItem = {
+        id: `owner-unit-${Date.now()}`,
+        propertyCode: `TLC-OW-${Date.now().toString().slice(-4)}`,
+        dateAdded: now.slice(0, 10),
+        tab,
+        portfolio: 'Commercial',
+        transactionType: ownerTxType,
+        isStandaloneProperty: brokerLocationMode === 'standalone' ? true : undefined,
+        projectName: buildingOrLocation || 'Owner Listed Commercial Property',
+        location: microMarket || buildingOrLocation || 'Pune',
+        unitNumber: unitNumber.trim() || 'Unit TBD',
+        floor: parsed?.units[0]?.floor || '1',
+        propertyType: ownerPropertyType,
+        subType: ownerPropertyType,
+        carpetAreaSqFt: areaNum,
+        builtUpAreaSqFt: areaNum,
+        priceOrRent: amountNum,
+        priceSale: ownerTxType === 'Sale' ? amountNum : null,
+        rent: ownerTxType === 'Lease' ? amountNum : null,
+        deposit: parsed?.units[0]?.deposit ?? null,
+        roiPercent: null,
+        possession: extracted.possessionStatus || 'Ready to Move',
+        furnishing: 'Unfurnished' as PropertyItem['furnishing'],
+        lastVerifiedDate: now.slice(0, 10),
+        verifiedBy: activeAccount.name || 'Owner Submission',
+        ownerName: ownerContactName.trim() || activeAccount.name || 'Property Owner',
+        ownerPhone: ownerPhoneInput.trim() || activeAccount.phone || '',
+        source: 'Owner Direct',
+        remarks: [sharedText.trim(), extracted.description || ''].filter(Boolean).join(' | '),
+        images: [],
+        mediaItems,
+        availabilityStatus: AvailabilityStatus.AVAILABLE,
+        verificationStatus: VerificationStatus.PENDING,
+        archiveStatus: ArchiveStatus.ACTIVE,
+        approvalStatus: asDraft ? 'Draft' : 'Pending Review',
+        lastUpdated: now,
+      };
+
+      const res = await tlcApi.createProperty(payload, false, {
+        silentDuplicateReview: !asDraft,
+      });
+      if (res.ok) {
+        await clearLatestShareBatch();
+        clearAutosave();
+        setSaveMessage({
+          ok: true,
+          text: asDraft
+            ? 'Draft saved privately.'
+            : 'Submitted for Review! Your phone number stays hidden in our Private Contact Vault.',
+        });
+      } else {
+        setSaveMessage({
+          ok: false,
+          text: res.message || 'Could not submit your property. Please try again.',
+        });
+      }
+    } catch (err) {
+      setSaveMessage({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Failed to submit property.',
+      });
+    } finally {
+      setSavingDraft(false);
+    }
+  };
+
   if (!isAuthorizedTeam) {
     return (
       <section className="max-w-lg mx-auto my-8 px-5 py-7 rounded-2xl border border-[#E6E3DD] bg-white dark:bg-[#171C20] dark:border-[#272E34] space-y-4 text-center">
         <h1 className="text-xl font-bold text-[#202629] dark:text-[#F5F5F2]">
-          TLC Team Share Intake
+          TLC Property Intake
         </h1>
         <p className="text-sm text-[#646D72] dark:text-[#9AA3A8]">
-          This intake workspace is restricted to active TLC Admin &amp; Team accounts.
+          Sign in with an active TLC Admin, Staff, Developer, Broker, or Property Owner account to add or submit a commercial listing.
         </p>
         <button
           type="button"
           onClick={() => openAuthModal('signin')}
           className="min-h-11 w-full rounded-xl bg-[#E96932] text-[#121619] font-semibold"
         >
-          Sign in as TLC Team
+          Sign in to Add / Intake
         </button>
         <button
           type="button"
@@ -1093,64 +1695,674 @@ export const ShareIntakeScreen: React.FC = () => {
       {/* Compact Header */}
       <header className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="min-w-0">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#FFF1EB] text-[#C84E1D] dark:bg-[#2B201B] dark:text-[#F48A5D]">
-            <UploadCloud className="w-3.5 h-3.5 shrink-0" />
-            <span>Share to TLC</span>
-          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#FFF1EB] text-[#C84E1D] dark:bg-[#2B201B] dark:text-[#F48A5D]">
+              <UploadCloud className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {roleKind === 'owner'
+                  ? 'Owner Direct'
+                  : roleKind === 'developer'
+                    ? 'Developer Direct'
+                    : roleKind === 'broker'
+                      ? 'Channel Partner'
+                      : 'Unified Intake'}
+              </span>
+            </span>
+            {autosaveStatus && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[#F4F2EE] dark:bg-[#20272C] text-[#525A5F] dark:text-[#B4BDC2]">
+                <span>{autosaveStatus}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearAutosave();
+                    setSharedTitle('');
+                    setSharedText('');
+                    setSharedUrl('');
+                    setRawInstruction('');
+                    setUnitNumber('');
+                    setUnlistedProjectName('');
+                    setRoadLocalityName('');
+                    setGoogleMapsUrl('');
+                    setOwnerAreaSqft('');
+                    setOwnerExpectedAmount('');
+                    setExtracted(EMPTY_EXTRACTED);
+                    setParsed(null);
+                  }}
+                  className="underline font-semibold ml-1 text-[#C84E1D] dark:text-[#F48A5D]"
+                >
+                  Clear form
+                </button>
+              </span>
+            )}
+          </div>
           <h1 className="text-lg sm:text-xl font-bold text-[#202629] dark:text-[#F5F5F2] mt-1 truncate">
-            Share Intake &amp; Queue
+            {roleKind === 'owner'
+              ? 'List My Property'
+              : roleKind === 'developer'
+                ? 'Developer Project Intake'
+                : roleKind === 'broker'
+                  ? 'Add Property / Intake'
+                  : '+ Add / Intake'}
           </h1>
         </div>
-        <button
-          type="button"
-          onClick={() => startUploadProperty(null)}
-          className="min-h-10 inline-flex items-center gap-1.5 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] whitespace-nowrap shrink-0 hover:border-[#E96932]"
-        >
-          <Plus className="w-3.5 h-3.5 text-[#E96932]" />
-          <span>Manual Unit Entry</span>
-        </button>
+        {roleKind === 'admin' && (
+          <button
+            type="button"
+            onClick={() => setRoute('upload')}
+            className="min-h-10 inline-flex items-center gap-1.5 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] whitespace-nowrap shrink-0 hover:border-[#E96932]"
+          >
+            <Plus className="w-3.5 h-3.5 text-[#E96932]" />
+            <span>Full Unit Editor</span>
+          </button>
+        )}
       </header>
 
-      {/* Unified Intake Entry Switcher */}
-      <div
-        role="tablist"
-        aria-label="Intake source modes"
-        className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#F4F2EE] dark:bg-[#20272C]"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeIntakeView === 'intake'}
-          onClick={() => setActiveIntakeView('intake')}
-          className={`min-h-10 rounded-lg px-3 text-xs font-semibold transition-colors ${
-            activeIntakeView === 'intake'
-              ? 'bg-white dark:bg-[#171C20] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
-              : 'text-[#646D72] dark:text-[#9AA3A8]'
-          }`}
+      {/* TLC Admin / Staff: 4 Unified Top Mode Cards */}
+      {roleKind === 'admin' && (
+        <div
+          role="tablist"
+          aria-label="Admin intake modes"
+          data-admin-mode-cards="true"
+          className="grid grid-cols-2 sm:grid-cols-4 gap-2"
         >
-          Text / PDF / Image
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeIntakeView === 'wa-queue'}
-          onClick={() => setActiveIntakeView('wa-queue')}
-          className={`min-h-10 inline-flex items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors ${
-            activeIntakeView === 'wa-queue'
-              ? 'bg-white dark:bg-[#171C20] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
-              : 'text-[#646D72] dark:text-[#9AA3A8]'
-          }`}
-        >
-          <span>WhatsApp Queue</span>
-          {waNeedsReviewCount !== null && waNeedsReviewCount > 0 && (
-            <span className="rounded-full bg-[#E96932] px-1.5 py-0.5 text-[10px] font-bold text-[#121619] tabular-nums">
-              {waNeedsReviewCount}
-            </span>
-          )}
-        </button>
-      </div>
+          {(
+            [
+              {
+                id: 'new_project' as const,
+                label: 'New Project',
+                sub: 'Add building',
+                Icon: Building2,
+              },
+              {
+                id: 'unit_type' as const,
+                label: 'Unit Type',
+                sub: 'Floor plan / spec',
+                Icon: Layers,
+              },
+              {
+                id: 'single_property' as const,
+                label: 'Single Property',
+                sub: 'AI / Manual',
+                Icon: Home,
+              },
+              {
+                id: 'wa_queue' as const,
+                label: 'WhatsApp Queue',
+                sub: 'Needs review',
+                Icon: MessageSquare,
+                badge: waNeedsReviewCount,
+              },
+            ]
+          ).map(({ id, label, sub, Icon, badge }) => {
+            const active =
+              id === 'wa_queue'
+                ? activeIntakeView === 'wa-queue'
+                : activeIntakeView === 'intake' && adminTopCard === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => {
+                  setAdminTopCard(id);
+                  if (id === 'wa_queue') {
+                    setActiveIntakeView('wa-queue');
+                    return;
+                  }
+                  setActiveIntakeView('intake');
+                  setStep3Tab('create');
+                  if (id === 'new_project') {
+                    setDraftMode('project');
+                    handleSelectIntakeMode('add_project');
+                  } else {
+                    setDraftMode('unit');
+                    handleSelectIntakeMode('add_individual_property');
+                  }
+                }}
+                className={`min-h-14 rounded-xl border p-2.5 text-left transition-colors flex flex-col justify-between gap-1 ${
+                  active
+                    ? 'border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] text-[#202629] dark:text-[#F5F5F2]'
+                    : 'border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] text-[#525A5F] dark:text-[#B4BDC2] hover:border-[#E96932]/60'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1 w-full">
+                  <Icon
+                    className={`w-4 h-4 shrink-0 ${
+                      active ? 'text-[#E96932]' : 'text-[#646D72] dark:text-[#9AA3A8]'
+                    }`}
+                  />
+                  {typeof badge === 'number' && badge > 0 && (
+                    <span className="rounded-full bg-[#E96932] px-1.5 py-0.5 text-[10px] font-bold text-[#121619] tabular-nums">
+                      {badge}
+                    </span>
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold truncate">{label}</div>
+                  <div className="text-[10px] text-[#646D72] dark:text-[#9AA3A8] truncate">
+                    {sub}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
-      {waReviewNotice && (
+      {/* Developer Salesperson: Locked Assigned Project + 2 Action Cards */}
+      {roleKind === 'developer' && (
+        <section className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 space-y-3">
+          {activeDeveloperProject ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span>Assigned Project: {activeDeveloperProject.officialName}</span>
+              </div>
+              {developerAssignedProjects.length > 1 && (
+                <select
+                  aria-label="Switch assigned project"
+                  value={developerSelectedProjectId}
+                  onChange={(e) => setDeveloperSelectedProjectId(e.target.value)}
+                  className="min-h-9 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] px-2.5 text-xs font-semibold"
+                >
+                  {developerAssignedProjects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.officialName}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 dark:bg-[#2C200B] px-3 py-2 text-xs font-semibold text-amber-950 dark:text-amber-200">
+              No project is currently assigned to your Developer account. Ask TLC Admin to send a project invite link.
+            </div>
+          )}
+
+          <div data-developer-mode-cards="true" className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setDeveloperAction('unit_type');
+                setStep3Tab('create');
+                setDraftMode('unit');
+              }}
+              className={`min-h-12 rounded-xl border p-3 text-left transition-colors ${
+                developerAction === 'unit_type'
+                  ? 'border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B]'
+                  : 'border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619]'
+              }`}
+            >
+              <div className="text-xs font-bold text-[#202629] dark:text-[#F5F5F2]">
+                Add / Edit Unit Type &amp; Floor Plan
+              </div>
+              <div className="text-[10.5px] text-[#646D72] dark:text-[#9AA3A8]">
+                Publishes directly to your assigned project
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDeveloperAction('developer_unit');
+                setStep3Tab('create');
+                setDraftMode('unit');
+              }}
+              className={`min-h-12 rounded-xl border p-3 text-left transition-colors ${
+                developerAction === 'developer_unit'
+                  ? 'border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B]'
+                  : 'border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619]'
+              }`}
+            >
+              <div className="text-xs font-bold text-[#202629] dark:text-[#F5F5F2]">
+                Add Available Developer Unit
+              </div>
+              <div className="text-[10.5px] text-[#646D72] dark:text-[#9AA3A8]">
+                Instant live publish with Developer Direct badge
+              </div>
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Broker / Channel Partner: Inside a Project vs Standalone Toggle */}
+      {roleKind === 'broker' && (
+        <section
+          aria-label="Property location mode"
+          className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 space-y-3"
+        >
+          <div
+            role="group"
+            aria-label="Inside a Project or Standalone Property"
+            data-property-location-mode="true"
+            className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#F4F2EE] dark:bg-[#121619]"
+          >
+            <button
+              type="button"
+              aria-pressed={brokerLocationMode === 'project'}
+              onClick={() => setBrokerLocationMode('project')}
+              className={`min-h-10 rounded-lg px-2.5 text-xs font-bold transition-colors ${
+                brokerLocationMode === 'project'
+                  ? 'bg-[#202629] text-white dark:bg-[#F5F5F2] dark:text-[#121619]'
+                  : 'text-[#5C6469] dark:text-[#9AA3A8]'
+              }`}
+            >
+              Inside a Project
+            </button>
+            <button
+              type="button"
+              aria-pressed={brokerLocationMode === 'standalone'}
+              onClick={() => setBrokerLocationMode('standalone')}
+              className={`min-h-10 rounded-lg px-2.5 text-xs font-bold transition-colors ${
+                brokerLocationMode === 'standalone'
+                  ? 'bg-[#202629] text-white dark:bg-[#F5F5F2] dark:text-[#121619]'
+                  : 'text-[#5C6469] dark:text-[#9AA3A8]'
+              }`}
+            >
+              Standalone Property
+            </button>
+          </div>
+
+          {brokerLocationMode === 'project' ? (
+            <div className="space-y-2.5 text-xs">
+              <label className="block space-y-1">
+                <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                  Select Commercial Project
+                </span>
+                <select
+                  aria-label="Select commercial project"
+                  value={brokerSelectedProjectId}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setBrokerSelectedProjectId(val);
+                    if (val && val !== '__UNLISTED_PROJECT__') {
+                      const proj = projects.find((p) => p.id === val);
+                      if (proj) {
+                        setExtracted((prev) => ({
+                          ...prev,
+                          projectName: proj.officialName,
+                          microMarket: proj.locality || prev.microMarket,
+                        }));
+                      }
+                    }
+                  }}
+                  className="w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
+                >
+                  <option value="">Choose an existing project…</option>
+                  {projects.slice(0, 120).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.officialName} ({p.locality || 'Pune'})
+                    </option>
+                  ))}
+                  <option value="__UNLISTED_PROJECT__">
+                    + Can&apos;t find project? Enter new project name
+                  </option>
+                </select>
+              </label>
+
+              {brokerSelectedProjectId === '__UNLISTED_PROJECT__' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-xl border border-amber-300 dark:border-amber-700/70 bg-amber-50/70 dark:bg-[#2C200B] p-3">
+                  <label className="space-y-1">
+                    <span className="font-semibold text-amber-950 dark:text-amber-100">
+                      New Project Name *
+                    </span>
+                    <input
+                      value={unlistedProjectName}
+                      onChange={(e) => {
+                        setUnlistedProjectName(e.target.value);
+                        setExtracted((prev) => ({ ...prev, projectName: e.target.value || null }));
+                      }}
+                      placeholder="e.g. Gera Business Tower"
+                      className="w-full min-h-10 px-2.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="font-semibold text-amber-950 dark:text-amber-100">
+                      Micro-Market *
+                    </span>
+                    <input
+                      value={extracted.microMarket || ''}
+                      onChange={(e) =>
+                        setExtracted((prev) => ({ ...prev, microMarket: e.target.value || null }))
+                      }
+                      placeholder="e.g. Kharadi, Baner"
+                      className="w-full min-h-10 px-2.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
+                    />
+                  </label>
+                  <label className="space-y-1 sm:col-span-2">
+                    <span className="font-semibold text-amber-950 dark:text-amber-100">
+                      Google Maps Link (optional, https://)
+                    </span>
+                    <input
+                      type="url"
+                      value={googleMapsUrl}
+                      onChange={(e) => setGoogleMapsUrl(e.target.value)}
+                      placeholder="https://maps.google.com/..."
+                      className="w-full min-h-10 px-2.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <label className="space-y-1">
+                <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                  Property Type *
+                </span>
+                <select
+                  aria-label="Standalone property type"
+                  value={standalonePropertyType}
+                  onChange={(e) => setStandalonePropertyType(e.target.value)}
+                  className="w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
+                >
+                  <option value="Office">Office</option>
+                  <option value="Retail">Retail</option>
+                  <option value="Warehouse / Logistics">Warehouse / Logistics</option>
+                  <option value="Industrial">Industrial</option>
+                  <option value="Food & Beverage">Food &amp; Beverage</option>
+                  <option value="Commercial Land">Commercial Land</option>
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                  Road / Locality Name *
+                </span>
+                <input
+                  value={roadLocalityName}
+                  onChange={(e) => {
+                    setRoadLocalityName(e.target.value);
+                    setExtracted((prev) => ({ ...prev, projectName: e.target.value || null }));
+                  }}
+                  placeholder="e.g. High Street, Baner Road"
+                  className="w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                  Micro-Market *
+                </span>
+                <input
+                  value={extracted.microMarket || ''}
+                  onChange={(e) =>
+                    setExtracted((prev) => ({ ...prev, microMarket: e.target.value || null }))
+                  }
+                  placeholder="e.g. Baner, Kharadi"
+                  className="w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                  Google Maps Link (optional)
+                </span>
+                <input
+                  type="url"
+                  value={googleMapsUrl}
+                  onChange={(e) => setGoogleMapsUrl(e.target.value)}
+                  placeholder="https://maps.google.com/..."
+                  className="w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
+                />
+              </label>
+            </div>
+          )}
+
+          <div className="flex items-start gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#13191F] px-3 py-2 text-[11px] text-slate-700 dark:text-slate-300">
+            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            <span>
+              Submissions go to TLC Admin as <strong>Pending Review</strong>. Your contact number stays protected inside our Private Contact Vault.
+            </span>
+          </div>
+        </section>
+      )}
+
+      {/* Property Owner: Simplified Jargon-Free Form */}
+      {roleKind === 'owner' && (
+        <section
+          aria-label="List My Property"
+          data-owner-simplified-mode="true"
+          className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-4 text-xs"
+        >
+          <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/30 p-3">
+            <ShieldCheck className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="font-bold text-emerald-950 dark:text-emerald-100">
+                Private Contact Vault Protected
+              </p>
+              <p className="text-[11px] text-emerald-900 dark:text-emerald-200/90">
+                Your number stays hidden from public &amp; brokers; verified TLC team only.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#F4F2EE] dark:bg-[#121619]">
+            {(['Lease', 'Sale'] as const).map((tx) => (
+              <button
+                key={tx}
+                type="button"
+                aria-pressed={ownerTxType === tx}
+                onClick={() => setOwnerTxType(tx)}
+                className={`min-h-11 rounded-lg text-xs font-bold transition-colors ${
+                  ownerTxType === tx
+                    ? 'bg-[#202629] text-white dark:bg-[#F5F5F2] dark:text-[#121619]'
+                    : 'text-[#5C6469] dark:text-[#9AA3A8]'
+                }`}
+              >
+                For {tx}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="space-y-1">
+              <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                Property Type
+              </span>
+              <select
+                value={ownerPropertyType}
+                onChange={(e) => setOwnerPropertyType(e.target.value)}
+                className="w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
+              >
+                <option value="Office">Office Space</option>
+                <option value="Shop">Shop / Retail</option>
+                <option value="Showroom">Showroom</option>
+                <option value="Warehouse">Warehouse / Industrial</option>
+              </select>
+            </label>
+
+            <label className="space-y-1">
+              <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                Building Name or Road *
+              </span>
+              <input
+                value={brokerLocationMode === 'standalone' ? roadLocalityName : extracted.projectName || ''}
+                onChange={(e) => {
+                  setRoadLocalityName(e.target.value);
+                  setExtracted((prev) => ({ ...prev, projectName: e.target.value || null }));
+                }}
+                placeholder="e.g. Gera Imperium Alpha"
+                className="w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
+              />
+            </label>
+
+            <label className="space-y-1">
+              <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                Micro-Market / Area *
+              </span>
+              <input
+                value={extracted.microMarket || ''}
+                onChange={(e) =>
+                  setExtracted((prev) => ({ ...prev, microMarket: e.target.value || null }))
+                }
+                placeholder="e.g. Kharadi, Baner, Hinjewadi"
+                className="w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
+              />
+            </label>
+
+            <label className="space-y-1">
+              <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                Area (sq.ft.) *
+              </span>
+              <input
+                inputMode="decimal"
+                value={ownerAreaSqft}
+                onChange={(e) => setOwnerAreaSqft(e.target.value)}
+                placeholder="e.g. 1200"
+                className="w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-sm font-mono-num text-[#202629] dark:text-[#F5F5F2]"
+              />
+            </label>
+
+            <label className="space-y-1">
+              <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                {ownerTxType === 'Lease' ? 'Expected Monthly Rent (₹) *' : 'Expected Sale Price (₹) *'}
+              </span>
+              <input
+                inputMode="decimal"
+                value={ownerExpectedAmount}
+                onChange={(e) => setOwnerExpectedAmount(e.target.value)}
+                placeholder={ownerTxType === 'Lease' ? 'e.g. 1.2 Lac or 120000' : 'e.g. 2.5 Cr'}
+                className="w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-sm font-mono-num text-[#202629] dark:text-[#F5F5F2]"
+              />
+            </label>
+
+            <label className="space-y-1">
+              <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                Your Mobile (Private Vault) *
+              </span>
+              <input
+                type="tel"
+                inputMode="tel"
+                value={ownerPhoneInput}
+                onChange={(e) => setOwnerPhoneInput(e.target.value)}
+                placeholder="10-digit mobile number"
+                className="w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-sm font-mono-num text-[#202629] dark:text-[#F5F5F2]"
+              />
+            </label>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                Photos ({items.filter((it) => !it.isPdf).length}/6)
+              </span>
+              <label className="min-h-9 inline-flex items-center gap-1.5 px-3 rounded-xl bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-semibold cursor-pointer">
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Photos</span>
+                <input
+                  type="file"
+                  multiple
+                  accept="image/*,.jpg,.jpeg,.png,.webp"
+                  className="hidden"
+                  onChange={(e) => handleAddFiles(e.target.files)}
+                />
+              </label>
+            </div>
+            {items.filter((it) => !it.isPdf).length > 0 && (
+              <div className="flex gap-2 overflow-x-auto pb-1">
+                {items
+                  .filter((it) => !it.isPdf)
+                  .slice(0, 6)
+                  .map((it) => (
+                    <div key={it.id} className="relative shrink-0">
+                      <img
+                        src={it.previewUrl}
+                        alt={it.name}
+                        className="w-16 h-16 rounded-lg object-cover border border-[#E6E3DD]"
+                      />
+                      <button
+                        type="button"
+                        aria-label="Remove photo"
+                        onClick={() => removeItem(it.id)}
+                        className="absolute -top-1.5 -right-1.5 h-5 w-5 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
+
+          <details className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#FAF9F6] dark:bg-[#121619] p-3">
+            <summary className="cursor-pointer font-semibold text-[#202629] dark:text-[#F5F5F2]">
+              More details (optional)
+            </summary>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-3">
+              <label className="space-y-1">
+                <span className="font-semibold">Contact Name</span>
+                <input
+                  value={ownerContactName}
+                  onChange={(e) => setOwnerContactName(e.target.value)}
+                  placeholder="Your name"
+                  className="w-full min-h-10 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-sm"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold">Unit / Floor No.</span>
+                <input
+                  value={unitNumber}
+                  onChange={(e) => setUnitNumber(e.target.value)}
+                  placeholder="e.g. 502"
+                  className="w-full min-h-10 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-sm"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold">MahaRERA (optional)</span>
+                <input
+                  value={extracted.mahareraNumber || ''}
+                  onChange={(e) =>
+                    setExtracted((prev) => ({ ...prev, mahareraNumber: e.target.value.toUpperCase() || null }))
+                  }
+                  placeholder="Optional"
+                  className="w-full min-h-10 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-sm font-mono-num"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold">Loading % / Notes</span>
+                <input
+                  value={sharedText}
+                  onChange={(e) => setSharedText(e.target.value)}
+                  placeholder="CAM, parking, furnishing, possession..."
+                  className="w-full min-h-10 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-sm"
+                />
+              </label>
+            </div>
+          </details>
+
+          <div className="grid grid-cols-2 gap-2 pt-1">
+            <button
+              type="button"
+              disabled={savingDraft}
+              onClick={() => void handleSaveOwnerSubmission(true)}
+              className="min-h-12 rounded-xl border border-[#202629] dark:border-[#E6E3DD] text-[#202629] dark:text-[#F5F5F2] font-bold text-sm disabled:opacity-45"
+            >
+              Save Draft
+            </button>
+            <button
+              type="button"
+              disabled={savingDraft}
+              onClick={() => void handleSaveOwnerSubmission(false)}
+              className="min-h-12 rounded-xl bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-bold text-sm disabled:opacity-45"
+            >
+              {savingDraft ? 'Submitting…' : 'Submit for Review'}
+            </button>
+          </div>
+
+          {saveMessage && (
+            <p
+              role="status"
+              className={`text-xs font-semibold ${
+                saveMessage.ok
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : 'text-red-700 dark:text-red-400'
+              }`}
+            >
+              {saveMessage.text}
+            </p>
+          )}
+        </section>
+      )}
+
+      {waReviewNotice && roleKind === 'admin' && (
         <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 dark:bg-[#2D2412] px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
           <span>{waReviewNotice}</span>
           <button
@@ -1163,12 +2375,12 @@ export const ShareIntakeScreen: React.FC = () => {
         </div>
       )}
 
-      {activeIntakeView === 'wa-queue' ? (
+      {roleKind === 'admin' && activeIntakeView === 'wa-queue' ? (
         <WhatsappIntakeQueuePanel
           onOpenInShareIntake={applyWhatsappQueueRow}
           onNeedsReviewCount={setWaNeedsReviewCount}
         />
-      ) : (
+      ) : roleKind === 'owner' ? null : (
       <>
       {/* STEP 1 — Shared Files & Notes */}
       <section
@@ -1488,7 +2700,8 @@ export const ShareIntakeScreen: React.FC = () => {
           </span>
         </div>
 
-        {/* 6-Mode + Demand/Mandate 1-Tap Selector */}
+        {/* 6-Mode + Demand/Mandate 1-Tap Selector (Admin only) */}
+        {roleKind === 'admin' && (
         <div
           role="group"
           aria-label="TLC Intake Mode Selector"
@@ -1524,8 +2737,10 @@ export const ShareIntakeScreen: React.FC = () => {
             );
           })}
         </div>
+        )}
 
-        {/* Two-Tab Segmented Switcher */}
+        {/* Two-Tab Segmented Switcher (Admin only) */}
+        {roleKind === 'admin' && (
         <div
           role="tablist"
           aria-label="Intake destination mode"
@@ -1564,9 +2779,10 @@ export const ShareIntakeScreen: React.FC = () => {
             )}
           </button>
         </div>
+        )}
 
-        {/* TAB A: Attach to Existing */}
-        {step3Tab === 'attach' && (
+        {/* TAB A: Attach to Existing (Admin only) */}
+        {roleKind === 'admin' && step3Tab === 'attach' && (
           <div role="tabpanel" className="space-y-3">
             <div className="grid grid-cols-2 gap-2">
               {(['project', 'unit'] as const).map((k) => {
@@ -1672,8 +2888,9 @@ export const ShareIntakeScreen: React.FC = () => {
         )}
 
         {/* TAB B: Create New Draft */}
-        {step3Tab === 'create' && (
+        {(roleKind !== 'admin' || step3Tab === 'create') && (
           <div role="tabpanel" className="space-y-3">
+            {roleKind === 'admin' && (
             <div className="grid grid-cols-2 gap-2">
               {(['project', 'unit'] as const).map((m) => {
                 const active = draftMode === m;
@@ -1694,6 +2911,7 @@ export const ShareIntakeScreen: React.FC = () => {
                 );
               })}
             </div>
+            )}
 
             {parsed?.kind === 'demand' && (
               <div
@@ -1736,6 +2954,28 @@ export const ShareIntakeScreen: React.FC = () => {
               </div>
             )}
 
+            {roleKind === 'developer' && activeDeveloperProject && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/60 dark:bg-emerald-950/20 p-3">
+                <div>
+                  <span className="block font-semibold text-emerald-900 dark:text-emerald-200">
+                    Locked Project
+                  </span>
+                  <span className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+                    {activeDeveloperProject.officialName}
+                  </span>
+                </div>
+                <div>
+                  <span className="block font-semibold text-emerald-900 dark:text-emerald-200">
+                    Micro-Market
+                  </span>
+                  <span className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+                    {activeDeveloperProject.locality || extracted.microMarket || 'Pune'}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {roleKind === 'admin' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
               <label className="space-y-1">
                 <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
@@ -1801,6 +3041,7 @@ export const ShareIntakeScreen: React.FC = () => {
                 />
               </label>
             </div>
+            )}
 
             {draftMode === 'unit' && (!parsed || parsed.units.length <= 1) && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
@@ -1834,6 +3075,68 @@ export const ShareIntakeScreen: React.FC = () => {
                     className="w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2]"
                   />
                 </label>
+              </div>
+            )}
+
+            {draftMode === 'unit' && (!parsed || parsed.units.length === 0) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#FAF9F6] dark:bg-[#121619] p-3">
+                <label className="space-y-1">
+                  <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                    Transaction Type
+                  </span>
+                  <select
+                    aria-label="Manual transaction type"
+                    value={manualTxType}
+                    onChange={(e) =>
+                      setManualTxType(e.target.value as 'Lease' | 'Sale' | 'Pre-Leased Sale')
+                    }
+                    className="w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-sm text-[#202629] dark:text-[#F5F5F2]"
+                  >
+                    <option value="Lease">Lease</option>
+                    <option value="Sale">Outright Sale</option>
+                    <option value="Pre-Leased Sale">Pre-Leased Sale</option>
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                    Area (sq.ft.) *
+                  </span>
+                  <input
+                    inputMode="decimal"
+                    value={manualAreaSqft}
+                    onChange={(e) => setManualAreaSqft(e.target.value)}
+                    placeholder="e.g. 1200"
+                    className="w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-sm font-mono-num text-[#202629] dark:text-[#F5F5F2]"
+                  />
+                </label>
+                {(manualTxType === 'Lease' || manualTxType === 'Pre-Leased Sale') && (
+                  <label className="space-y-1">
+                    <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                      Monthly Rent (₹) *
+                    </span>
+                    <input
+                      inputMode="decimal"
+                      value={manualRentInput}
+                      onChange={(e) => setManualRentInput(e.target.value)}
+                      placeholder="e.g. 1.2 Lac or 120000"
+                      className="w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-sm font-mono-num text-[#202629] dark:text-[#F5F5F2]"
+                    />
+                  </label>
+                )}
+                {(manualTxType === 'Sale' || manualTxType === 'Pre-Leased Sale') && (
+                  <label className="space-y-1">
+                    <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                      All-In Sale Price (₹) *
+                    </span>
+                    <input
+                      inputMode="decimal"
+                      value={manualSaleInput}
+                      onChange={(e) => setManualSaleInput(e.target.value)}
+                      placeholder="e.g. 2.5 Cr"
+                      className="w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-sm font-mono-num text-[#202629] dark:text-[#F5F5F2]"
+                    />
+                  </label>
+                )}
               </div>
             )}
 
@@ -2261,8 +3564,8 @@ export const ShareIntakeScreen: React.FC = () => {
               </div>
             )}
 
-            {/* PRIVATE CONTACT VAULT (Strictly separated from public listing fields) */}
-            {parsed && parsed.contacts_vault.length > 0 && (
+            {/* PRIVATE CONTACT VAULT (Strictly separated from public listing fields; Admin only) */}
+            {roleKind === 'admin' && parsed && parsed.contacts_vault.length > 0 && (
               <div
                 data-contacts-vault="true"
                 className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#13191F] p-3 space-y-1.5 text-xs"
@@ -2627,14 +3930,22 @@ export const ShareIntakeScreen: React.FC = () => {
                 <button
                   type="button"
                   disabled={
-                    savingDraft ||
-                    missingChecklist.length > 0 ||
-                    isPublishBlockedByDuplicate
+                    roleKind === 'broker'
+                      ? savingDraft
+                      : roleKind === 'developer'
+                        ? savingDraft || !activeDeveloperProject
+                        : savingDraft ||
+                          missingChecklist.length > 0 ||
+                          isPublishBlockedByDuplicate
                   }
                   onClick={() => void handleSaveAiDraft(true)}
                   className="min-h-12 rounded-xl bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-bold text-sm disabled:opacity-45"
                 >
-                  Publish
+                  {roleKind === 'broker'
+                    ? 'Submit for Review'
+                    : roleKind === 'developer'
+                      ? 'Publish Live'
+                      : 'Publish'}
                 </button>
               </div>
             )}
@@ -2668,8 +3979,8 @@ export const ShareIntakeScreen: React.FC = () => {
         )}
       </section>
 
-      {/* Draft-First Review Queue */}
-      {reviewDrafts.length > 0 && (
+      {/* Draft-First Review Queue (Admin only) */}
+      {roleKind === 'admin' && reviewDrafts.length > 0 && (
         <section
           aria-label="Draft Review Queue"
           data-review-queue="true"

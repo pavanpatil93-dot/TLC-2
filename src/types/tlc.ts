@@ -275,6 +275,8 @@ export interface PropertyItem {
   videoUrl?: string;
   adminFollowUpAt?: string;
   projectId?: string;
+  unlistedProjectName?: string;
+  isStandaloneProperty?: boolean;
   towerName?: string;
   developerName?: string;
   buildingGrade?: 'Grade A+' | 'Grade A' | 'Grade B' | 'Boutique';

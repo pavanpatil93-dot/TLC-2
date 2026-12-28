@@ -205,22 +205,48 @@ function commercialFormPrice(input: Partial<PropertyItem>, existing?: PropertyIt
   // Controlled form uses the canonical tab/transaction pair. Do not let
   // a contradictory lease/sale label change the meaning of an INR amount.
   const canonicalTx = kind==='lease' ? 'Lease' : kind==='sale' ? 'Sale' : 'Pre-Leased Sale';
-  if (tx !== canonicalTx) return null;
-  const amount = has('priceOrRent') ? input.priceOrRent : existing?.priceOrRent;
-  const primary = kind === 'lease' ? 'rent' : 'priceSale';
-  const secondary = kind === 'lease' ? 'priceSale' : 'rent';
-  if (has(primary) && !has('priceOrRent')) return null;
-  if (existing && !has('priceOrRent') &&
+  const isSaleWithRent =
+    kind === 'sale' &&
+    !existing &&
+    has('rent') &&
+    typeof input.rent === 'number' &&
+    Number.isFinite(input.rent) &&
+    input.rent > 0;
+  const validTx =
+    tx === canonicalTx ||
+    (kind === 'pre-leased' && tx === 'Sale') ||
+    (isSaleWithRent && (tx === 'Sale' || tx === 'Pre-Leased Sale'));
+  if (!validTx) return null;
+
+  const effectiveKind: CommercialPriceKind = isSaleWithRent ? 'pre-leased' : kind;
+  const primary = effectiveKind === 'lease' ? 'rent' : 'priceSale';
+  const secondary = effectiveKind === 'lease' ? 'priceSale' : 'rent';
+  const hasPriceOrRent = has('priceOrRent');
+  const amount = hasPriceOrRent
+    ? input.priceOrRent
+    : effectiveKind !== 'lease' && has('priceSale') && typeof input.priceSale === 'number' && input.priceSale > 0
+      ? input.priceSale
+      : existing?.priceOrRent;
+
+  if (has(primary) && !hasPriceOrRent && !(effectiveKind !== 'lease' && typeof input.priceSale === 'number' && input.priceSale > 0)) return null;
+  if (existing && !hasPriceOrRent &&
       (existing.askingPriceUnit !== 'INR' || existing[primary] !== existing.priceOrRent)) return null;
   if (amount === 0 && !has(primary) && !has(secondary)) return {priceOrRent:0,priceSale:null,rent:null,askingPriceUnit:undefined};
   if (amount === 0 && (input[primary] == null || input[primary] === 0) && (input[secondary] == null || input[secondary] === 0)) return {priceOrRent:0,priceSale:null,rent:null,askingPriceUnit:undefined};
-  if (typeof amount !== 'number' || (kind !== 'lease' && amount <= 500 && existing?.askingPriceUnit !== 'INR')) return null;
+  if (typeof amount !== 'number' || (effectiveKind !== 'lease' && amount <= 500 && existing?.askingPriceUnit !== 'INR')) return null;
   const raw: Record<string,unknown> = {priceOrRent:amount};
   if (has(primary)) raw[primary]=input[primary];
   if (has(secondary)) raw[secondary]=input[secondary];
-  else if (kind==='pre-leased') raw.rent=existing?.rent??null;
-  const validated=validateCommercialAskingPrice(kind,raw,'INR');
-  return validated.ok ? validated.amounts : null;
+  else if (effectiveKind==='pre-leased') raw.rent=existing?.rent??null;
+  const validated=validateCommercialAskingPrice(effectiveKind,raw,'INR');
+  if (!validated.ok) return null;
+  if (isSaleWithRent) {
+    return { ...validated.amounts, tab: InventoryTab.PRE_LEASED, transactionType: 'Pre-Leased Sale' };
+  }
+  if (kind === 'pre-leased') {
+    return { ...validated.amounts, transactionType: 'Pre-Leased Sale' };
+  }
+  return validated.amounts;
 }
 
 export interface TlcServerDeps {
@@ -726,10 +752,74 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           p.role !== UserRole.READ_ONLY,
         'TLC AI Assistant is restricted to active authorized TLC staff.'
       ),
+      extractShareIntakeAuthMiddleware: requirePermission(
+        (p) =>
+          p.tokenVerified === true &&
+          p.status === 'Active' &&
+          canSubmitProperty(p.role, p.status),
+        'Share intake AI extraction is restricted to active Owners, Brokers, Developers, and TLC staff.'
+      ),
       getRateLimitKey: (req) => req.principal?.id || req.ip || 'staff',
       getExistingInventory: async () => (db.isConfigured() ? db.listProperties().catch(() => []) : []),
       getExistingProjects: async () => (db.isConfigured() ? db.listProjects().catch(() => []) : []),
     })
+  );
+
+  const getDeveloperAssignedProjectIds = async (userId: string): Promise<string[]> => {
+    const cleanUserId = String(userId || '').trim();
+    if (!cleanUserId) return [];
+    const ids = new Set<string>();
+    try {
+      const effective = await listEffectiveCommercialProjects();
+      for (const proj of effective) {
+        const authIds = Array.isArray((proj as { authorizedAccountIds?: unknown }).authorizedAccountIds)
+          ? ((proj as { authorizedAccountIds?: string[] }).authorizedAccountIds ?? [])
+          : [];
+        const submittedBy = (proj as { submittedById?: string }).submittedById;
+        if (authIds.includes(cleanUserId) || submittedBy === cleanUserId) {
+          ids.add(proj.id);
+        }
+      }
+    } catch {
+      // ignore directory errors
+    }
+    if (waIntakePool) {
+      try {
+        const res = await waIntakePool.query(
+          `SELECT project_id FROM public.developer_project_assignments WHERE user_id = $1 AND active = true`,
+          [cleanUserId]
+        );
+        for (const row of res.rows) {
+          if (row.project_id) ids.add(String(row.project_id));
+        }
+      } catch (err) {
+        const code = (err as { code?: string })?.code;
+        if (code !== '42P01') {
+          // Table missing in staging/test is expected; ignore other read errors safely
+        }
+      }
+    }
+    return Array.from(ids);
+  };
+
+  app.get(
+    '/api/developer/assigned-projects',
+    requirePermission(
+      (p) =>
+        p.tokenVerified === true &&
+        p.status === 'Active' &&
+        (p.role === UserRole.DEVELOPER || isStaffRole(p.role)),
+      'Assigned project lookup is restricted to active Developers and TLC staff.'
+    ),
+    async (req, res) => {
+      try {
+        const projectIds = await getDeveloperAssignedProjectIds(req.principal!.id);
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.json({ ok: true, projectIds });
+      } catch {
+        res.status(500).json({ ok: false, error: 'Failed to resolve assigned projects.' });
+      }
+    }
   );
 
   app.get(
@@ -2755,6 +2845,20 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         payload = termsValidation.patch;
         const pricing=commercialFormPrice(payload);
         if(!pricing){res.status(422).json({ok:false,message:'Enter consistent INR asking amounts for the commercial transaction.'});return;}
+        const silentDuplicateReview =
+          !isAdmin &&
+          (req.body as Record<string, unknown> | undefined)?.silentDuplicateReview === true &&
+          requestedApproval !== 'Draft';
+        const isAssignedDeveloperDirect =
+          !isAdmin &&
+          principal.role === UserRole.DEVELOPER &&
+          principal.status === 'Active' &&
+          principal.tokenVerified === true &&
+          typeof payload.projectId === 'string' &&
+          payload.projectId.trim().length > 0 &&
+          (await getDeveloperAssignedProjectIds(principal.id)).includes(payload.projectId.trim());
+        const canPublishDirect =
+          isAdmin || (isAssignedDeveloperDirect && req.get('X-TLC-Publish') === '1');
         const sanitizedItem: PropertyItem = {
           ...(payload as PropertyItem),
           ...pricing,
@@ -2765,14 +2869,31 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           lastUpdated: today,
           archiveStatus: ArchiveStatus.ACTIVE,
           // Server-authoritative publication & verification gate: non-admins cannot self-approve
+          // except verified Developers publishing directly inside their assigned project.
           verificationStatus: isAdmin
             ? payload.verificationStatus ?? VerificationStatus.PENDING
-            : VerificationStatus.PENDING,
-          approvalStatus: isAdmin ? payload.approvalStatus ?? 'Pending Review' : requestedApproval === 'Draft' ? 'Draft' : 'Pending Review',
+            : isAssignedDeveloperDirect && req.get('X-TLC-Publish') === '1'
+              ? VerificationStatus.VERIFIED
+              : VerificationStatus.PENDING,
+          approvalStatus: isAdmin
+            ? payload.approvalStatus ?? 'Pending Review'
+            : isAssignedDeveloperDirect && req.get('X-TLC-Publish') === '1'
+              ? 'Approved'
+              : requestedApproval === 'Draft'
+                ? 'Draft'
+                : 'Pending Review',
           availabilityStatus: isAdmin
             ? payload.availabilityStatus ?? AvailabilityStatus.NOT_CONFIRMED
-            : AvailabilityStatus.NOT_CONFIRMED,
-          source: isAdmin ? payload.source || 'TLC' : principal.role === 'Property Owner' ? 'Direct Owner' : principal.role,
+            : isAssignedDeveloperDirect && req.get('X-TLC-Publish') === '1'
+              ? payload.availabilityStatus ?? AvailabilityStatus.AVAILABLE
+              : AvailabilityStatus.NOT_CONFIRMED,
+          source: isAdmin
+            ? payload.source || 'TLC'
+            : isAssignedDeveloperDirect
+              ? 'Developer Direct'
+              : principal.role === 'Property Owner'
+                ? 'Direct Owner'
+                : principal.role,
           submittedById: principal.id,
           submittedByName: principal.name,
           submittedByRole: principal.role,
@@ -2797,7 +2918,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             return;
           }
         }
-        if (req.get('X-TLC-Publish') === '1' && (!isAdmin || !isVerifiedPublicAvailable(sanitizedItem))) {
+        if (req.get('X-TLC-Publish') === '1' && (!canPublishDirect || !isVerifiedPublicAvailable(sanitizedItem))) {
           res.status(422).json({ok:false,message:'Cannot go live. Check availability, archive status, source, price and area.'});
           return;
         }
@@ -2861,7 +2982,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             }
             const unitDup = duplicateMatches.find((m) => m.reason === 'Same Project, Unit & Category');
             const adminConfirmedDistinct = isAdmin && req.get('X-TLC-Confirm-Distinct-Unit') === '1';
-            if (unitDup && !adminConfirmedDistinct) {
+            if (unitDup && !adminConfirmedDistinct && !silentDuplicateReview) {
               res.status(409).json({
                 ok: false,
                 code: 'DUPLICATE_UNIT_LISTING',
@@ -2873,7 +2994,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           }
         }
         if (databaseAuthority && isVerifiedPublicAvailable(sanitizedItem)) {
-          if (req.get('X-TLC-Publish') !== '1' || !isAdmin || principal.tokenVerified !== true) {
+          if (req.get('X-TLC-Publish') !== '1' || !canPublishDirect || principal.tokenVerified !== true) {
             res.status(409).json({ok:false,code:'DATABASE_APPROVAL_REQUIRED',message:'Use explicit authenticated TLC publication approval.'});return;
           }
           if (!stampDatabaseApproval(sanitizedItem,principal.name)) {
@@ -2930,13 +3051,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
 
         let patch = { ...(req.body ?? {}) } as Partial<PropertyItem>;
-        // A never-published, unlinked draft may select its first verified commercial project.
+        // A never-published, unlinked draft (or Pending Review submission mapped by Admin)
+        // may select its first verified commercial project.
         const firstDraftProjectId =
-          databaseAuthority &&
           !existing.projectId &&
           existing.archiveStatus !== ArchiveStatus.ARCHIVED &&
           !existing.databasePublicationApprovedAt &&
-          existing.approvalStatus === 'Draft' &&
+          (existing.approvalStatus === 'Draft' || (isAdmin && existing.approvalStatus === 'Pending Review')) &&
           typeof patch.projectId === 'string' &&
           patch.projectId.trim()
             ? patch.projectId.trim()
@@ -4843,6 +4964,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     res.status(404).set({ 'Content-Type': 'text/html; charset=utf-8', 'X-Robots-Tag': 'noindex, nofollow' }).send(
       '<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="robots" content="noindex, nofollow" /><title>404 Not Found | The Leasing Company</title></head><body><main><h1>Commercial Page Not Found</h1><p>The requested commercial property route is not valid.</p><a href="/properties">Explore Commercial Properties</a></main></body></html>',
     );
+  });
+
+  // Legacy add-listing / project-intake routes -> 301 redirect to unified /share-intake workspace
+  app.get(['/add-listing', '/add-property', '/project-intake', '/post-property'], (req, res) => {
+    const qIdx = req.originalUrl.indexOf('?');
+    const query = qIdx < 0 ? '' : req.originalUrl.slice(qIdx);
+    res.redirect(301, `/share-intake${query}`);
   });
 
   // Legacy /properties/:slug -> permanent 301 redirect to /property/{descriptive-seo-slug}

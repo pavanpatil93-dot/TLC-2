@@ -183,7 +183,16 @@ function parseBrowserLocationState(): {
 
   const page = pathname.replace(/\/$/, '').toLowerCase();
   const route =
-    page === '/share-intake' || page === '/intake' || page === '/intake/share' || page.startsWith('/intake/share/')
+    page === '/share-intake' ||
+    page === '/add' ||
+    page === '/intake' ||
+    page === '/intake/share' ||
+    page.startsWith('/intake/share/') ||
+    page === '/add-listing' ||
+    page === '/add-property' ||
+    page === '/project-intake' ||
+    page === '/post-property' ||
+    page === '/upload'
       ? 'share-intake'
       : page === '/properties' || page === '/property' || page.startsWith('/commercial/')
         ? 'explore'
@@ -872,7 +881,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const resetRootBrowserPathIfDetail = () => {
     if (typeof window === 'undefined') return;
     if (
-      /^\/(property|properties|projects|project-admin|tlc-connect|shorts|flex|services|compare|saved|calculators|intelligence|share-intake|intake)(?:\/|$)/i.test(window.location.pathname) ||
+      /^\/(property|properties|projects|project-admin|tlc-connect|shorts|flex|services|compare|saved|calculators|intelligence|share-intake|intake|add|add-listing|add-property|project-intake|post-property)(?:\/|$)/i.test(window.location.pathname) ||
       parseDirectorySeoPath(window.location.pathname) !== null
     ) {
       const suffix = activeReferral?.refToken
@@ -1040,7 +1049,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                                 ? '/share-intake'
                                 : '/projects';
         const ref = activeReferral?.refToken;
-        if (nextRoute === 'share-intake' && /^\/(share-intake|intake\/share|intake)(?:\/|$)/i.test(window.location.pathname)) {
+        if (nextRoute === 'share-intake' && /^\/(share-intake|intake\/share|intake|add)(?:\/|$)/i.test(window.location.pathname)) {
           // Keep current intake pathname and query params (?reviewId=... / ?receiving=1) intact
         } else if (window.location.pathname !== path) {
           window.history.pushState(null, '', path + (ref ? '?ref=' + encodeURIComponent(ref) : ''));
@@ -1619,6 +1628,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     if (
+      canAdmin &&
       (route === 'upload' || route === 'share-intake') &&
       !loadedAdminGroups.current.has(key('central-media'))
     ) {
@@ -2074,12 +2084,16 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const startUploadProperty = (prefill: PropertyItem | null = null) => {
     if (!canAccessRoute(activeAccount.role, 'upload')) {
-      pendingRouteRef.current = 'upload';
+      pendingRouteRef.current = 'share-intake';
       notify('Please sign in or register as an Owner, Broker, Developer, or Staff to upload.', 'warning');
       openAuthModal('register');
       return;
     }
     setEditingUploadProperty(prefill);
+    if (!prefill && canAccessRoute(activeAccount.role, 'share-intake')) {
+      setRoute('share-intake');
+      return;
+    }
     setRouteRaw('upload');
   };
 

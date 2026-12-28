@@ -845,17 +845,23 @@ export const tlcApi = {
       confirmDistinctUnit?: boolean;
       enforceDuplicateCheck?: boolean;
       enforceCompleteness?: boolean;
+      silentDuplicateReview?: boolean;
     }
   ) {
     const headers: Record<string, string> = {};
     if (publish) headers['X-TLC-Publish'] = '1';
-    if (options?.enforceDuplicateCheck !== false) headers['X-TLC-Enforce-Duplicate-Check'] = '1';
+    if (!options?.silentDuplicateReview && options?.enforceDuplicateCheck !== false) {
+      headers['X-TLC-Enforce-Duplicate-Check'] = '1';
+    }
     if (options?.confirmDistinctUnit) headers['X-TLC-Confirm-Distinct-Unit'] = '1';
     if (options?.enforceCompleteness) headers['X-TLC-Enforce-Completeness'] = '1';
+    const bodyPayload = options?.silentDuplicateReview
+      ? { ...payload, silentDuplicateReview: true }
+      : payload;
     return apiRequest<{ ok: boolean; item: PropertyItem; companion?:PropertyItem }>('/api/properties', {
       headers,
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify(bodyPayload),
     });
   },
 
@@ -1656,6 +1662,12 @@ export const tlcApi = {
     });
   },
 
+  async getDeveloperAssignedProjects() {
+    return apiRequest<{ ok: boolean; projectIds: string[] }>('/api/developer/assigned-projects', {
+      cache: 'no-store',
+    });
+  },
+
   async getDeveloperProjectContacts(projectId: string) {
     return apiDataRequest<{
       projectId: string;
@@ -2345,6 +2357,28 @@ export const tlcApi = {
         body: JSON.stringify({ reason }),
       }
     );
+  },
+
+  async publishAdminProjectDraft(
+    id: string,
+    sourceUrl = 'https://www.theleasingcompany.in/projects'
+  ): Promise<ApiResponse<{ ok: boolean; state: string }>> {
+    const steps: Array<{ action: 'submit' | 'approve' | 'publish'; reason: string }> = [
+      { action: 'submit', reason: 'Admin unified intake submission' },
+      { action: 'approve', reason: sourceUrl },
+      { action: 'publish', reason: 'Published by TLC Admin' },
+    ];
+    for (const step of steps) {
+      const res = await apiRequest<{ ok: boolean; state: string }>(
+        `/api/admin/projects/${encodeURIComponent(id)}/publication`,
+        {
+          method: 'POST',
+          body: JSON.stringify(step),
+        }
+      );
+      if (!res.ok) return res;
+    }
+    return { ok: true, status: 200, data: { ok: true, state: 'Published' } };
   },
 
   async archiveAdminProject(id: string, reason?: string) {

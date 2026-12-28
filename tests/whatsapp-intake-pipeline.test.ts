@@ -24,7 +24,16 @@ import {
   stripVaultFromPayload,
   verifyWhatsAppWebhookSignature,
 } from '../server/webhooks/whatsappIntake.js';
-import { emptyUnit } from '../src/utils/aiPropertyParser.js';
+import {
+  isWithinRoundingTolerance,
+  validateCommercialAskingPrice,
+} from '../server/inventoryPricingPolicy.js';
+import { UserRole } from '../src/types/tlc.js';
+import {
+  emptyUnit,
+  findSilentDuplicateUnitMatches,
+} from '../src/utils/aiPropertyParser.js';
+import { canAccessRoute } from '../src/utils/permissions.js';
 
 function signBody(body: string, secret: string): string {
   return `sha256=${crypto.createHmac('sha256', secret).update(Buffer.from(body, 'utf8')).digest('hex')}`;
@@ -843,3 +852,148 @@ test('markQueueRowPublishedAndNotify sends one LIVE notification without interna
   assert.equal(failRes.row?.status, 'published');
   assert.match(warnLogs.join('\n'), /\[wa-intake\] publish notify skipped\/failed/);
 });
+
+test('pricing policy enforces ±2% rounding tolerance and allows pre-leased Sale + Monthly Rent together', () => {
+  assert.equal(isWithinRoundingTolerance(10_000_000, 10_180_000, 0.02), true);
+  assert.equal(isWithinRoundingTolerance(10_000_000, 10_500_000, 0.02), false);
+
+  const tolPass = validateCommercialAskingPrice(
+    'sale',
+    { priceOrRent: 10_000_000, priceSale: 10_180_000 },
+    'INR'
+  );
+  assert.equal(tolPass.ok, true);
+
+  const tolFail = validateCommercialAskingPrice(
+    'sale',
+    { priceOrRent: 10_000_000, priceSale: 10_500_000 },
+    'INR'
+  );
+  assert.equal(tolFail.ok, false);
+
+  const preLeasedOk = validateCommercialAskingPrice(
+    'pre-leased',
+    { priceOrRent: 25_000_000, priceSale: 25_000_000, rent: 165_000 },
+    'INR'
+  );
+  assert.equal(preLeasedOk.ok, true);
+});
+
+test('findSilentDuplicateUnitMatches matches project + normalized unit + tx group and ignores archived, other tx, other unit, and self', () => {
+  const existing = [
+    {
+      id: 'prop-self',
+      projectId: 'prj-1',
+      projectName: 'Gera Imperium Alpha',
+      unitNumber: 'Unit 602',
+      transactionType: 'Lease',
+      portfolio: 'Commercial',
+      archiveStatus: 'Active',
+      propertyCode: 'TLC-001',
+    },
+    {
+      id: 'prop-match',
+      projectId: 'prj-1',
+      projectName: 'Gera Imperium Alpha',
+      unitNumber: '602',
+      transactionType: 'Lease',
+      portfolio: 'Commercial',
+      archiveStatus: 'Active',
+      propertyCode: 'TLC-002',
+    },
+    {
+      id: 'prop-archived',
+      projectId: 'prj-1',
+      projectName: 'Gera Imperium Alpha',
+      unitNumber: '602',
+      transactionType: 'Lease',
+      portfolio: 'Commercial',
+      archiveStatus: 'Archived',
+      propertyCode: 'TLC-003',
+    },
+    {
+      id: 'prop-other-tx',
+      projectId: 'prj-1',
+      projectName: 'Gera Imperium Alpha',
+      unitNumber: '602',
+      transactionType: 'Sale',
+      portfolio: 'Commercial',
+      archiveStatus: 'Active',
+      propertyCode: 'TLC-004',
+    },
+    {
+      id: 'prop-other-unit',
+      projectId: 'prj-1',
+      projectName: 'Gera Imperium Alpha',
+      unitNumber: '704',
+      transactionType: 'Lease',
+      portfolio: 'Commercial',
+      archiveStatus: 'Active',
+      propertyCode: 'TLC-005',
+    },
+  ];
+  const matches = findSilentDuplicateUnitMatches(
+    {
+      id: 'prop-self',
+      projectId: 'prj-1',
+      projectName: 'Gera Imperium Alpha',
+      unitNumber: 'Office 602',
+      transactionType: 'Lease',
+    },
+    existing
+  );
+  assert.deepEqual(
+    matches.map((m) => m.id),
+    ['prop-match']
+  );
+});
+
+test('canAccessRoute allows share-intake only for active submission/staff roles', () => {
+  const allowed = [
+    UserRole.SUPER_ADMIN,
+    UserRole.ADMIN,
+    UserRole.COMMERCIAL_MANAGER,
+    UserRole.RESIDENTIAL_MANAGER,
+    UserRole.INVENTORY_MANAGER,
+    UserRole.SALES_EXECUTIVE,
+    UserRole.DEVELOPER,
+    UserRole.BROKER,
+    UserRole.OWNER,
+  ];
+  const blocked = [UserRole.GUEST, UserRole.CLIENT, UserRole.READ_ONLY];
+
+  for (const role of allowed) {
+    assert.equal(canAccessRoute(role, 'share-intake'), true, `Expected ${role} to access share-intake`);
+  }
+  for (const role of blocked) {
+    assert.equal(canAccessRoute(role, 'share-intake'), false, `Expected ${role} to be blocked from share-intake`);
+  }
+});
+
+test('Unified + Add / Intake and Admin Review Queue static wiring checks', () => {
+  const shareSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/screens/ShareIntakeScreen.tsx'),
+    'utf8'
+  );
+  const approvalsSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/SuperAdminApprovalsCenter.tsx'),
+    'utf8'
+  );
+
+  assert.match(shareSrc, /markWhatsappIntakePublished/);
+  assert.match(shareSrc, /publishAdminProjectDraft/);
+  assert.match(shareSrc, /data-admin-mode-cards="true"/);
+  assert.match(shareSrc, /data-developer-mode-cards="true"/);
+  assert.match(shareSrc, /data-property-location-mode="true"/);
+  assert.match(shareSrc, /data-owner-simplified-mode="true"/);
+  assert.match(shareSrc, /localStorage/);
+  assert.doesNotMatch(shareSrc, /publicationState\s*:\s*effectivePublish/);
+  assert.doesNotMatch(shareSrc, /ascend|aurea/i);
+
+  assert.match(approvalsSrc, /data-unlisted-project-badge="true"/);
+  assert.match(approvalsSrc, /data-silent-duplicate-banner="true"/);
+  assert.match(approvalsSrc, /findSilentDuplicateUnitMatches/);
+  assert.match(approvalsSrc, /publishAdminProjectDraft/);
+  assert.match(approvalsSrc, /confirmDistinctUnit:\s*true/);
+});
+
