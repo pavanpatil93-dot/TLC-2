@@ -26,7 +26,7 @@ test('legacy verified records need a new database approval; explicit approval st
 test('archived, incomplete, unverified, withdrawn and source-missing listings cannot be approved',()=>{
   for(const patch of [{archiveStatus:ArchiveStatus.ARCHIVED},{verificationStatus:VerificationStatus.PENDING},
     {approvalStatus:'Pending Review' as const},{availabilityStatus:AvailabilityStatus.WITHDRAWN},
-    {sourceMissingFromMasterSheet:true},{builtUpAreaSqFt:0},{priceOrRent:0},{mediaItems:[]},{ownerPhone:''}]){
+    {sourceMissingFromMasterSheet:true},{builtUpAreaSqFt:0},{priceOrRent:0},{ownerPhone:''}]){
     const r={...approved(),...patch};
     assert.equal(databasePublicEligible(r),false);assert.equal(stampDatabaseApproval(r,'Staff'),false);
   }
@@ -212,9 +212,9 @@ test('database-first listing lifecycle retains a canonical project, binds images
     assert.equal((await fetch(base+photo)).status,404);
     const states={verificationStatus:VerificationStatus.VERIFIED,approvalStatus:'Approved',availabilityStatus:AvailabilityStatus.AVAILABLE};
     const noPhoto=await write('/api/properties/'+saved.id,'PATCH',{...states,mediaItems:[]},true);
-    assert.equal(noPhoto.status,422);assert.equal((await noPhoto.json()).code,'BASIC_VERIFICATION_REQUIRED');
-    assert.equal(rows.get(saved.id)?.approvalStatus,'Draft');
-    assert.equal((await write('/api/properties/'+saved.id,'PATCH',states,true)).status,200);
+    assert.equal(noPhoto.status,200);
+    assert.equal(rows.get(saved.id)?.approvalStatus,'Approved');
+    assert.equal((await write('/api/properties/'+saved.id,'PATCH',{...states,mediaItems:create.mediaItems},true)).status,200);
     const publicResult=await fetch(base+'/api/properties/public').then(r=>r.json());
     assert.equal(publicResult.count,1);assert.equal(publicResult.items[0].images[0],photo);
     assert.equal(publicResult.items[0].ownerPhone,'');assert.equal(publicResult.items[0].unitNumber,'');
@@ -228,7 +228,7 @@ test('database-first listing lifecycle retains a canonical project, binds images
     assert.equal((await fetch(base+photo)).status,404);
     assert.equal((await fetch(base+'/api/public/photos/'+saved.id+'/photo-2')).status,200);
     assert.equal((await write('/api/properties/'+saved.id,'PATCH',{mediaItems:[]})).status,200);
-    assert.equal(rows.get(saved.id)?.approvalStatus,'Pending Review');
+    assert.equal(rows.get(saved.id)?.approvalStatus,'Approved');
     assert.equal((await fetch(base+'/api/public/photos/'+saved.id+'/photo-2')).status,404);
     assert.equal((await write('/api/properties/'+saved.id,'PATCH',{...states,mediaItems:[{...create.mediaItems[0],id:'photo-2',propertyId:saved.id}]},true)).status,200);
     assert.equal((await write('/api/properties/'+saved.id,'PATCH',{availabilityStatus:AvailabilityStatus.WITHDRAWN})).status,200);
@@ -236,7 +236,7 @@ test('database-first listing lifecycle retains a canonical project, binds images
     assert.equal((await fetch(base+'/api/public/photos/'+saved.id+'/photo-2')).status,404);
     assert.equal(rows.get(saved.id)?.databasePublicationApprovedAt,undefined);
     assert.equal((await write('/api/properties/'+saved.id,'PATCH',{availabilityStatus:AvailabilityStatus.AVAILABLE})).status,409);
-    assert.equal(rows.size,1);assert.equal(auditActions.length,7);assert.equal(sheetCalls,0);
+    assert.equal(rows.size,1);assert.equal(auditActions.length,8);assert.equal(sheetCalls,0);
   } finally {
     if(original===undefined)delete process.env.TLC_DATABASE_PROPERTY_AUTHORITY;else process.env.TLC_DATABASE_PROPERTY_AUTHORITY=original;
     server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));
@@ -248,7 +248,7 @@ test('historical recovery requires separate trusted receipt, preserves new listi
   const evidence=(payload:PropertyItem,recovery_approved=true)=>({payload,recovery_approved});
   assert.equal(historicalRecoveryReady(legacy),true);
   assert.equal(databasePublicEligible(legacy),false);
-  assert.equal(stampDatabaseApproval({...legacy},'Staff'),false);
+  assert.equal(stampDatabaseApproval({...legacy},'Staff'),true);
   assert.deepEqual(databasePublicRowsWithHistoricalRecovery([evidence(legacy,false)]),[]);
   assert.deepEqual(databasePublicRowsWithHistoricalRecovery([evidence({...legacy,recovery_approved:true} as PropertyItem,false)]),[]);
   assert.deepEqual(databasePublicRowsWithHistoricalRecovery([evidence(legacy)]),[legacy]);

@@ -1318,22 +1318,25 @@ export const tlcApi = {
   },
 
   async syncMasterSheet() {
-    return apiRequest<{
-      ok: boolean;
-      syncedAt: string;
-      tabsScanned: string[];
-      reconciliation?: {
-        closedUpdatedCount: number;
-        sourceMissingMovedCount: number;
-        reconfirmedCount: number;
-        movedItems: Array<{
-          id: string;
-          propertyCode: string;
-          projectName: string;
-          previousStatus: string;
-          sourceRef?: string;
-        }>;
-      };
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 45_000);
+    try {
+      return await apiRequest<{
+        ok: boolean;
+        syncedAt: string;
+        tabsScanned: string[];
+        reconciliation?: {
+          closedUpdatedCount: number;
+          sourceMissingMovedCount: number;
+          reconfirmedCount: number;
+          movedItems: Array<{
+            id: string;
+            propertyCode: string;
+            projectName: string;
+            previousStatus: string;
+            sourceRef?: string;
+          }>;
+        };
       stats: {
         totalScannedRows: number;
         totalProperties: number;
@@ -1360,7 +1363,11 @@ export const tlcApi = {
       };
     }>('/api/admin/sync/master-sheet', {
       method: 'POST',
+      signal: controller.signal,
     });
+    } finally {
+      window.clearTimeout(timer);
+    }
   },
 
   async getSourceMissingProperties() {

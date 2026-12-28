@@ -123,6 +123,11 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
             fallbackUrl={getPropertyFallbackUrl(property)}
           />
           <CardPhotos property={property} />
+          {!resolvedMedia.gallery.some((g) => g.scope === 'UNIT') && (
+            <span className="pointer-events-none absolute bottom-2 left-2 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-semibold text-[#202629] shadow-xs backdrop-blur-xs">
+              Actual photos on request
+            </span>
+          )}
 
           <button
             type="button"

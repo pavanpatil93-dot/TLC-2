@@ -142,3 +142,59 @@ test('projectReverificationProperty reveals unitNumber, ownerPhone, and coverIma
   assert.equal(projected.coverImageUrl, 'https://cdn.example.com/gera-cover.webp');
   assert.equal(projected.coverImageIsProjectFallback, true);
 });
+
+test('photo-optional publish passes basicPropertyVerificationMissing and stampDatabaseApproval with 0 unit photos', async () => {
+  const { basicPropertyVerificationMissing } = await import('../src/utils/basicPropertyVerification.js');
+  const { stampDatabaseApproval, databasePublicationReady } = await import('../server/databasePublication.js');
+  const noPhotoItem: PropertyItem = { ...BASE_ITEM, approvalStatus: 'Approved', images: [], mediaItems: undefined };
+  assert.deepEqual(basicPropertyVerificationMissing(noPhotoItem), []);
+  assert.equal(databasePublicationReady(noPhotoItem), true);
+  assert.equal(stampDatabaseApproval(noPhotoItem, 'Super Admin', new Date('2026-12-28T00:00:00Z')), true);
+  assert.ok(noPhotoItem.databasePublicationApprovedAt);
+});
+
+test('buildEnrichAndMergePatch keeps verified fields, enriches missing fields/photos, and logs extra contact privately', async () => {
+  const { buildEnrichAndMergePatch, classifyReviewSourceBucket } = await import('../src/utils/needsReviewMerge.js');
+  const existingLive: PropertyItem = {
+    ...BASE_ITEM,
+    deposit: null,
+    workstations: null,
+    ownerPhone: '9822001122',
+    remarks: 'Verified primary listing',
+  };
+  const incomingDraft: PropertyItem = {
+    ...BASE_ITEM,
+    id: 'prop-dup-2',
+    propertyCode: 'WA-DUP-02',
+    projectName: 'Should Not Overwrite',
+    deposit: 500000,
+    workstations: 24,
+    ownerName: 'Second Source',
+    ownerPhone: '9811112222',
+    source: 'WhatsApp Intake',
+    mediaItems: [
+      {
+        id: 'dup-photo-1',
+        url: 'https://cdn.example.com/dup-interior.webp',
+        category: 'Actual Office Interiors',
+        scope: 'UNIT',
+        displayOrder: 0,
+        isCover: true,
+        approvedForPublic: false,
+        approvalStatus: 'Pending Review',
+        watermarked: false,
+        addedAt: '2026-12-28',
+      },
+    ],
+  };
+
+  const result = buildEnrichAndMergePatch(existingLive, incomingDraft, null);
+  assert.equal(result.patch.projectName, undefined, 'Must not overwrite existing verified projectName');
+  assert.equal(result.patch.deposit, 500000);
+  assert.equal(result.patch.workstations, 24);
+  assert.equal(result.mergedPhotoCount, 1);
+  assert.match(result.patch.remarks || '', /\[Contact Vault\].*9811112222/);
+  assert.equal(classifyReviewSourceBucket(incomingDraft), 'WhatsApp');
+  assert.equal(classifyReviewSourceBucket({ ...incomingDraft, source: 'Direct Owner', propertyCode: 'OWN-1' }), 'Owner');
+});
+

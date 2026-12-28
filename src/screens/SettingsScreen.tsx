@@ -25,7 +25,7 @@ export const SettingsScreen: React.FC = () => {
     settings, updateSettings, activeAccount, isAuthenticated, isStaffSession, canRevealPhones,
     updateAccountStatus, updateAccountRole, exportInventoryCsv, properties, leads,
     inventoryLoadError, adminSummary, refreshLiveWorkspace, signOut, notify, setRoute, updateOwnProfile,
-    dryRunPreview, runMasterSheetDryRun,
+    dryRunPreview, runMasterSheetDryRun, syncMasterSheetFromServer,
     sourceMissingProperties, loadSourceMissingProperties, reconfirmSourceMissingProperty,
     incompleteInventory, loadIncompleteInventory, dismissIncompleteProperty,
   } = useTlcStore();
@@ -45,6 +45,7 @@ export const SettingsScreen: React.FC = () => {
     return 'access';
   });
   const [dryRunLoading, setDryRunLoading] = useState(false);
+  const [syncLoading, setSyncLoading] = useState(false);
   const [dryRunError, setDryRunError] = useState<string | null>(null);
   const [syncBusyId, setSyncBusyId] = useState<string | null>(null);
 
@@ -440,6 +441,26 @@ export const SettingsScreen: React.FC = () => {
       setDryRunLoading(false);
     }
   };
+  const handleRunSync = async () => {
+    setSyncLoading(true);
+    setDryRunError(null);
+    try {
+      const res = await syncMasterSheetFromServer();
+      if (!res.ok) {
+        setDryRunError(res.message || 'Master Sheet live sync failed. Check Render logs for [master-sheet-sync].');
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.name === 'AbortError'
+          ? 'Master Sheet sync timed out after 45s. Please try again or check Render logs for [master-sheet-sync].'
+          : err instanceof Error
+            ? err.message
+            : 'Unexpected error while syncing Master Sheet.';
+      setDryRunError(msg);
+    } finally {
+      setSyncLoading(false);
+    }
+  };
   const handleReconfirm = async (id: string, action: 'publish' | 'reverification' | 'closed' | 'archive', availabilityStatus?: AvailabilityStatus) => {
     setSyncBusyId(id);
     try {
@@ -615,16 +636,43 @@ export const SettingsScreen: React.FC = () => {
                   </p>
                 )}
               </div>
-              <button
-                type="button"
-                disabled={dryRunLoading}
-                onClick={() => void handleRunDryRun()}
-                className={actionClass}
-              >
-                <Eye className="w-3.5 h-3.5 text-[#E96932]" />
-                <span>{dryRunLoading ? 'Scanning Sheet…' : 'Dry-Run Preview'}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={dryRunLoading || syncLoading}
+                  onClick={() => void handleRunDryRun()}
+                  className={actionClass}
+                >
+                  <Eye className="w-3.5 h-3.5 text-[#E96932]" />
+                  <span>{dryRunLoading ? 'Scanning Sheet…' : 'Dry-Run Preview'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={dryRunLoading || syncLoading}
+                  onClick={() => void handleRunSync()}
+                  className="inline-flex min-h-10 items-center justify-center gap-1.5 px-3 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-bold transition-colors disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncLoading ? 'animate-spin' : ''}`} />
+                  <span>{syncLoading ? 'Syncing Sheet…' : 'Sync Live Master Sheet'}</span>
+                </button>
+              </div>
             </div>
+            {dryRunError && (
+              <div
+                role="alert"
+                data-master-sheet-error="true"
+                className="rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-3 py-2.5 text-xs text-red-800 dark:text-red-200 flex items-start justify-between gap-2"
+              >
+                <span className="font-medium break-words">{dryRunError}</span>
+                <button
+                  type="button"
+                  onClick={() => setDryRunError(null)}
+                  className="text-[11px] font-semibold underline shrink-0"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
             {dryRunPreview && (
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-2 border-t border-[#ECE9E3] dark:border-[#252C32]">
                 {[

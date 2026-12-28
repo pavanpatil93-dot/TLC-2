@@ -21,9 +21,5 @@ export function basicPropertyVerificationMissing(item: PropertyItem): string[] {
   if (!confirmed.has(item.availabilityStatus)) missing.push('Confirmed availability');
   if (!((known(item.ownerName) || known(item.brokerName) || known(item.source)) &&
         (phone(item.ownerPhone) || phone(item.brokerPhone)))) missing.push('Confidential source contact');
-  if (!Array.isArray(item.mediaItems) || !item.mediaItems.some(m => m &&
-      (!m.scope || m.scope==='UNIT') && m.approvedForPublic === true && m.approvalStatus==='Approved' && known(m.url))) {
-    missing.push('At least one approved property photo with sharing permission');
-  }
   return missing;
 }

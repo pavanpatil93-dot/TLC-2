@@ -23,9 +23,11 @@ import {
   type PropertyItem,
 } from '../types/tlc';
 import { findSilentDuplicateUnitMatches } from '../utils/aiPropertyParser';
+import { NeedsReviewWorkbench } from './NeedsReviewWorkbench';
 import { WhatsappIntakeQueuePanel } from './WhatsappIntakeQueuePanel';
 
 type ApprovalTab =
+  | 'needs-review'
   | 'developer-claims'
   | 'new-projects'
   | 'project-updates'
@@ -87,7 +89,7 @@ export const SuperAdminApprovalsCenter: React.FC = () => {
     notify,
   } = useTlcStore();
 
-  const [tab, setTab] = useState<ApprovalTab>('developer-claims');
+  const [tab, setTab] = useState<ApprovalTab>('needs-review');
   const [devClaims, setDevClaims] = useState<DeveloperClaimRow[]>([]);
   const [newProjReqs, setNewProjReqs] = useState<NewProjectReqRow[]>([]);
   const [pendingUsers, setPendingUsers] = useState<AdminManagedUserRecord[]>([]);
@@ -102,7 +104,7 @@ export const SuperAdminApprovalsCenter: React.FC = () => {
   const isSuperAdmin = activeAccount.role === UserRole.SUPER_ADMIN;
 
   const loadTabQueue = useCallback(async (targetTab: ApprovalTab, force = false) => {
-    if (targetTab === 'project-updates' || targetTab === 'whatsapp-intake') return;
+    if (targetTab === 'needs-review' || targetTab === 'project-updates' || targetTab === 'whatsapp-intake') return;
     if (!force && loadedTabs[targetTab]) return;
     setLoading(true);
     try {
@@ -570,6 +572,7 @@ export const SuperAdminApprovalsCenter: React.FC = () => {
     count: number;
     Icon: React.FC<{ className?: string }>;
   }> = [
+    { id: 'needs-review', label: 'Needs Review', count: effectivePropsMediaCount + effectiveWaIntakeCount, Icon: AlertTriangle },
     { id: 'developer-claims', label: 'Project Claims', count: effectiveDevClaimsCount, Icon: ShieldCheck },
     { id: 'new-projects', label: 'New Projects', count: effectiveNewProjCount, Icon: Building2 },
     { id: 'project-updates', label: 'Project Updates', count: effectiveProposalsCount, Icon: FileCheck2 },
@@ -665,6 +668,10 @@ export const SuperAdminApprovalsCenter: React.FC = () => {
 
       <div className="p-4 space-y-3 text-xs">
         {/* TAB 1: Developer Project Claims & Corrections (Gagan Grant Bay visible here without auto-approval) */}
+        {/* TAB 0: Unified Needs Review Workbench */}
+        {tab === 'needs-review' && <NeedsReviewWorkbench />}
+
+        {/* TAB 1: Developer Claims */}
         {tab === 'developer-claims' && (
           pendingDevClaims.length === 0 ? (
             <p className="text-[#646D72] dark:text-[#9AA3A8] py-3">

@@ -1,6 +1,6 @@
 import { ArchiveStatus, type PropertyItem } from '../src/types/tlc.js';
 import { basicPropertyVerificationMissing } from '../src/utils/basicPropertyVerification.js';
-import { isApprovedPropertyMedia, isVerifiedPublicAvailable } from './projections.js';
+import { isVerifiedPublicAvailable } from './projections.js';
 import { uniqueInventoryIdentities } from './confirmedInventory.js';
 
 /** Opt-in during staged migration; legacy listings have no approval marker. */
@@ -14,8 +14,7 @@ export function databaseProjectAuthorityEnabled(): boolean {
 }
 
 export function databasePublicationReady(item: PropertyItem): boolean {
-  return isVerifiedPublicAvailable(item) && basicPropertyVerificationMissing(item).length === 0 &&
-    (item.mediaItems ?? []).some(m => m && (!m.scope || m.scope==='UNIT') && isApprovedPropertyMedia(item,m));
+  return isVerifiedPublicAvailable(item) && basicPropertyVerificationMissing(item).length === 0;
 }
 
 export function databasePublicEligible(item: PropertyItem): boolean {

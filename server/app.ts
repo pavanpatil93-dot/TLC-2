@@ -3072,7 +3072,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             res.status(409).json({ok:false,code:'DATABASE_APPROVAL_REQUIRED',message:'Use explicit authenticated TLC publication approval.'});return;
           }
           if (!stampDatabaseApproval(sanitizedItem,principal.name)) {
-            res.status(422).json({ok:false,code:'BASIC_VERIFICATION_REQUIRED',message:'Complete essential property details, confirmed source contact and at least one approved property photo before publishing.'});return;
+            res.status(422).json({ok:false,code:'BASIC_VERIFICATION_REQUIRED',message:'Complete essential property details (project/location, area, price/rent) and confirmed source contact before publishing.'});return;
           }
         }
         if (isVerifiedPublicAvailable(sanitizedItem) && !await allowsPublication(sanitizedItem,res)) return;
@@ -3398,7 +3398,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
               res.status(403).json({ok:false,code:'DATABASE_APPROVAL_REQUIRED',message:'Authenticated TLC approval required.'});return;
             }
             if (!stampDatabaseApproval(updated,principal.name)) {
-              res.status(422).json({ok:false,code:'BASIC_VERIFICATION_REQUIRED',message:'Complete essential property details, confirmed source contact and at least one approved property photo before publishing.'});return;
+              res.status(422).json({ok:false,code:'BASIC_VERIFICATION_REQUIRED',message:'Complete essential property details (project/location, area, price/rent) and confirmed source contact before publishing.'});return;
             }
           } else if (isVerifiedPublicAvailable(updated) && !databasePublicEligible(existing)) {
             res.status(409).json({ok:false,code:'DATABASE_APPROVAL_REQUIRED',message:'Restoring or activating a listing requires explicit TLC publication approval.'});return;
@@ -3713,7 +3713,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             res.status(403).json({ok:false,code:'DATABASE_APPROVAL_REQUIRED',message:'Authenticated TLC approval required.'});return;
           }
           if (!stampDatabaseApproval(candidate,principal.name)) {
-            res.status(422).json({ok:false,code:'BASIC_VERIFICATION_REQUIRED',message:'Complete essential property details, confirmed source contact and at least one approved property photo before publishing.'});return;
+            res.status(422).json({ok:false,code:'BASIC_VERIFICATION_REQUIRED',message:'Complete essential property details (project/location, area, price/rent) and confirmed source contact before publishing.'});return;
           }
         }
         if (!await allowsPublication(candidate,res)) return;
@@ -7847,21 +7847,94 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   );
 
-  // Release interlock: legacy bulk writer may overwrite identity and mark
-  // excluded rows missing. No importer until full-population transactional approval.
+  // Super Admin live Master Sheet sync (Master Sheet values win on conflict)
   app.post(
     '/api/admin/sync/master-sheet',
     requirePermission(
-      (p) => (p.tokenVerified as unknown) !== false && p.status === 'Active' && isApprovalRole(p.role),
-      'Only authorized TLC Admins and Managers can synchronize the Master Sheet.'
+      (p) => (p.tokenVerified as unknown) !== false && p.status === 'Active' && p.role === UserRole.SUPER_ADMIN,
+      'Only active Super Admin accounts can write Master Sheet synchronization updates.'
     ),
-    (_req, res) => {
+    async (req, res) => {
+      const startedAt = Date.now();
       res.set('Cache-Control', 'private, no-store');
-      if (!masterSheet.isAuthorizedSheet()) {
-        res.status(403).json({ok:false,code:'UNAUTHORIZED_SHEET_ID',message:'The configured Master Sheet is not authorized.'});
-        return;
+      console.info('[master-sheet-sync] write sync start');
+      try {
+        const principal = req.principal!;
+        if (!masterSheet.isAuthorizedSheet()) {
+          res.status(403).json({
+            ok: false,
+            code: 'UNAUTHORIZED_SHEET_ID',
+            message: 'The configured Master Sheet is not authorized.',
+          });
+          return;
+        }
+        if (!masterSheet.isConfigured()) {
+          res.status(503).json({
+            ok: false,
+            code: 'MASTER_SHEET_NOT_CONFIGURED',
+            message:
+              'Configure TLC_GOOGLE_SERVICE_ACCOUNT_EMAIL and TLC_GOOGLE_PRIVATE_KEY on the server to sync Master Sheet inventory.',
+          });
+          return;
+        }
+        if (!db.isConfigured()) {
+          res.status(503).json({
+            ok: false,
+            code: 'DATABASE_NOT_CONFIGURED',
+            message: 'Database is not configured on the server.',
+          });
+          return;
+        }
+
+        const [existingProperties, existingBrokers] = await Promise.all([
+          db.listProperties(),
+          db.listBrokerProfiles(),
+        ]);
+        const synced = await masterSheet.syncAll(existingProperties, existingBrokers);
+        const propertiesUpserted = await (
+          db.bulkUpsertProperties as (
+            items: PropertyItem[],
+            options?: { masterSheetWins?: boolean }
+          ) => Promise<number>
+        )(synced.properties, { masterSheetWins: true });
+
+        db.invalidateEgressCache?.('properties');
+        if (typeof db.recordAuditLog === 'function') {
+          await db.recordAuditLog({
+            actorId: principal.id,
+            actorEmail: principal.email,
+            actorRole: principal.role,
+            action: 'MASTER_SHEET_SYNC_WRITE',
+            resourceType: 'master_sheet',
+            resourceId: AUTHORIZED_MASTER_SHEET_ID,
+            metadata: {
+              syncedAt: synced.syncedAt,
+              propertiesUpserted,
+              stats: synced.stats,
+              durationMs: Date.now() - startedAt,
+            },
+          });
+        }
+        console.info(
+          `[master-sheet-sync] write sync complete in ${Date.now() - startedAt}ms ` +
+            `(propertiesUpserted=${propertiesUpserted}, tabs=${synced.tabsScanned.length})`
+        );
+        res.json({
+          ok: true,
+          syncedAt: synced.syncedAt,
+          tabsScanned: synced.tabsScanned,
+          stats: {
+            ...synced.stats,
+            propertiesUpserted,
+          },
+        });
+      } catch (err) {
+        console.error(
+          `[master-sheet-sync] write sync failed after ${Date.now() - startedAt}ms:`,
+          err instanceof Error ? err.stack || err.message : String(err)
+        );
+        handleRouteError(res, err);
       }
-      res.status(503).json({ok:false,code:'INVENTORY_SYNC_WRITE_DISABLED',message:'Inventory synchronization writes are disabled pending transactional reconciliation approval. Use the dry-run preview for review.'});
     }
   );
 

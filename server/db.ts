@@ -424,7 +424,10 @@ export interface TlcDataRepository {
   compareAndSetProperty(expected: PropertyItem, item: PropertyItem): Promise<PropertyItem | null>;
   commitPropertyChange(expected: PropertyItem, item: PropertyItem, audit: AuditLogEntry, resolvedBy?: string): Promise<PropertyItem | null>;
   createPropertyWithAudit(item: PropertyItem, audit: AuditLogEntry, companion?: PropertyItem): Promise<PropertyItem | null>;
-  bulkUpsertProperties(items: PropertyItem[]): Promise<number>;
+  bulkUpsertProperties(
+    items: PropertyItem[],
+    options?: { masterSheetWins?: boolean }
+  ): Promise<number>;
   reconcileMasterSheetProperties(
     syncedItems: PropertyItem[],
     closedRecords: ClosedInventoryRecord[]
@@ -1556,8 +1559,17 @@ export function createPostgresRepository(
       }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
     },
 
-    async bulkUpsertProperties(items: PropertyItem[]): Promise<number> {
-      if (databasePublicationEnabled()) throw new DatabaseUnavailableError('Legacy property import is disabled while the database is authoritative.', 'INVENTORY_SYNC_WRITE_DISABLED');
+    async bulkUpsertProperties(
+      items: PropertyItem[],
+      options?: { masterSheetWins?: boolean }
+    ): Promise<number> {
+      const masterSheetWins = options?.masterSheetWins === true;
+      if (databasePublicationEnabled() && !masterSheetWins) {
+        throw new DatabaseUnavailableError(
+          'Legacy property import is disabled while the database is authoritative.',
+          'INVENTORY_SYNC_WRITE_DISABLED'
+        );
+      }
       if (items.length === 0) return 0;
       const chunkSize = 200;
       let total = 0;
@@ -1568,6 +1580,25 @@ export function createPostgresRepository(
         const verifs = chunk.map((it) => it.verificationStatus);
         const avails = chunk.map((it) => it.availabilityStatus);
         const payloads = chunk.map((it) => JSON.stringify(it));
+
+        if (masterSheetWins) {
+          await safeQuery(
+            `INSERT INTO tlc_properties (id, property_code, verification_status, availability_status, payload, updated_at)
+             SELECT * FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::jsonb[], $6::timestamptz[])
+             ON CONFLICT (id)
+             DO UPDATE SET
+               property_code = EXCLUDED.property_code,
+               verification_status = EXCLUDED.verification_status,
+               availability_status = EXCLUDED.availability_status,
+               payload = EXCLUDED.payload || CASE WHEN tlc_properties.payload ? 'adminFollowUpAt'
+                 THEN jsonb_build_object('adminFollowUpAt', tlc_properties.payload->'adminFollowUpAt')
+                 ELSE '{}'::jsonb END,
+               updated_at = NOW()`,
+            [ids, codes, verifs, avails, payloads, chunk.map(() => new Date().toISOString())]
+          );
+          total += chunk.length;
+          continue;
+        }
 
         await safeQuery(
           `INSERT INTO tlc_properties (id, property_code, verification_status, availability_status, payload, updated_at)
