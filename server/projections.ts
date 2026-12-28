@@ -132,8 +132,7 @@ export function projectPublicProperty(item: PropertyItem): PropertyItem {
     category:m.category,caption:hidden?undefined:m.caption,displayOrder:m.displayOrder,scope:m.scope,
     projectId:m.projectId,projectName:m.projectName,
     propertyId:m.propertyId,propertyCode:m.propertyCode,isCover:m.isCover,isProjectCover:m.isProjectCover,
-    approvedForPublic:true,approvalStatus:'Approved' as const,watermarked:m.watermarked,
-    usageRights:m.usageRights,addedAt:m.addedAt
+    approvedForPublic:true,approvalStatus:'Approved' as const
   }));
   const fields=Object.fromEntries(publicPropertyFields.map(key => [key,item[key]]));
   // The public JSON response uses null for withheld amounts. Never mutate the stored row.

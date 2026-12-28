@@ -523,6 +523,30 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     scopes: ['projects', 'properties'],
   });
 
+  function sendPublicJsonWithEtag(
+    req: express.Request,
+    res: express.Response,
+    payload: unknown,
+    cacheControl = 'public, max-age=60, stale-while-revalidate=300'
+  ): void {
+    const body = JSON.stringify(payload);
+    const etag = `W/"${crypto.createHash('sha1').update(body).digest('base64url').slice(0, 20)}"`;
+    res.setHeader('Cache-Control', cacheControl);
+    res.setHeader('ETag', etag);
+    const ifNoneMatch = req.headers['if-none-match'];
+    if (
+      typeof ifNoneMatch === 'string' &&
+      ifNoneMatch
+        .split(',')
+        .map((t) => t.trim())
+        .some((t) => t === etag || t === '*')
+    ) {
+      res.status(304).end();
+      return;
+    }
+    res.type('application/json').send(body);
+  }
+
   async function readDatabasePublicRows(): Promise<PropertyItem[]> {
     const epoch = db.getEgressCacheEpoch?.('properties');
     const now = Date.now();
@@ -949,6 +973,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // =========================================================================
   // 1. HEALTH & INTEGRATION READINESS (NEVER EXPOSES SECRET VALUES)
   // =========================================================================
+  // Lightweight keep-alive probe for UptimeRobot (zero DB queries).
+  app.get('/health', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).type('text/plain').send('ok');
+  });
+
   app.get('/api/health', async (req, res) => {
     const dbPing = db.isConfigured()
       ? await db.ping()
@@ -2577,7 +2607,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           items: verifiedPublic,
         };
       });
-      res.json(payload);
+      sendPublicJsonWithEtag(req, res, payload, 'public, max-age=60, stale-while-revalidate=300');
     } catch (err) {
       res.setHeader('Cache-Control', 'no-store');
       handleRouteError(res, err);
@@ -4215,7 +4245,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       if (!staffViewer) {
         const cachedDirectory = publicProjectsDirectoryCache.get('public-directory');
         if (cachedDirectory) {
-          res.json(cachedDirectory);
+          sendPublicJsonWithEtag(req, res, cachedDirectory, 'public, max-age=60, stale-while-revalidate=300');
           return;
         }
       }
@@ -4277,6 +4307,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         };
         if (!staffViewer && mediaAvailable) {
           publicProjectsDirectoryCache.set('public-directory', payload, startEpoch);
+          sendPublicJsonWithEtag(req, res, payload, 'public, max-age=60, stale-while-revalidate=300');
+          return;
         }
         res.json(payload);
         return;
@@ -4330,6 +4362,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           };
           if (!staffViewer && mediaAvailable) {
             publicProjectsDirectoryCache.set('public-directory', payload, startEpoch);
+            sendPublicJsonWithEtag(req, res, payload, 'public, max-age=60, stale-while-revalidate=300');
+            return;
           }
           res.json(payload);
           return;
@@ -4359,6 +4393,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         };
         if (!staffViewer && mediaAvailable) {
           publicProjectsDirectoryCache.set('public-directory', payload, startEpoch);
+          sendPublicJsonWithEtag(req, res, payload, 'public, max-age=60, stale-while-revalidate=300');
+          return;
         }
         res.json(payload);
         return;
@@ -4880,8 +4916,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       const cacheKey = idOrSlug.toLowerCase();
       const cachedDetail = publicProjectDetailCache.get(cacheKey);
       if (cachedDetail) {
-        res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
-        res.json(cachedDetail);
+        sendPublicJsonWithEtag(req, res, cachedDetail, 'public, max-age=60, stale-while-revalidate=300');
         return;
       }
       const startEpoch = publicProjectDetailCache.readEpochKey();
@@ -4982,8 +5017,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         properties: publicUnits,
       };
       publicProjectDetailCache.set(cacheKey, payload, startEpoch);
-      res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
-      res.json(payload);
+      sendPublicJsonWithEtag(req, res, payload, 'public, max-age=60, stale-while-revalidate=300');
     } catch (err) {
       res.setHeader('Cache-Control', 'no-store');
       handleRouteError(res, err);

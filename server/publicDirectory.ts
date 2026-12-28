@@ -4,7 +4,17 @@ import type { DirectoryProject, PropertyMediaItem } from '../src/types/tlc.js';
 
 // Database JSON may contain extra fields even when its declared type is narrow.
 function select<T extends object>(item: T, fields: readonly (keyof T)[]) {
-  return Object.fromEntries(fields.filter(key => Object.prototype.hasOwnProperty.call(item, key)).map(key => [key, item[key]]));
+  return Object.fromEntries(
+    fields
+      .filter((key) => {
+        if (!Object.prototype.hasOwnProperty.call(item, key)) return false;
+        const val = item[key];
+        if (val === undefined || val === null || val === '') return false;
+        if (Array.isArray(val) && val.length === 0) return false;
+        return true;
+      })
+      .map((key) => [key, item[key]])
+  );
 }
 
 /**
@@ -59,7 +69,6 @@ export function directoryMedia(rows: PropertyMediaItem[], staff: boolean) {
   return staff ? approved : approved.map(row => ({...select(row, [
     'id','url','category','caption','displayOrder','scope','projectId','projectName',
     'propertyId','propertyCode','isCover','isProjectCover','approvedForPublic','approvalStatus',
-    'watermarked','sizeBytes','usageRights','addedAt','approvedAt',
   ]),
     url:
       typeof row.url === 'string' && row.url.startsWith('data:image/') && row.id
