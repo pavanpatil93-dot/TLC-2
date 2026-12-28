@@ -4,6 +4,7 @@ import { AdminCard } from './AdminCard';
 import { UserRole } from '../types/tlc';
 import React from 'react';
 import { getAttributionDisplay } from '../utils/attributionTimeline';
+import { evaluateListingFreshness } from '../utils/listingFreshness';
 import {
   Bookmark,
   Building2,
@@ -186,6 +187,12 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
                     : isApprovedWhatsApp ? 'Availability to Confirm' : 'Reverification'}
               </span>
             </span>
+            {evaluateListingFreshness(property as unknown as Record<string, unknown>).showVerifiedBadge && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-[#D4AF37] dark:bg-[#D4AF37]/10 dark:border-[#D4AF37]/30 whitespace-nowrap">
+                <CheckCircle2 className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                <span>Verified Recently</span>
+              </span>
+            )}
           </div>
 
           {/* Primary Title, Price & Location + Rate */}

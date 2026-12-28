@@ -28,6 +28,7 @@ export interface PropertyMediaCardProps {
   onDragOver?: (index: number) => void;
   onDrop?: (index: number) => void;
   isDragOver?: boolean;
+  verifiedRecently?: boolean;
 }
 
 export function isPlanOrDocumentCategory(category: string): boolean {
@@ -53,6 +54,7 @@ export const PropertyMediaCard: React.FC<PropertyMediaCardProps> = ({
   onDragOver,
   onDrop,
   isDragOver = false,
+  verifiedRecently = false,
 }) => {
   const replaceInputRef = useRef<HTMLInputElement | null>(null);
   const isPlanOrDoc = isPlanOrDocumentCategory(media.category);
@@ -108,6 +110,12 @@ export const PropertyMediaCard: React.FC<PropertyMediaCardProps> = ({
             )}
             <span>{isApproved ? 'Verified' : media.approvalStatus || 'Pending Review'}</span>
           </span>
+          {verifiedRecently && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#0F1115]/90 border border-[#D4AF37]/50 px-2 py-0.5 text-[10px] font-semibold text-[#D4AF37] shadow-xs">
+              <CheckCircle2 className="w-2.5 h-2.5" aria-hidden="true" />
+              <span>Verified Recently</span>
+            </span>
+          )}
         </div>
         <span className="absolute bottom-2 right-2 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-medium text-white">
           #{index + 1} · {isPlanOrDoc ? 'Contain' : 'Cover'}

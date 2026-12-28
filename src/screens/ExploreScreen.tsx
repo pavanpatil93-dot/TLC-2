@@ -34,6 +34,10 @@ import {
 import { PuneCommercialMapView } from '../components/PuneCommercialMapView';
 import { buildVaultSafeMapPins } from '../utils/puneMapCoords';
 import {
+  buildOwnerReverifyWhatsAppUrl,
+  evaluateListingFreshness,
+} from '../utils/listingFreshness';
+import {
   ArchiveStatus,
   AreaRateBasis,
   AvailabilityStatus,
@@ -341,6 +345,25 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     try { if (mode !== 'requirements') window.localStorage.setItem(viewPreferenceKey, mode); } catch { /* Keep in-memory preference. */ }
   };
   const [displayLayout, setDisplayLayout] = useState<'list' | 'map'>('list');
+  const [staleOnly, setStaleOnly] = useState(false);
+  const [verifyingId, setVerifyingId] = useState<string | null>(null);
+  const handleMarkStillAvailable = async (p: PropertyItem) => {
+    setVerifyingId(p.id);
+    try {
+      await apiRequest(`/api/properties/${encodeURIComponent(p.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          availabilityStatus: AvailabilityStatus.AVAILABLE,
+          updatedAt: new Date().toISOString(),
+        }),
+      });
+      await refreshLiveWorkspace(false);
+    } catch {
+      /* keep UI stable */
+    } finally {
+      setVerifyingId(null);
+    }
+  };
   useEffect(() => { if (!isStaff && filter.tab === InventoryTab.PRE_LEASED) setTxMode('All'); }, [isStaff, filter.tab]);
   const canSeeReverification = canAccessReverificationInventory(activeAccount.role);
 
@@ -811,6 +834,98 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
               },
             ]}
           />
+
+          {(() => {
+            const staleRows = properties.filter(
+              (p) =>
+                p.archiveStatus !== ArchiveStatus.ARCHIVED &&
+                evaluateListingFreshness(p as unknown as Record<string, unknown>).tier === 'stale'
+            );
+            return (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    aria-pressed={staleOnly}
+                    onClick={() => setStaleOnly((prev) => !prev)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold transition-colors cursor-pointer ${
+                      staleOnly
+                        ? 'bg-[#0F1115] border-[#D4AF37] text-[#D4AF37]'
+                        : 'bg-[#FFFBEB] dark:bg-[#2A2112] border-amber-300 dark:border-amber-700/60 text-amber-900 dark:text-amber-200'
+                    }`}
+                  >
+                    <span>Stale (45+ Days)</span>
+                    <span className="px-1.5 py-0.2 rounded-full bg-black/10 dark:bg-white/10 font-mono text-[11px]">
+                      {staleRows.length}
+                    </span>
+                  </button>
+                </div>
+
+                {staleOnly && (
+                  <div className="rounded-xl border border-amber-300/70 dark:border-amber-700/50 bg-[#FFFBEB]/60 dark:bg-[#1E1A12] p-3 space-y-2">
+                    {staleRows.length === 0 ? (
+                      <p className="text-xs text-[#525A5F] dark:text-[#B4BDC2]">
+                        All active commercial listings have been verified within the last 45 days.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-amber-200/60 dark:divide-amber-800/40">
+                        {staleRows.slice(0, 25).map((p) => {
+                          const freshness = evaluateListingFreshness(p as unknown as Record<string, unknown>);
+                          const pAny = p as unknown as Record<string, unknown>;
+                          const pingUrl = buildOwnerReverifyWhatsAppUrl({
+                            id: p.id,
+                            projectName: p.projectName,
+                            location: p.location,
+                            carpetAreaSqFt: p.carpetAreaSqFt,
+                            builtUpAreaSqFt: p.builtUpAreaSqFt,
+                            ownerName: typeof pAny.ownerName === 'string' ? pAny.ownerName : undefined,
+                            ownerPhone: typeof pAny.ownerPhone === 'string' ? pAny.ownerPhone : undefined,
+                            pocName: typeof pAny.pocName === 'string' ? pAny.pocName : undefined,
+                            pocPhone: typeof pAny.pocPhone === 'string' ? pAny.pocPhone : undefined,
+                          });
+                          return (
+                            <div
+                              key={p.id}
+                              className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                                  {p.projectName || p.propertyType}
+                                </span>{' '}
+                                <span className="text-[#646D72] dark:text-[#9AA3A8]">
+                                  · {p.location} · {freshness.daysSinceUpdate}d ago
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {pingUrl && (
+                                  <a
+                                    href={pingUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#25D366] hover:bg-[#1EBE5B] text-white text-[11px] font-semibold"
+                                  >
+                                    Ping Owner
+                                  </a>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={verifyingId === p.id}
+                                  onClick={() => void handleMarkStillAvailable(p)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#0F1115] text-[#D4AF37] border border-[#D4AF37]/50 text-[11px] font-semibold disabled:opacity-50 cursor-pointer"
+                                >
+                                  {verifyingId === p.id ? 'Updating…' : 'Mark Still Available'}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           <div className="flex flex-wrap items-end justify-between gap-2">
             <SegmentedButtons<'Verified' | 'Pending' | 'All Active' | 'Archive'>

@@ -1,4 +1,5 @@
 import { isPricePrivate } from '../utils/publicPrice';
+import { evaluateListingFreshness } from '../utils/listingFreshness';
 import { useTraffic } from '../lib/traffic';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -945,6 +946,13 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
                   <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-black/60 backdrop-blur-xs border border-white/15 text-[#86EFAC] text-[11px] font-semibold">
                     <CheckCircle2 className="w-3 h-3" />
                     <span>TLC Verified</span>
+                  </span>
+                )}
+
+                {evaluateListingFreshness(property as unknown as Record<string, unknown>).showVerifiedBadge && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#0F1115]/85 backdrop-blur-xs border border-[#D4AF37]/50 text-[#D4AF37] text-[11px] font-semibold">
+                    <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                    <span>Verified Recently</span>
                   </span>
                 )}
               </div>
