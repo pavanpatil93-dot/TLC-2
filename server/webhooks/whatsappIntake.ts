@@ -1102,7 +1102,7 @@ export async function processQueuedWhatsAppMessage(
       usedAi: extraction.usedAi,
     }) as Record<string, unknown>;
 
-    if (gate.canAutoPublish && deps.publishListing) {
+    if (gate.canAutoPublish && deps.publishListing && !deps.requireTriggerKeyword) {
       const shareSlug = buildPublicShareSlug([projectName, primaryUnit?.unit_number || microMarket]);
       const publicPayload = stripVaultFromPayload<PublicAutoPublishPayload>({
         brand: 'TLC',
@@ -1195,16 +1195,28 @@ export async function processQueuedWhatsAppMessage(
     });
 
     if (row.sender_phone) {
-      await deps.mediaAdapter
-        .sendWhatsAppReply(
-          row.sender_phone,
-          formatNeedsReviewWhatsAppReply({
+      let isStaffSender = false;
+      if (deps.requireTriggerKeyword) {
+        if (deps.isAuthorizedStaffSender) {
+          isStaffSender = await deps.isAuthorizedStaffSender(row.sender_phone).catch(() => false);
+        } else {
+          isStaffSender = isInternalTeamSender(row.sender_phone, deps.internalTeamPhones);
+        }
+      } else {
+        isStaffSender = true;
+      }
+
+      const replyBody = isStaffSender
+        ? formatNeedsReviewWhatsAppReply({
             draftTitle: title,
             missingFields,
             discrepancyNotes: gate.discrepancyNotes,
             reviewUrl,
           })
-        )
+        : '✅ Received! Your property details have been sent to The Leasing Company team for review.';
+
+      await deps.mediaAdapter
+        .sendWhatsAppReply(row.sender_phone, replyBody)
         .catch((e) => logger.warn('[wa-intake] review reply failed:', e));
     }
     return updated;
@@ -1302,15 +1314,6 @@ export function createWhatsAppIntakeRouter(deps: WhatsAppIntakeDeps): Router {
 
       try {
         for (const msg of incoming) {
-          if (deps.isAuthorizedStaffSender) {
-            const allowed = await deps.isAuthorizedStaffSender(msg.sender_phone);
-            if (!allowed) {
-              ignored += 1;
-              logger.info('[wa-intake] ignored external sender');
-              continue;
-            }
-          }
-
           if (!requireTrigger) {
             const result = await deps.queueStore.enqueueIfAbsent(msg);
             if (result.inserted) {
@@ -1347,6 +1350,22 @@ export function createWhatsAppIntakeRouter(deps: WhatsAppIntakeDeps): Router {
           const primaryMedia = bundleItems.find(
             (item) => (item.message_type === 'document' || item.message_type === 'image') && item.media_id
           );
+
+          if (!combinedText && !primaryMedia) {
+            ignored += 1;
+            if (msg.sender_phone) {
+              setImmediate(() => {
+                void deps.mediaAdapter
+                  .sendWhatsAppReply(
+                    msg.sender_phone!,
+                    'No property details found in the last 90 seconds. Please forward the listing text/photos first, then send tlc27.'
+                  )
+                  .catch((err) => logger.warn('[wa-intake] empty trigger reply failed:', err));
+              });
+            }
+            continue;
+          }
+
           const bundledMsg: IncomingWhatsAppMessage = {
             wa_message_id: msg.wa_message_id,
             sender_phone: msg.sender_phone,

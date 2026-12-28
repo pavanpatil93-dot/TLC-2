@@ -620,7 +620,7 @@ test('internal team senders (9766880099, 9766080099) log to needs_review with sh
   assert.ok(resFailDoc?.discrepancy_notes.length === 1);
 });
 
-test('dynamic staff authorizer + tlc27 trigger gateway bundles buffered messages and ignores external senders', async () => {
+test('universal tlc27 trigger gateway buffers any sender, rejects empty triggers, and keeps external replies private', async () => {
   const queueStore = createInMemoryWhatsAppIntakeQueueStore();
   const { adapter, replies } = makeFakeMediaAdapter();
   const logs: string[] = [];
@@ -631,6 +631,7 @@ test('dynamic staff authorizer + tlc27 trigger gateway bundles buffered messages
   };
   const appSecret = 'tlc-trigger-secret';
   let now = 1_000_000;
+  let publishCalled = false;
 
   const app = express();
   app.use(
@@ -643,6 +644,10 @@ test('dynamic staff authorizer + tlc27 trigger gateway bundles buffered messages
       nowMs: () => now,
       isAuthorizedStaffSender: async (phone) => String(phone || '').endsWith('9766080099'),
       extract: async () => makeCompleteExtraction(),
+      publishListing: async () => {
+        publishCalled = true;
+        return { projectId: 'p', unitId: 'u', slug: 's' };
+      },
     })
   );
 
@@ -674,11 +679,27 @@ test('dynamic staff authorizer + tlc27 trigger gateway bundles buffered messages
   };
 
   await withServer(app, async (baseUrl) => {
-    // External sender -> ignored completely
-    const ext = await sendWebhook(baseUrl, 'wamid.ext1', '919999999999', 'tlc27 external spam');
-    assert.deepEqual(ext, { ok: true, queued: 0, buffered: 0, ignored: 1 });
+    // 1. Standalone tlc27 with empty buffer -> no queue row, helpful reply
+    const emptyTrig = await sendWebhook(baseUrl, 'wamid.empty1', '919999999999', 'tlc27');
+    assert.deepEqual(emptyTrig, { ok: true, queued: 0, buffered: 0, ignored: 1 });
+    assert.equal((await queueStore.listRecent(10)).length, 0);
 
-    // Authorized staff normal message -> buffered, NOT queued
+    // 2. External sender normal message -> buffered silently, NOT dropped
+    const extBuf = await sendWebhook(
+      baseUrl,
+      'wamid.ext1',
+      '919999999999',
+      'Baner 1800 sq ft office for lease'
+    );
+    assert.deepEqual(extBuf, { ok: true, queued: 0, buffered: 1, ignored: 0 });
+    assert.equal((await queueStore.listRecent(10)).length, 0);
+
+    // 3. External sender follow-up trigger within 90s -> ONE needs_review draft, stripped text
+    now += 20_000;
+    const extTrig = await sendWebhook(baseUrl, 'wamid.ext2', '919999999999', 'tlc 27');
+    assert.deepEqual(extTrig, { ok: true, queued: 1, buffered: 0, ignored: 0 });
+
+    // 4. Staff sender normal message + trigger -> buffered then ONE needs_review draft
     const buf = await sendWebhook(
       baseUrl,
       'wamid.staff1',
@@ -686,26 +707,36 @@ test('dynamic staff authorizer + tlc27 trigger gateway bundles buffered messages
       'Gera Imperium Alpha Kharadi 2500 sq ft bare shell'
     );
     assert.deepEqual(buf, { ok: true, queued: 0, buffered: 1, ignored: 0 });
-    assert.equal((await queueStore.listRecent(10)).length, 0);
 
-    // Follow-up trigger within 90s -> bundles into ONE queue row
     now += 30_000;
     const trig = await sendWebhook(baseUrl, 'wamid.staff2', '919766080099', 'tlc 27');
     assert.deepEqual(trig, { ok: true, queued: 1, buffered: 0, ignored: 0 });
 
+    // Allow setImmediate background workers to complete
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
     const recent = await queueStore.listRecent(10);
-    assert.equal(recent.length, 1);
-    assert.match(recent[0].raw_text ?? '', /Gera Imperium Alpha Kharadi 2500 sq ft bare shell/);
-    assert.doesNotMatch(recent[0].raw_text ?? '', /\btlc\s*27\b/i);
+    assert.equal(recent.length, 2);
+    for (const row of recent) {
+      assert.equal(row.status, 'needs_review');
+      assert.doesNotMatch(row.raw_text ?? '', /\btlc\s*27\b/i);
+    }
 
     // Delete works cleanly
     const deleted = await queueStore.deleteById(recent[0].id);
     assert.equal(deleted, true);
-    assert.equal((await queueStore.listRecent(10)).length, 0);
   });
 
-  assert.match(logs.join('\n'), /\[wa-intake\] ignored external sender/);
-  assert.equal(replies.length >= 0, true);
+  assert.equal(publishCalled, false, 'Trigger gateway must never auto-publish directly');
+  assert.doesNotMatch(logs.join('\n'), /ignored external sender/);
+
+  const extEmptyReply = replies.find((r) => r.to === '919999999999' && /No property details found/.test(r.body));
+  assert.ok(extEmptyReply, 'Expected empty-buffer reply for standalone tlc27');
+
+  const extConfirmReply = replies.find((r) => r.to === '919999999999' && /Received!/.test(r.body));
+  assert.ok(extConfirmReply, 'Expected safe confirmation reply for external sender');
+  assert.doesNotMatch(extConfirmReply!.body, /\/share-intake|reviewId=/i);
+
   assert.equal(stripTriggerKeyword('Office in Baner tlc 27'), 'Office in Baner');
   assert.equal(
     formatIntakeTitleFallback({
