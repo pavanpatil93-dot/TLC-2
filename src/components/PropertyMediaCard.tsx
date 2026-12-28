@@ -79,8 +79,8 @@ export const PropertyMediaCard: React.FC<PropertyMediaCardProps> = ({
           : 'border-[#E6E3DD] dark:border-[#272E34]'
       }`}
     >
-      {/* Standardized aspect-[16/9] media stage: object-contain for plans/docs, object-cover for photos */}
-      <div className="relative aspect-[16/9] w-full bg-[#EFECE6] dark:bg-[#0D1012] overflow-hidden">
+      {/* Standardized aspect-[3/4] media stage: object-contain for plans/docs, object-cover for photos */}
+      <div className="relative aspect-[3/4] w-full bg-[#EFECE6] dark:bg-[#0D1012] overflow-hidden">
         <img
           src={media.url}
           alt={media.caption || `${projectName ? `${projectName} ` : ''}${media.category}`}

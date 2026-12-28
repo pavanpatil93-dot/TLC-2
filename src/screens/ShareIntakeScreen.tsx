@@ -60,8 +60,12 @@ import {
   readLatestShareBatch,
 } from '../utils/shareIntakeDb';
 import {
+  TARGET_34_HEIGHT,
+  TARGET_34_WIDTH,
   compressImageFileWithStats,
   shouldCompressImageFile,
+  type ImageFocalY,
+  type ImageFrameMode,
 } from '../utils/imageCompressor';
 import { renderPdfBrochurePagesToWebP } from '../utils/pdfBrochureRenderer';
 import {
@@ -160,6 +164,9 @@ interface ShareIntakeItem {
   fileCategory?: IntakeFileCategory;
   manualCategoryOverride?: boolean;
   compressionNote?: string;
+  originalFile?: File;
+  frameMode?: ImageFrameMode;
+  focalY?: ImageFocalY;
 }
 
 interface ExtractedDraftFields {
@@ -796,7 +803,7 @@ export const ShareIntakeScreen: React.FC = () => {
   const handleAddFiles = (fileList: FileList | null) => {
     if (!fileList) return;
     setDedupeNotice(null);
-    const pendingCompressions: Array<{ id: string; file: File }> = [];
+    const pendingCompressions: Array<{ id: string; file: File; tag: IntakeFileCategory }> = [];
     setItems((prev) => {
       const seen = new Set(
         prev.map((it) => computeFileDedupeKey({ name: it.name, size: it.size, type: it.mimeType }))
@@ -833,9 +840,11 @@ export const ShareIntakeScreen: React.FC = () => {
           category: legacyCat,
           fileCategory: autoTag,
           manualCategoryOverride: false,
+          originalFile: isPdf ? undefined : file,
+          focalY: isPdf ? undefined : 'center',
         });
-        if (!isPdf && shouldCompressImageFile(file)) {
-          pendingCompressions.push({ id: itemId, file });
+        if (!isPdf && (shouldCompressImageFile(file) || file.type.startsWith('image/'))) {
+          pendingCompressions.push({ id: itemId, file, tag: autoTag });
         }
       });
       if (skipped > 0) {
@@ -845,24 +854,91 @@ export const ShareIntakeScreen: React.FC = () => {
     });
 
     for (const entry of pendingCompressions) {
-      void compressImageFileWithStats(entry.file).then((result) => {
-        if (!result.compressed) return;
+      void compressImageFileWithStats(entry.file, {
+        frameMode: 'auto',
+        tag: entry.tag,
+        maxWidth: TARGET_34_WIDTH,
+        maxHeight: TARGET_34_HEIGHT,
+        focalY: 'center',
+        forceFrame: true,
+      }).then((result) => {
+        if (!result.compressed && !result.frameMode) return;
+        const nextPreviewUrl =
+          typeof URL !== 'undefined' && result.file !== entry.file
+            ? URL.createObjectURL(result.file)
+            : '';
         setItems((prev) =>
-          prev.map((it) =>
-            it.id === entry.id
-              ? {
-                  ...it,
-                  blob: result.file,
-                  size: result.compressedBytes,
-                  mimeType: result.file.type || 'image/webp',
-                  name: result.file.name,
-                  compressionNote: result.savedLabel ?? undefined,
-                }
-              : it
-          )
+          prev.map((it) => {
+            if (it.id !== entry.id) return it;
+            if (nextPreviewUrl && it.previewUrl && it.previewUrl.startsWith('blob:')) {
+              try {
+                URL.revokeObjectURL(it.previewUrl);
+              } catch {
+                // Ignore revoke error
+              }
+            }
+            return {
+              ...it,
+              blob: result.file,
+              size: result.compressedBytes,
+              mimeType: result.file.type || 'image/webp',
+              name: result.file.name,
+              previewUrl: nextPreviewUrl || it.previewUrl,
+              compressionNote: result.savedLabel ?? undefined,
+              frameMode: result.frameMode ?? it.frameMode,
+              focalY: it.focalY ?? 'center',
+            };
+          })
         );
       });
     }
+  };
+
+  const handleReframeImage = (
+    itemId: string,
+    nextMode: ImageFrameMode,
+    nextFocalY: ImageFocalY = 'center'
+  ) => {
+    const target = items.find((it) => it.id === itemId);
+    if (!target || target.isPdf) return;
+    const sourceFile =
+      target.originalFile ??
+      new File([target.blob], target.name, { type: target.mimeType || 'image/webp' });
+    void compressImageFileWithStats(sourceFile, {
+      frameMode: nextMode,
+      focalY: nextFocalY,
+      maxWidth: TARGET_34_WIDTH,
+      maxHeight: TARGET_34_HEIGHT,
+      forceFrame: true,
+    }).then((result) => {
+      const nextPreviewUrl =
+        typeof URL !== 'undefined' && result.file !== sourceFile
+          ? URL.createObjectURL(result.file)
+          : '';
+      setItems((prev) =>
+        prev.map((it) => {
+          if (it.id !== itemId) return it;
+          if (nextPreviewUrl && it.previewUrl && it.previewUrl.startsWith('blob:')) {
+            try {
+              URL.revokeObjectURL(it.previewUrl);
+            } catch {
+              // Ignore revoke error
+            }
+          }
+          return {
+            ...it,
+            blob: result.file,
+            size: result.compressedBytes,
+            mimeType: result.file.type || 'image/webp',
+            name: result.file.name,
+            previewUrl: nextPreviewUrl || it.previewUrl,
+            compressionNote: result.savedLabel ?? undefined,
+            frameMode: nextMode,
+            focalY: nextFocalY,
+          };
+        })
+      );
+    });
   };
 
   const moveItem = (idx: number, dir: -1 | 1) => {
@@ -2648,10 +2724,10 @@ export const ShareIntakeScreen: React.FC = () => {
                   <img
                     src={item.previewUrl}
                     alt={item.name}
-                    className="w-10 h-10 rounded-lg object-cover shrink-0"
+                    className="w-12 aspect-[3/4] rounded-lg object-cover border border-[#E6E3DD] dark:border-[#2F373D] shrink-0 bg-[#FFFFFF]"
                   />
                 ) : (
-                  <div className="w-10 h-10 rounded-lg bg-[#EFECE6] dark:bg-[#1E2429] flex items-center justify-center shrink-0">
+                  <div className="w-12 aspect-[3/4] rounded-lg bg-[#EFECE6] dark:bg-[#1E2429] flex items-center justify-center shrink-0">
                     <ImageIcon className="w-4 h-4 text-[#646D72]" />
                   </div>
                 )}
@@ -2691,6 +2767,9 @@ export const ShareIntakeScreen: React.FC = () => {
                               : it
                           )
                         );
+                        if (!item.isPdf && nextCat === 'floor_plan') {
+                          handleReframeImage(item.id, 'white-fit', 'center');
+                        }
                       }}
                       className={`h-7 px-2 rounded-md border text-[11px] font-semibold ${
                         currentFileCat === 'costing_doc'
@@ -2714,6 +2793,61 @@ export const ShareIntakeScreen: React.FC = () => {
                       </button>
                     ) : null}
                   </div>
+                  {!item.isPdf ? (
+                    <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[10px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => handleReframeImage(item.id, 'cover', item.focalY || 'center')}
+                        className={`px-2 py-0.5 rounded border transition-colors ${
+                          (item.frameMode || 'cover') === 'cover'
+                            ? 'bg-[#202629] text-white border-[#202629] dark:bg-[#E96932] dark:text-[#121619] dark:border-[#E96932]'
+                            : 'bg-white dark:bg-[#171C20] text-[#646D72] dark:text-[#9AA3A8] border-[#DCD8D0] dark:border-[#2F373D]'
+                        }`}
+                      >
+                        Fill 3:4
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleReframeImage(item.id, 'blur-fit', 'center')}
+                        className={`px-2 py-0.5 rounded border transition-colors ${
+                          item.frameMode === 'blur-fit'
+                            ? 'bg-[#202629] text-white border-[#202629] dark:bg-[#E96932] dark:text-[#121619] dark:border-[#E96932]'
+                            : 'bg-white dark:bg-[#171C20] text-[#646D72] dark:text-[#9AA3A8] border-[#DCD8D0] dark:border-[#2F373D]'
+                        }`}
+                      >
+                        Blur Fit (9:16)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleReframeImage(item.id, 'white-fit', 'center')}
+                        className={`px-2 py-0.5 rounded border transition-colors ${
+                          item.frameMode === 'white-fit'
+                            ? 'bg-[#202629] text-white border-[#202629] dark:bg-[#E96932] dark:text-[#121619] dark:border-[#E96932]'
+                            : 'bg-white dark:bg-[#171C20] text-[#646D72] dark:text-[#9AA3A8] border-[#DCD8D0] dark:border-[#2F373D]'
+                        }`}
+                      >
+                        Plan Fit
+                      </button>
+                      {(item.frameMode || 'cover') === 'cover' ? (
+                        <span className="inline-flex items-center rounded border border-[#DCD8D0] dark:border-[#2F373D] overflow-hidden ml-0.5">
+                          {(['top', 'center', 'bottom'] as const).map((fy) => (
+                            <button
+                              key={fy}
+                              type="button"
+                              onClick={() => handleReframeImage(item.id, 'cover', fy)}
+                              className={`px-1.5 py-0.5 capitalize transition-colors ${
+                                (item.focalY || 'center') === fy
+                                  ? 'bg-[#E96932]/15 text-[#B84514] dark:text-[#F48A5D]'
+                                  : 'bg-white dark:bg-[#171C20] text-[#646D72] dark:text-[#9AA3A8]'
+                              }`}
+                            >
+                              {fy}
+                            </button>
+                          ))}
+                        </span>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">

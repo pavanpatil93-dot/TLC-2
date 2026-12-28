@@ -6,8 +6,11 @@ import {
   IMMUTABLE_MEDIA_CACHE_CONTROL,
   SMALL_WEBP_SKIP_BYTES,
   SUPABASE_IMAGE_CACHE_CONTROL_SECONDS,
+  TARGET_34_HEIGHT,
+  TARGET_34_WIDTH,
   compressImageFileToWebp,
   compressImageFileWithStats,
+  detectRecommended34FrameMode,
   formatBytesHuman,
   shouldCompressImageFile,
 } from '../src/utils/imageCompressor.js';
@@ -47,6 +50,15 @@ test('compressImageFileToWebp passes through non-image PDFs and small WebPs unto
   const stats = await compressImageFileWithStats(pdf);
   assert.equal(stats.compressed, false);
   assert.equal(stats.savedLabel, null);
+});
+
+test('detectRecommended34FrameMode chooses blur-fit, cover, or white-fit correctly', () => {
+  assert.equal(TARGET_34_WIDTH, 1200);
+  assert.equal(TARGET_34_HEIGHT, 1600);
+  assert.equal(detectRecommended34FrameMode(1080, 1920), 'blur-fit');
+  assert.equal(detectRecommended34FrameMode(1920, 1080), 'blur-fit');
+  assert.equal(detectRecommended34FrameMode(1200, 1600), 'cover');
+  assert.equal(detectRecommended34FrameMode(1600, 1200, 'floor_plan'), 'white-fit');
 });
 
 test('formatBytesHuman formats MB and KB readably', () => {
