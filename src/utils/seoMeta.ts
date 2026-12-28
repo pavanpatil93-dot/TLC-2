@@ -231,7 +231,10 @@ export function applyPageSeoMeta(input: PageSeoMetaInput): () => void {
       canonicalLink.rel = 'canonical';
       document.head.appendChild(canonicalLink);
     }
-    canonicalLink.href = input.canonicalUrl;
+    const cleanCanonical = input.canonicalUrl
+      .replace(/([?&])ref=cp(?:_[^&#]*)?(&|#|$)/i, (_m, p1, p2) => (p2 === '&' ? p1 : p2))
+      .replace(/[?&]$/, '');
+    canonicalLink.href = cleanCanonical;
     restoreFns.push(() => {
       if (createdCanonical) canonicalLink?.remove();
       else if (prevHref) canonicalLink!.href = prevHref;
