@@ -88,6 +88,16 @@ export async function sitemap(db: TlcDataRepository) {
     }))
   );
 
+  const toolRoutes = new Set([
+    '/tools',
+    '/space-calculator',
+    '/lease-cost-calculator',
+    '/pre-leased-calculator',
+    '/fitout-calculator',
+    '/lease-vs-buy-calculator',
+    '/compare-locations',
+    '/list-property',
+  ]);
   const staticPaths = [
     '/',
     '/properties',
@@ -96,6 +106,14 @@ export async function sitemap(db: TlcDataRepository) {
     '/flex',
     '/services',
     '/calculators',
+    '/tools',
+    '/space-calculator',
+    '/lease-cost-calculator',
+    '/pre-leased-calculator',
+    '/fitout-calculator',
+    '/lease-vs-buy-calculator',
+    '/compare-locations',
+    '/list-property',
     '/intelligence',
   ];
   const urlMap = new Map<string, string | null>();
@@ -107,9 +125,10 @@ export async function sitemap(db: TlcDataRepository) {
 
   return (
     '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
-    Array.from(urlMap.entries(), ([path, lastmod]) =>
-      `<url><loc>${escapeHtmlAttr(site + path)}</loc>${lastmod ? `<lastmod>${escapeHtmlAttr(lastmod)}</lastmod>` : ''}</url>`
-    ).join('\n') +
+    Array.from(urlMap.entries(), ([path, lastmod]) => {
+      const priorityTag = toolRoutes.has(path) ? '<priority>0.8</priority>' : '';
+      return `<url><loc>${escapeHtmlAttr(site + path)}</loc>${lastmod ? `<lastmod>${escapeHtmlAttr(lastmod)}</lastmod>` : ''}${priorityTag}</url>`;
+    }).join('\n') +
     '\n</urlset>'
   );
 }

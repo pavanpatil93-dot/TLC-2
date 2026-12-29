@@ -61,6 +61,9 @@ const FitoutCalculatorScreen = lazy(() =>
 const LeaseVsBuyCalculatorScreen = lazy(() =>
   import('./screens/LeaseVsBuyCalculatorScreen').then((m) => ({ default: m.LeaseVsBuyCalculatorScreen }))
 );
+const ToolsHubScreen = lazy(() =>
+  import('./screens/ToolsHubScreen').then((m) => ({ default: m.ToolsHubScreen }))
+);
 const CompareScreen = lazy(() =>
   import('./screens/CompareScreen').then((m) => ({ default: m.CompareScreen }))
 );
@@ -207,6 +210,9 @@ export const TlcWorkspaceRouter: React.FC = () => {
       }
       if (/^\/lease-vs-buy-calculator(?:\/|$)/i.test(path)) {
         return <LeaseVsBuyCalculatorScreen />;
+      }
+      if (/^\/tools(?:\/|$)/i.test(path)) {
+        return <ToolsHubScreen />;
       }
     }
     switch (route) {
