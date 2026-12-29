@@ -1314,6 +1314,14 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
             }
             defaultOpen={false}
           />
+          <div className="px-1 -mt-1 flex justify-end">
+            <a
+              href="/lease-cost-calculator"
+              className="text-[11px] font-semibold text-[#B84514] dark:text-[#D4AF37] hover:underline"
+            >
+              Open Maharashtra Stamp Duty &amp; 5-Year Cost Calculator →
+            </a>
+          </div>
 
           {/* Verified Unit Specifications Grid (Deduplicated: physical & building specs only, no duplicate Google Maps link) */}
           <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 space-y-3.5">

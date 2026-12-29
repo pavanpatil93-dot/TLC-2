@@ -46,6 +46,9 @@ const OfficeSpaceCalculatorScreen = lazy(() =>
 const ShortlistDeckScreen = lazy(() =>
   import('./screens/ShortlistDeckScreen').then((m) => ({ default: m.ShortlistDeckScreen }))
 );
+const LeaseCostCalculatorScreen = lazy(() =>
+  import('./screens/LeaseCostCalculatorScreen').then((m) => ({ default: m.LeaseCostCalculatorScreen }))
+);
 const CompareScreen = lazy(() =>
   import('./screens/CompareScreen').then((m) => ({ default: m.CompareScreen }))
 );
@@ -177,6 +180,9 @@ export const TlcWorkspaceRouter: React.FC = () => {
       }
       if (/^\/shortlist(?:\/|$)/i.test(path)) {
         return <ShortlistDeckScreen />;
+      }
+      if (/^\/lease-cost-calculator(?:\/|$)/i.test(path)) {
+        return <LeaseCostCalculatorScreen />;
       }
     }
     switch (route) {
