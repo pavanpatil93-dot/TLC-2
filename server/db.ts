@@ -316,6 +316,12 @@ export const ADDITIVE_MIGRATION_MANIFEST: readonly AdditiveMigrationEntry[] = [
     requiredTables: [{ schema: 'public', table: 'tlc_project_unit_master' }],
     rlsTables: [{ schema: 'public', table: 'tlc_project_unit_master' }],
   },
+  {
+    order: 22,
+    file: '20261229140000_client_shortlists.sql',
+    requiredTables: [{ schema: 'public', table: 'client_shortlists' }],
+    rlsTables: [{ schema: 'public', table: 'client_shortlists' }],
+  },
 ];
 
 export function evaluateAdditiveMigrationAudit(

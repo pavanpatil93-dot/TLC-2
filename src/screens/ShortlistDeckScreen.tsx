@@ -7,6 +7,7 @@ import {
   Copy,
   Layers,
   MessageCircle,
+  Share2,
   ShieldCheck,
 } from 'lucide-react';
 import { useTlcStore } from '../store/useTlcStore';
@@ -20,12 +21,14 @@ import {
   getShortlistIds,
   parseShortlistIdsFromSearch,
 } from '../utils/clientShortlist';
+import { ClientShortlistBuilderModal } from '../components/ClientShortlistBuilderModal';
 
 export const ShortlistDeckScreen: React.FC = () => {
-  const { properties } = useTlcStore();
+  const { properties, isStaffSession } = useTlcStore();
 
   const [ids, setIds] = useState<string[]>([]);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [pitchBuilderOpen, setPitchBuilderOpen] = useState(false);
 
   const [visitName, setVisitName] = useState('');
   const [visitPhone, setVisitPhone] = useState('');
@@ -139,6 +142,16 @@ export const ShortlistDeckScreen: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {isStaffSession && (
+            <button
+              type="button"
+              onClick={() => setPitchBuilderOpen(true)}
+              className="inline-flex items-center gap-1.5 min-h-10 px-4 rounded-xl border border-[#D4AF37]/60 bg-[#D4AF37]/15 hover:bg-[#D4AF37]/25 text-[#E8C766] text-xs font-bold cursor-pointer"
+            >
+              <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Create Pitch Link</span>
+            </button>
+          )}
           <a
             href="/site-visit-planner"
             className="inline-flex items-center gap-1.5 min-h-10 px-4 rounded-xl bg-[#D4AF37] hover:bg-[#C5A028] text-[#0F1115] text-xs font-bold"
@@ -313,6 +326,11 @@ export const ShortlistDeckScreen: React.FC = () => {
           </section>
         </div>
       )}
+      <ClientShortlistBuilderModal
+        open={pitchBuilderOpen}
+        initialSelectedIds={ids}
+        onClose={() => setPitchBuilderOpen(false)}
+      />
     </div>
   );
 };
