@@ -1475,6 +1475,11 @@ export const tlcApi = {
     microMarket?: string;
     pageUrl?: string;
     intent?: 'whatsapp_enquiry' | 'site_visit' | 'requirement_match' | 'owner_listing' | 'lease_checker_report' | 'vastu_layout_review';
+    sourceType?: string;
+    listingRole?: string;
+    isProjectInquiry?: boolean;
+    listingBrokerPhone?: string;
+    listingBrokerName?: string;
     ownerListingMeta?: Record<string, unknown>;
   }) {
     return apiRequest<{
@@ -1491,6 +1496,16 @@ export const tlcApi = {
         intent: 'whatsapp_enquiry' | 'site_visit' | 'requirement_match' | 'owner_listing' | 'lease_checker_report' | 'vastu_layout_review';
         status: string;
         createdAt: string;
+      };
+      routing?: {
+        lane: 'broker_with_admin_copy' | 'tlc_admin_only';
+        sourceKind: 'broker' | 'owner' | 'developer_project' | 'unknown';
+        primaryRecipient: 'listing_broker' | 'tlc_admin' | 'developer_salesperson';
+        whatsappDigits: string;
+        recipientLabel: string;
+        adminCopyLogged: true;
+        exposeOwnerDetails: false;
+        bypassDeveloperBlocked: boolean;
       };
     }>('/api/leads/capture', {
       method: 'POST',

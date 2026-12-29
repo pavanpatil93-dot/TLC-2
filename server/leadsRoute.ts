@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import type { Pool } from 'pg';
 import { UserRole } from '../src/types/tlc.js';
 import type { AuthenticatedPrincipal } from './roles.js';
+import { resolveLeadRoutingDecision } from './leadRoutingPolicy.js';
 
 export const LEAD_REQUIREMENT_TYPES = ['Lease', 'Buy', 'Pre-Leased'] as const;
 export const LEAD_CARPET_BANDS = ['< 500', '500–1,500', '1,500–5,000', '5,000+ sq.ft'] as const;
@@ -263,6 +264,17 @@ export function createLeadsRouter(deps: {
       inMemoryLeads.unshift(record);
     }
 
+    const rawBody = (req.body ?? {}) as Record<string, unknown>;
+    const routing = resolveLeadRoutingDecision({
+      sourceType: typeof rawBody.sourceType === 'string' ? rawBody.sourceType : null,
+      listingRole: typeof rawBody.listingRole === 'string' ? rawBody.listingRole : null,
+      isProjectInquiry: rawBody.isProjectInquiry === true,
+      listingBrokerPhone:
+        typeof rawBody.listingBrokerPhone === 'string' ? rawBody.listingBrokerPhone : null,
+      listingBrokerName:
+        typeof rawBody.listingBrokerName === 'string' ? rawBody.listingBrokerName : null,
+    });
+
     res.status(201).json({
       ok: true,
       lead: {
@@ -278,6 +290,7 @@ export function createLeadsRouter(deps: {
         status: record.status,
         createdAt: record.createdAt,
       },
+      routing,
     });
   });
 

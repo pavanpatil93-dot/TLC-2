@@ -40,6 +40,8 @@ export const LeadCaptureModal: React.FC<LeadCaptureModalProps> = ({
     requirementType: string;
     carpetAreaBand: string;
     fitOut: string;
+    whatsappDigits?: string;
+    recipientLabel?: string;
   } | null>(null);
 
   if (!open) return null;
@@ -83,6 +85,8 @@ export const LeadCaptureModal: React.FC<LeadCaptureModalProps> = ({
         requirementType: res.data.lead.requirementType,
         carpetAreaBand: res.data.lead.carpetAreaBand,
         fitOut: res.data.lead.fitOut,
+        whatsappDigits: res.data.routing?.whatsappDigits || TLC_DESK_WHATSAPP,
+        recipientLabel: res.data.routing?.recipientLabel || 'The Leasing Company (TLC) Desk',
       });
     } catch {
       setError('Network error while submitting requirement. Please retry.');
@@ -91,10 +95,12 @@ export const LeadCaptureModal: React.FC<LeadCaptureModalProps> = ({
     }
   };
 
+  const targetWaDigits = confirmedLead?.whatsappDigits || TLC_DESK_WHATSAPP;
+  const targetRecipientLabel = confirmedLead?.recipientLabel || 'The Leasing Company (TLC) Desk';
   const whatsappUrl = confirmedLead
-    ? `https://wa.me/${TLC_DESK_WHATSAPP}?text=${encodeURIComponent(
+    ? `https://wa.me/${targetWaDigits}?text=${encodeURIComponent(
         [
-          `Hi The Leasing Company (TLC) Desk,`,
+          `Hi ${targetRecipientLabel},`,
           `Reference: ${confirmedLead.tlcTag}`,
           projectName ? `Project: ${projectName}${microMarket ? ` (${microMarket})` : ''}` : '',
           `Requirement: ${confirmedLead.requirementType} · ${confirmedLead.carpetAreaBand} · ${confirmedLead.fitOut}`,
