@@ -72,6 +72,13 @@ export const PuneMarketPulseCard: React.FC<PuneMarketPulseCardProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <a
+            href="/compare-locations"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#D4AF37]/50 bg-[#0F1115] hover:bg-[#1A2025] text-[11px] font-bold text-[#D4AF37]"
+          >
+            <span>Compare Hubs</span>
+            <ArrowRight className="w-3 h-3" aria-hidden="true" />
+          </a>
           {/* Transaction toggle */}
           <div className="inline-flex rounded-xl border border-[#2F373D] bg-[#1A2025] p-0.5 text-xs font-semibold">
             {(
