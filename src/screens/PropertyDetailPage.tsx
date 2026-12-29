@@ -68,7 +68,6 @@ import {
 } from '../utils/seoUrls';
 import {
   selectPublicDetailResponse,
-  selectRelatedPublicProperties,
   publicDetailMap,
 } from '../utils/publicDetailDiscovery';
 import { canAccessRoute, isInternalStaffRole } from '../utils/permissions';
@@ -78,6 +77,7 @@ import { SlidingPhoto } from '../components/PhotoSlider';
 import { REPRESENTATIVE_IMAGE_LABEL, getPropertyFallbackUrl } from '../lib/fallbackMedia';
 import { FinancialYieldBreakdown } from '../components/FinancialYieldBreakdown';
 import { CommercialCalculatorCard } from '../components/CommercialCalculatorCard';
+import { SimilarPropertiesStrip } from '../components/SimilarPropertiesStrip';
 import { PropertyReelModal } from '../components/PropertyReelModal';
 import { BrokerWhiteLabelModal } from '../components/BrokerWhiteLabelModal';
 import { MarketingCopyPackModal } from '../components/MarketingCopyPackModal';
@@ -626,9 +626,6 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   const canonicalUrl = getCanonicalPropertyUrl(property, shareRefToken);
   const videoWalkthroughUrl = safeHttpsVideoUrl(property.videoUrl);
 
-  const similarProperties = isStaff
-    ? []
-    : selectRelatedPublicProperties(property, properties, inventoryLoadError);
   const deskLink = `https://wa.me/919766880099?text=${encodeURIComponent(
     buildWaEnquiryMessage({
       canonicalUrl,
@@ -1608,37 +1605,21 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
         </div>
       </div>
 
-      {!isStaff && similarProperties.length > 0 && (
-        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3 print:hidden">
-          <h2 className="text-base font-bold">Similar properties in {property.location}</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {similarProperties.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => {
-                  openPropertyPage(p);
-                  window.scrollTo({ top: 0 });
-                }}
-                className="min-h-11 text-left rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3 hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
-              >
-                <div className="font-semibold text-sm">{p.projectName || p.propertyType}</div>
-                <div className="mt-1 text-xs text-[#646D72] dark:text-[#9AA3A8]">
-                  {p.carpetAreaSqFt > 0 ? `${formatNumber(p.carpetAreaSqFt)} sq.ft carpet · ` : ''}
-                  {p.propertyType}
-                </div>
-                <div className="mt-1 flex justify-between gap-2 text-xs font-semibold">
-                  <span>
-                    {primaryAmountForProperty(p) > 0
-                      ? formatIndianCurrency(primaryAmountForProperty(p), isRentalTab(p.tab))
-                      : 'Price on request'}
-                  </span>
-                  <span className="text-[#B84514] dark:text-[#F48A5D]">View details →</span>
-                </div>
-              </button>
-            ))}
-          </div>
-        </section>
+      {!isStaff && (
+        <SimilarPropertiesStrip
+          currentProperty={property}
+          allProperties={properties}
+          heading={`Similar properties in ${property.location}`}
+          onSelectProperty={(item) => {
+            const matched = properties.find((candidate) => candidate.id === item.id);
+            if (matched) {
+              openPropertyPage(matched);
+              window.scrollTo({ top: 0 });
+            } else {
+              window.location.href = item.href;
+            }
+          }}
+        />
       )}
 
       {/* Clean In-Flow Mobile Contact Footer (no fixed bar double-stacked above AppShell bottom navigation; safe-area bottom spacing preserved) */}

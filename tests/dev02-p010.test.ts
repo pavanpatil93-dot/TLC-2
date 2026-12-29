@@ -95,7 +95,7 @@ test('TLC-DEV02-P010: PropertyDetailPage includes branded print masthead, print:
   assert.match(propPage, /Open Approximate Zone/);
   assert.match(propPage, /Approximate ~500m micro-market zone only/);
   assert.match(propPage, /id="tlc-property-enquiry"[^>]*print:hidden/);
-  assert.match(propPage, /Similar properties in \{property\.location\}/);
+  assert.match(propPage, /Similar properties in \$?\{property\.location\}/);
 });
 
 test('TLC-DEV02-P010: GeographicDiscovery highlights active micro-market filter and DashboardScreen empty-state actions meet min-h-11', () => {
