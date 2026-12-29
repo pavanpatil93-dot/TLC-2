@@ -37,6 +37,7 @@ import {
   buildOwnerReverifyWhatsAppUrl,
   evaluateListingFreshness,
 } from '../utils/listingFreshness';
+import { ShortlistFloatingBar } from '../components/ShortlistFloatingBar';
 import {
   ArchiveStatus,
   AreaRateBasis,
@@ -2117,6 +2118,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
         }))}
         onClose={() => setMatcherOpen(false)}
       />
+      <ShortlistFloatingBar ids={shortlistIds} onClear={clearShortlist} />
     </div>
   );
 };
