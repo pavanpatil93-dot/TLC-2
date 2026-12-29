@@ -52,6 +52,7 @@ import {
   ProjectUnitAvailabilityTable,
   type PublicAvailableProjectUnit,
 } from '../components/ProjectUnitAvailabilityTable';
+import { ProjectLiveInventorySection } from '../components/ProjectLiveInventorySection';
 import { MarketingCopyPackModal } from '../components/MarketingCopyPackModal';
 import { buildProjectMarketingPack } from '../utils/marketingCopyPack';
 import { applyPageSeoMeta, buildVaultSafeProjectJsonLd } from '../utils/seoMeta';
@@ -207,6 +208,17 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
       : [...commercialDirectory, project];
     return matchPublicProjectProperties(project, properties, directory, false);
   }, [project, loadedFromServer, fetchedUnits, properties, projects]);
+
+  const rollupSourceProperties = useMemo(() => {
+    const map = new Map<string, (typeof properties)[number]>();
+    for (const u of allUnits) {
+      if (u?.id) map.set(u.id, u);
+    }
+    for (const p of properties) {
+      if (p?.id && !map.has(p.id)) map.set(p.id, p);
+    }
+    return Array.from(map.values());
+  }, [allUnits, properties]);
 
   const [masterUnits, setMasterUnits] = useState<PublicAvailableProjectUnit[]>([]);
   useEffect(() => {
@@ -1042,6 +1054,11 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
               </div>
             )}
           </section>
+
+          <ProjectLiveInventorySection
+            project={project}
+            allProperties={rollupSourceProperties}
+          />
 
           {/* RERA & Developer Details */}
           {(safeReraNumber || safeDeveloperName) && (
