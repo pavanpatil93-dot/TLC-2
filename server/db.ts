@@ -322,6 +322,18 @@ export const ADDITIVE_MIGRATION_MANIFEST: readonly AdditiveMigrationEntry[] = [
     requiredTables: [{ schema: 'public', table: 'client_shortlists' }],
     rlsTables: [{ schema: 'public', table: 'client_shortlists' }],
   },
+  {
+    order: 23,
+    file: '20261229150000_commercial_requirements.sql',
+    requiredTables: [
+      { schema: 'public', table: 'commercial_requirements' },
+      { schema: 'public', table: 'requirement_pitches' },
+    ],
+    rlsTables: [
+      { schema: 'public', table: 'commercial_requirements' },
+      { schema: 'public', table: 'requirement_pitches' },
+    ],
+  },
 ];
 
 export function evaluateAdditiveMigrationAudit(

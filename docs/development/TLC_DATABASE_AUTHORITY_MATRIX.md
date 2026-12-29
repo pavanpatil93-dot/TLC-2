@@ -40,6 +40,7 @@ All 17 additive migrations now have unique timestamp prefixes and are audited re
 | 20 | `20261228140000_pune_news_articles.sql` | `public.tlc_news_articles` | RLS enabled; public `SELECT` only for `status = 'published'`; writes service role only | Automated Pune & Maharashtra real estate & infrastructure news briefs with Nano Banana cover images |
 | 21 | `20261228153000_project_unit_master.sql` | `public.tlc_project_unit_master` | RLS enabled; `PUBLIC, anon, authenticated` revoked (service role only; sanitized API reads) | Unit-wise commercial inventory master inside each project with vault-private unit number & owner contacts |
 | 22 | `20261229140000_client_shortlists.sql` | `public.client_shortlists` | RLS enabled; Express API serves vault-safe projection only (no owner/unit PII) | Shareable executive client shortlist links (`/shortlist/:slug`) with view tracking, selections & site-visit capture |
+| 23 | `20261229150000_commercial_requirements.sql` | `public.commercial_requirements`, `public.requirement_pitches` | RLS enabled; public reads strictly strip client/company/phone/email PII | Anonymous Reverse Requirement live board (`/requirements`) and private owner/broker pitch submissions |
 
 ---
 

@@ -67,6 +67,8 @@ import { createLeadsRouter } from './leadsRoute.js';
 import { createBrochureRouter } from './brochureRoute.js';
 import { createProjectUnitMasterRouter } from './projectUnitMasterRoute.js';
 import { createClientShortlistRouter } from './clientShortlistRoute.js';
+import { createCommercialRequirementsRouter } from './commercialRequirementsRoute.js';
+import { createLeaseCheckerRouter } from './leaseCheckerRoute.js';
 import {
   createInMemoryWhatsAppIntakeQueueStore,
   createMetaCloudMediaAdapter,
@@ -7822,6 +7824,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       loadProperties: () => publicDb.listProperties(),
     }),
   );
+  app.use(
+    createCommercialRequirementsRouter({
+      pool: crmPgPool,
+      resolvePrincipal: async (req) => req.principal ?? null,
+    }),
+  );
+  app.use(createLeaseCheckerRouter());
 
   const renderDeveloperInviteOgHtml = async (
     req: express.Request,

@@ -76,6 +76,15 @@ const DevelopersDirectoryScreen = lazy(() =>
 const DeveloperPortfolioScreen = lazy(() =>
   import('./screens/DeveloperPortfolioScreen').then((m) => ({ default: m.DeveloperPortfolioScreen }))
 );
+const RequirementsBoardScreen = lazy(() =>
+  import('./screens/RequirementsBoardScreen').then((m) => ({ default: m.RequirementsBoardScreen }))
+);
+const LeaseCheckerScreen = lazy(() =>
+  import('./screens/LeaseCheckerScreen').then((m) => ({ default: m.LeaseCheckerScreen }))
+);
+const VastuScannerScreen = lazy(() =>
+  import('./screens/VastuScannerScreen').then((m) => ({ default: m.VastuScannerScreen }))
+);
 const CompareScreen = lazy(() =>
   import('./screens/CompareScreen').then((m) => ({ default: m.CompareScreen }))
 );
@@ -245,6 +254,15 @@ export const TlcWorkspaceRouter: React.FC = () => {
       }
       if (/^\/developers(?:\/|$)/i.test(path)) {
         return <DevelopersDirectoryScreen />;
+      }
+      if (/^\/requirements(?:\/|$)/i.test(path)) {
+        return <RequirementsBoardScreen />;
+      }
+      if (/^\/lease-checker(?:\/|$)/i.test(path)) {
+        return <LeaseCheckerScreen />;
+      }
+      if (/^\/vastu-scanner(?:\/|$)/i.test(path)) {
+        return <VastuScannerScreen />;
       }
     }
     switch (route) {

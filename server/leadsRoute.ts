@@ -25,7 +25,7 @@ export interface CapturedLeadRecord {
   fitOut: LeadFitOut;
   clientName: string;
   phone: string;
-  intent: 'whatsapp_enquiry' | 'site_visit' | 'requirement_match' | 'owner_listing';
+  intent: 'whatsapp_enquiry' | 'site_visit' | 'requirement_match' | 'owner_listing' | 'lease_checker_report' | 'vastu_layout_review';
   status: LeadCaptureStatus;
   createdAt: string;
 }
@@ -39,7 +39,7 @@ export interface MaskedCapturedLead {
   requirementType: LeadRequirementType;
   carpetAreaBand: string;
   fitOut: LeadFitOut;
-  intent: 'whatsapp_enquiry' | 'site_visit' | 'requirement_match' | 'owner_listing';
+  intent: 'whatsapp_enquiry' | 'site_visit' | 'requirement_match' | 'owner_listing' | 'lease_checker_report' | 'vastu_layout_review';
   status: LeadCaptureStatus;
   createdAt: string;
   clientName?: string;
@@ -71,7 +71,7 @@ export function validateLeadCapturePayload(body: unknown):
         projectName: string;
         microMarket: string;
         pageUrl: string;
-        intent: 'whatsapp_enquiry' | 'site_visit' | 'requirement_match' | 'owner_listing';
+        intent: 'whatsapp_enquiry' | 'site_visit' | 'requirement_match' | 'owner_listing' | 'lease_checker_report' | 'vastu_layout_review';
       };
     }
   | { ok: false; message: string } {
@@ -103,6 +103,10 @@ export function validateLeadCapturePayload(body: unknown):
         ? 'requirement_match'
         : b.intent === 'owner_listing'
           ? 'owner_listing'
+          : b.intent === 'lease_checker_report'
+            ? 'lease_checker_report'
+            : b.intent === 'vastu_layout_review'
+              ? 'vastu_layout_review'
           : 'whatsapp_enquiry';
   return {
     ok: true,

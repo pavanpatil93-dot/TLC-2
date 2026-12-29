@@ -116,6 +116,9 @@ export async function sitemap(db: TlcDataRepository) {
     '/lease-vs-buy-calculator',
     '/compare-locations',
     '/list-property',
+    '/requirements',
+    '/lease-checker',
+    '/vastu-scanner',
     '/intelligence',
   ];
   const developerPaths = generateDeveloperSitemapPaths(allProjects.filter(isProjectSeoEligible));
