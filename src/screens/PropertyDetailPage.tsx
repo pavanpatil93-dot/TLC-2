@@ -80,6 +80,8 @@ import { FinancialYieldBreakdown } from '../components/FinancialYieldBreakdown';
 import { CommercialCalculatorCard } from '../components/CommercialCalculatorCard';
 import { PropertyReelModal } from '../components/PropertyReelModal';
 import { BrokerWhiteLabelModal } from '../components/BrokerWhiteLabelModal';
+import { MarketingCopyPackModal } from '../components/MarketingCopyPackModal';
+import { buildPropertyMarketingPack } from '../utils/marketingCopyPack';
 import { buildPropertyReelStoryboard } from '../utils/propertyReelBuilder';
 import { PropertyTearSheetPrint } from '../components/PropertyTearSheetPrint';
 import { buildVaultSafeTearSheetData } from '../utils/propertyTearSheet';
@@ -177,6 +179,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   const [reelModalOpen, setReelModalOpen] = useState(false);
   const [flyerModalOpen, setFlyerModalOpen] = useState(false);
   const [brokerShareModalOpen, setBrokerShareModalOpen] = useState(false);
+  const [marketingModalOpen, setMarketingModalOpen] = useState(false);
 
   // Hero carousel & fullscreen zoom lightbox state
   const [heroScope, setHeroScope] = useState<'ALL' | 'UNIT' | 'PROJECT'>('ALL');
@@ -1192,6 +1195,14 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
               <Briefcase className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               Broker Share
             </button>
+            <button
+              type="button"
+              onClick={() => setMarketingModalOpen(true)}
+              className="active:scale-[0.98] min-h-10 px-3.5 rounded-xl bg-[#0F1115] hover:bg-[#1A1E26] border border-[#D4AF37]/50 text-[#D4AF37] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              Marketing Pack
+            </button>
             {reelStoryboard?.canGenerateReel && (
               <button
                 type="button"
@@ -1856,6 +1867,34 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
         }
         canonicalUrl={getCanonicalPropertyUrl(property)}
         onClose={() => setBrokerShareModalOpen(false)}
+      />
+      <MarketingCopyPackModal
+        open={marketingModalOpen}
+        title={property.projectName || property.propertyType}
+        pack={buildPropertyMarketingPack(
+          {
+            id: property.id,
+            propertyCode: property.propertyCode,
+            projectName: property.projectName,
+            propertyType: property.propertyType,
+            tab: property.tab,
+            location: property.location,
+            carpetAreaSqFt: property.carpetAreaSqFt,
+            builtUpAreaSqFt: property.builtUpAreaSqFt,
+            monthlyRent: (property as { monthlyRent?: number | null }).monthlyRent ?? null,
+            salePrice: (property as { salePrice?: number | null }).salePrice ?? null,
+            furnishing: property.furnishing,
+            description: (property as { description?: string | null }).description ?? null,
+            canonicalUrl: getCanonicalPropertyUrl(property),
+          },
+          parentProject
+            ? {
+                officialName: parentProject.officialName,
+                locality: parentProject.locality,
+              }
+            : null
+        )}
+        onClose={() => setMarketingModalOpen(false)}
       />
     </div>
   );

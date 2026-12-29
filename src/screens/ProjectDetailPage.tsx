@@ -52,6 +52,8 @@ import {
   ProjectUnitAvailabilityTable,
   type PublicAvailableProjectUnit,
 } from '../components/ProjectUnitAvailabilityTable';
+import { MarketingCopyPackModal } from '../components/MarketingCopyPackModal';
+import { buildProjectMarketingPack } from '../utils/marketingCopyPack';
 import { applyPageSeoMeta, buildVaultSafeProjectJsonLd } from '../utils/seoMeta';
 
 const LazyProjectFourTabEditDrawer = React.lazy(
@@ -105,6 +107,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
   const [editDrawerOpen, setEditDrawerOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [activeTxTab, setActiveTxTab] = useState<ProjectTransactionTab | undefined>(undefined);
+  const [marketingModalOpen, setMarketingModalOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -556,6 +559,14 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setMarketingModalOpen(true)}
+            className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3.5 rounded-lg bg-[#0F1115] hover:bg-[#1A1E26] border border-[#D4AF37]/50 text-[#D4AF37] text-xs font-semibold whitespace-nowrap cursor-pointer"
+          >
+            <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Marketing Pack</span>
+          </button>
+          <button
+            type="button"
             onClick={() => onShareProject(project, telemetry.verifiedCount)}
             className="inline-flex min-h-11 items-center justify-center gap-1.5 px-4 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white text-xs font-semibold whitespace-nowrap"
           >
@@ -567,6 +578,23 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
 
       {/* Invite Developer & 4-Tab Project Edit Drawers */}
       <DeveloperInviteModal project={inviteProject} onClose={() => setInviteProject(null)} />
+      <MarketingCopyPackModal
+        open={marketingModalOpen}
+        title={project.officialName}
+        pack={buildProjectMarketingPack({
+          id: project.id,
+          officialName: project.officialName,
+          locality: project.locality,
+          developerName: safeDeveloperName,
+          category: project.category,
+          subcategory: project.subcategory,
+          constructionStatus: project.constructionStatus,
+          reraNumber: safeReraNumber,
+          description: (project as { description?: string | null }).description ?? null,
+          canonicalUrl,
+        })}
+        onClose={() => setMarketingModalOpen(false)}
+      />
       {editDrawerOpen && (
         <Suspense fallback={null}>
           <LazyProjectFourTabEditDrawer
