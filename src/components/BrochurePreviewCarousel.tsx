@@ -90,7 +90,7 @@ export const BrochurePreviewCarousel: React.FC<BrochurePreviewCarouselProps> = (
       if (!res.ok || !url) {
         if ((res as { code?: string }).code === 'LOGIN_REQUIRED') {
           pendingDownloadAfterLoginRef.current = true;
-          openAuthModal('signin');
+          openAuthModal('signin', 'Sign in to download the project brochure');
           return;
         }
         setDownloadError(res.message || 'Unable to generate brochure download link.');
@@ -130,7 +130,7 @@ export const BrochurePreviewCarousel: React.FC<BrochurePreviewCarouselProps> = (
     }
     setDownloadError(null);
     pendingDownloadAfterLoginRef.current = true;
-    openAuthModal('signin');
+    openAuthModal('signin', 'Sign in to download the project brochure');
   };
 
   const handleLeadSubmit = (e: React.FormEvent) => {

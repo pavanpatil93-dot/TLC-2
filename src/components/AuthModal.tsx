@@ -104,6 +104,7 @@ const AuthDialog: React.FC<{
   const {
     authModalOpen,
     authModalTab,
+    authModalNotice,
     closeAuthModal,
     openAuthModal,
     passwordRecoverySession,
@@ -557,6 +558,11 @@ const AuthDialog: React.FC<{
             >
               {headingText}
             </h2>
+            {authModalNotice && (
+              <p className="mt-2 rounded-lg border border-[#E96932]/30 bg-[#E96932]/10 px-3 py-1.5 text-xs font-semibold text-[#C84E1B] dark:text-[#F48A5D]">
+                {authModalNotice}
+              </p>
+            )}
             {subtitleText && (
               <p className="mt-0.5 sm:mt-1 text-xs sm:text-sm text-[#5A6368] dark:text-[#9AA3A8]">{subtitleText}</p>
             )}

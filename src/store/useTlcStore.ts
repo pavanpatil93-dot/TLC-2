@@ -566,7 +566,8 @@ interface TlcContextValue {
   setPortalView: (view: 'public' | 'admin') => void;
   authModalOpen: boolean;
   authModalTab: AuthModalTab;
-  openAuthModal: (tab?: AuthModalTab) => void;
+  authModalNotice?: string | null;
+  openAuthModal: (tab?: AuthModalTab, notice?: string) => void;
   closeAuthModal: () => void;
   passwordRecoverySession: PasswordRecoverySession | null;
   clearPasswordRecoverySession: () => void;
@@ -720,6 +721,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [portalView, setPortalViewRaw] = useState<'public' | 'admin'>('public');
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalTab, setAuthModalTab] = useState<AuthModalTab>('signin');
+  const [authModalNotice, setAuthModalNotice] = useState<string | null>(null);
   const pendingRouteRef = useRef<AppRoute | null>(null);
   const [passwordRecoverySession, setPasswordRecoverySession] =
     useState<PasswordRecoverySession | null>(null);
@@ -1109,8 +1111,9 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [portalView, activeAccount.role, state.settings.revealConfidentialPhones]
   );
 
-  const openAuthModal = (tab: AuthModalTab = 'signin') => {
+  const openAuthModal = (tab: AuthModalTab = 'signin', notice?: string) => {
     setAuthModalTab(tab);
+    setAuthModalNotice(notice ? notice.trim() : null);
     setAuthModalOpen(true);
   };
 
@@ -1124,7 +1127,10 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const closeAuthModal = () => setAuthModalOpen(false);
+  const closeAuthModal = () => {
+    setAuthModalOpen(false);
+    setAuthModalNotice(null);
+  };
 
   const applyProjectsResponse = (
     projData: {
@@ -3666,6 +3672,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setPortalView,
         authModalOpen,
         authModalTab,
+        authModalNotice,
         openAuthModal,
         closeAuthModal,
         passwordRecoverySession,

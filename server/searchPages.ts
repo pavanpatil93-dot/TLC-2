@@ -7,6 +7,7 @@ import { buildProjectSlugMap, isProjectSeoEligible, scrubPublicPlaceholder } fro
 import { buildPropertySeoPath, buildSingleProjectSeoSlug } from '../src/utils/seoUrls.js';
 import { generateProgrammaticSitemapPaths } from '../src/utils/programmaticSeoSlug.js';
 import { generateDeveloperSitemapPaths } from '../src/utils/developerPortfolios.js';
+import { getActivePuneOfficeSitemapPaths } from './seo/puneOfficeSeoLanding.js';
 
 export const site = 'https://www.theleasingcompany.in';
 
@@ -118,10 +119,12 @@ export async function sitemap(db: TlcDataRepository) {
     '/intelligence',
   ];
   const developerPaths = generateDeveloperSitemapPaths(allProjects.filter(isProjectSeoEligible));
+  const puneOfficeSeoPaths = getActivePuneOfficeSitemapPaths(allProperties, allProjects);
 
   const urlMap = new Map<string, string | null>();
   for (const p of staticPaths) urlMap.set(p, null);
   for (const devPath of developerPaths) urlMap.set(devPath, null);
+  for (const officePath of puneOfficeSeoPaths) urlMap.set(officePath, null);
   for (const l of eligibleLocalities) urlMap.set(l.path, l.lastmod);
   for (const prog of programmaticPaths) urlMap.set(prog, null);
   for (const prj of eligibleProjects) urlMap.set(prj.path, prj.lastmod);

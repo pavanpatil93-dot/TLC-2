@@ -155,6 +155,12 @@ import {
 import { sitemap, directoryLinks, site } from './searchPages.js';
 import { parseCommercialSeoRoute } from './seo/localitySeoContent.js';
 import { buildLocalSeoPageData, getBoundedPublicSeoData, renderLocalSeoHtml } from './seo/localSeoPages.js';
+import {
+  buildPuneOfficeSeoPageData,
+  isPuneOfficeSeoCandidatePath,
+  parsePuneOfficeSeoPath,
+  renderPuneOfficeSeoHtml,
+} from './seo/puneOfficeSeoLanding.js';
 import { resolveProjectBySlugOrId } from './seo/projectSlugs.js';
 import { buildPropertySeoSlug, slugifySeoToken } from '../src/utils/seoUrls.js';
 import { MasterSheetService } from './masterSheet.js';
@@ -5221,6 +5227,50 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       'X-Robots-Tag': data.robots,
     }).send(rendered);
   };
+
+  // TLC-SEO-LOCAL-P001: Reusable SSR landing handler for 14 Pune commercial office rent/sale micro-market routes
+  app.get(/^\/commercial-office-(?:rent|sale)-[^/]+$/i, async (req, res, next) => {
+    if (!isPuneOfficeSeoCandidatePath(req.path)) {
+      next();
+      return;
+    }
+    const parsed = parsePuneOfficeSeoPath(req.path);
+    if (!parsed) {
+      res.status(404).set({ 'Content-Type': 'text/html; charset=utf-8', 'X-Robots-Tag': 'noindex, nofollow' }).send(
+        '<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="robots" content="noindex, nofollow" /><title>404 Not Found | The Leasing Company</title></head><body><main><h1>Commercial Locality Page Not Found</h1><p>The requested Pune commercial locality page does not exist.</p><a href="/properties">Explore Commercial Properties</a></main></body></html>',
+      );
+      return;
+    }
+    const { properties, projects } = await getBoundedPublicSeoData(
+      () => publicDb.listProperties(),
+      async () => {
+        const rawProjects = await publicDb.listProjects();
+        return typeof (publicDb as Partial<TlcDataRepository>).applyProjectEdits === 'function'
+          ? publicDb.applyProjectEdits(rawProjects).catch(() => rawProjects)
+          : rawProjects;
+      }
+    );
+    const data = buildPuneOfficeSeoPageData(parsed, properties, projects);
+    let html = '';
+    for (const candidate of [
+      path.resolve(process.cwd(), 'dist', 'index.html'),
+      path.resolve(process.cwd(), 'index.html'),
+    ]) {
+      if (fs.existsSync(candidate)) {
+        html = fs.readFileSync(candidate, 'utf8');
+        break;
+      }
+    }
+    if (!html) {
+      html = '<!doctype html><html lang="en"><head><meta charset="UTF-8" /><title>The Leasing Company</title></head><body><div id="root"></div></body></html>';
+    }
+    const rendered = renderPuneOfficeSeoHtml(html, data);
+    res.status(200).set({
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'public, max-age=60',
+      'X-Robots-Tag': data.robots,
+    }).send(rendered);
+  });
 
   // Global /commercial/* routes pass through to SSR HTML handler (HTTP 200); legacy URLs 301 redirect
   app.get('/commercial/{*splat}', (req, res, next) => {

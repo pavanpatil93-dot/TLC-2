@@ -127,6 +127,7 @@ export function normalizeLocalityToSeoSlug(rawLocality: string): SeoLocalitySlug
     .trim()
     .toLowerCase()
     .replace(/,\s*pune$/i, '')
+    .replace(/\s+phase\s*\d+\b/gi, '')
     .replace(/\s+/g, ' ');
   if (!key) return null;
   if (LOCALITY_ALIASES[key]) return LOCALITY_ALIASES[key];
