@@ -139,6 +139,13 @@ export const ShortlistDeckScreen: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="/site-visit-planner"
+            className="inline-flex items-center gap-1.5 min-h-10 px-4 rounded-xl bg-[#D4AF37] hover:bg-[#C5A028] text-[#0F1115] text-xs font-bold"
+          >
+            <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Plan Site Visit</span>
+          </a>
           <button
             type="button"
             onClick={() => void handleCopyLink()}
