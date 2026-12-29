@@ -53,6 +53,7 @@ import {
   type PublicAvailableProjectUnit,
 } from '../components/ProjectUnitAvailabilityTable';
 import { ProjectLiveInventorySection } from '../components/ProjectLiveInventorySection';
+import { slugifyDeveloperName } from '../utils/developerPortfolios';
 import { MarketingCopyPackModal } from '../components/MarketingCopyPackModal';
 import { buildProjectMarketingPack } from '../utils/marketingCopyPack';
 import { applyPageSeoMeta, buildVaultSafeProjectJsonLd } from '../utils/seoMeta';
@@ -340,6 +341,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
 
   const media = resolveProjectPageMedia(project, effectiveMediaLibrary, false);
   const safeDeveloperName = sanitizePublicDeveloperName(project.developerName);
+  const developerSlug = safeDeveloperName ? slugifyDeveloperName(safeDeveloperName) : '';
   const safeReraNumber = sanitizePublicReraNumber(project.reraNumber);
   const validatedAreaFallback = validateProjectAreaRange(project.areaRange);
   const mapPreview = getProjectMapPreviewInfo(project);
@@ -729,9 +731,18 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
                   {safeDeveloperName ? (
                     <>
                       {' · '}Developed by{' '}
-                      <strong className="text-[#202629] dark:text-[#F5F5F2]">
-                        {safeDeveloperName}
-                      </strong>
+                      {developerSlug ? (
+                        <a
+                          href={`/developers/${encodeURIComponent(developerSlug)}`}
+                          className="font-bold text-[#202629] dark:text-[#F5F5F2] hover:text-[#E96932] dark:hover:text-[#D4AF37] underline-offset-2 hover:underline"
+                        >
+                          {safeDeveloperName}
+                        </a>
+                      ) : (
+                        <strong className="text-[#202629] dark:text-[#F5F5F2]">
+                          {safeDeveloperName}
+                        </strong>
+                      )}
                     </>
                   ) : null}
                 </span>
@@ -1104,7 +1115,16 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
                       Commercial Developer
                     </div>
                     <div className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
-                      {safeDeveloperName}
+                      {developerSlug ? (
+                        <a
+                          href={`/developers/${encodeURIComponent(developerSlug)}`}
+                          className="hover:text-[#E96932] dark:hover:text-[#D4AF37] underline-offset-2 hover:underline"
+                        >
+                          {safeDeveloperName}
+                        </a>
+                      ) : (
+                        safeDeveloperName
+                      )}
                     </div>
                     {matchedDeveloper?.specialization && (
                       <p className="text-[11px] text-[#525A5F] dark:text-[#A5AEB4] leading-relaxed">

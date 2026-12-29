@@ -67,6 +67,12 @@ const ToolsHubScreen = lazy(() =>
 const SiteVisitPlannerScreen = lazy(() =>
   import('./screens/SiteVisitPlannerScreen').then((m) => ({ default: m.SiteVisitPlannerScreen }))
 );
+const DevelopersDirectoryScreen = lazy(() =>
+  import('./screens/DevelopersDirectoryScreen').then((m) => ({ default: m.DevelopersDirectoryScreen }))
+);
+const DeveloperPortfolioScreen = lazy(() =>
+  import('./screens/DeveloperPortfolioScreen').then((m) => ({ default: m.DeveloperPortfolioScreen }))
+);
 const CompareScreen = lazy(() =>
   import('./screens/CompareScreen').then((m) => ({ default: m.CompareScreen }))
 );
@@ -219,6 +225,19 @@ export const TlcWorkspaceRouter: React.FC = () => {
       }
       if (/^\/site-visit-planner(?:\/|$)/i.test(path)) {
         return <SiteVisitPlannerScreen />;
+      }
+      const devPortfolioMatch = path.match(/^\/developers\/([^/?#]+)/i);
+      if (devPortfolioMatch) {
+        let devSlug = devPortfolioMatch[1];
+        try {
+          devSlug = decodeURIComponent(devSlug);
+        } catch {
+          // keep raw slug segment
+        }
+        return <DeveloperPortfolioScreen slug={devSlug} />;
+      }
+      if (/^\/developers(?:\/|$)/i.test(path)) {
+        return <DevelopersDirectoryScreen />;
       }
     }
     switch (route) {
