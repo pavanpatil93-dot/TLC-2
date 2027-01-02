@@ -79,7 +79,8 @@ export async function deleteLocalUpload(subpath: string): Promise<void> {
 
 export function getPublicLocalUploadUrl(subpath: string): string {
   const safeRel = sanitizeUploadSubpath(subpath);
-  return `/uploads/${safeRel}`;
+  const baseUrl = (process.env.MEDIA_BASE_URL || '').trim().replace(/\/+$/, '');
+  return baseUrl ? `${baseUrl}/${safeRel}` : `/uploads/${safeRel}`;
 }
 
 export function createSignedPrivateUploadUrl(

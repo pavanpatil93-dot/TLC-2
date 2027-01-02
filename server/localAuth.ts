@@ -19,7 +19,12 @@ const ACCESS_TOKEN_TTL_SEC = 60 * 60 * 24; // 24 hours
 const REFRESH_TOKEN_TTL_SEC = 60 * 60 * 24 * 30; // 30 days
 
 function resolveJwtSecret(): string {
-  const secret = (process.env.TLC_SESSION_SECRET || process.env.JWT_SECRET || '').trim();
+  const secret = (
+    process.env.SESSION_SECRET ||
+    process.env.TLC_SESSION_SECRET ||
+    process.env.JWT_SECRET ||
+    ''
+  ).trim();
   if (secret.length >= 16) return secret;
   return crypto.createHash('sha256').update(process.env.DATABASE_URL || 'tlc-local-auth').digest('hex');
 }
@@ -279,12 +284,31 @@ export function createLocalAuthService(
       if (!decoded) return null;
 
       if (pool) {
+        if (decoded.sid) {
+          const sCheck = await pool
+            .query<{ id: string }>(
+              `SELECT id::text FROM public.tlc_local_sessions
+               WHERE id::text = $1 AND revoked_at IS NULL AND expires_at > NOW()
+               LIMIT 1`,
+              [decoded.sid]
+            )
+            .catch((err) => {
+              console.error('[local-auth] session check failed:', err instanceof Error ? err.message : err);
+              return null;
+            });
+          if (sCheck && sCheck.rows.length === 0) {
+            return null;
+          }
+        }
         const r = await pool
           .query<LocalUserRow>(
             `SELECT * FROM public.tlc_local_users WHERE id::text = $1 LIMIT 1`,
             [decoded.sub]
           )
-          .catch(() => ({ rows: [] as LocalUserRow[] }));
+          .catch((err) => {
+            console.error('[local-auth] user lookup failed:', err instanceof Error ? err.message : err);
+            return { rows: [] as LocalUserRow[] };
+          });
         if (r.rows[0]) {
           const u = r.rows[0];
           return buildPrincipal({
@@ -376,7 +400,17 @@ export function createLocalAuthService(
             `SELECT * FROM public.tlc_local_users WHERE LOWER(email) = $1 LIMIT 1`,
             [normEmail]
           )
-          .catch(() => ({ rows: [] as LocalUserRow[] }));
+          .catch((err) => {
+            console.error('[local-auth] login user query failed:', err instanceof Error ? err.message : err);
+            return null;
+          });
+        if (!res) {
+          return {
+            ok: false,
+            statusCode: 503,
+            message: 'Authentication database error. Ensure 001_hostinger_auth_and_core.sql has been applied.',
+          };
+        }
         user = res.rows[0] || null;
       } else {
         user = memUsers.get(normEmail) || null;
@@ -385,44 +419,55 @@ export function createLocalAuthService(
       if (!user || !verifyPassword(password, user.password_hash)) {
         return { ok: false, statusCode: 401, message: 'Invalid email or password.' };
       }
+      if (user.status && user.status.toLowerCase() === 'suspended') {
+        return { ok: false, statusCode: 403, message: 'Your account is suspended. Contact TLC Administration.' };
+      }
       if (requireStaff && !isStaffRole(normalizeRole(user.role))) {
         return { ok: false, statusCode: 403, message: 'Staff role required.' };
+      }
+
+      if (pool) {
+        await pool
+          .query(`UPDATE public.tlc_local_users SET last_login_at = NOW() WHERE id::text = $1`, [user.id])
+          .catch(() => {});
       }
 
       const session = await createSessionForUser(user);
       return { ok: true, statusCode: 200, message: 'Signed in.', data: session };
     },
 
-    async registerWithPassword(input: {
-      email: string;
-      password: string;
+    async registerUser(payload: {
       name: string;
-      phone?: string;
+      email: string;
+      phone: string;
+      role: UserRole;
+      password: string;
       company?: string;
       reraNumber?: string;
-      role: UserRole;
-    }): Promise<AuthServiceResult<SessionPayload>> {
-      const normEmail = String(input.email || '').trim().toLowerCase();
+      deferredOnboarding?: boolean;
+      redirectOrigin?: string;
+    }): Promise<AuthServiceResult<Partial<SessionPayload>>> {
+      const normEmail = String(payload.email || '').trim().toLowerCase();
       if (!normEmail || !normEmail.includes('@')) {
         return { ok: false, statusCode: 400, message: 'Enter a valid email address.' };
       }
-      if (!input.password || input.password.length < 8) {
+      if (!payload.password || payload.password.length < 8) {
         return { ok: false, statusCode: 400, message: 'Password must be at least 8 characters.' };
       }
-      if (!isAllowedPublicRegistrationRole(input.role)) {
+      if (!isAllowedPublicRegistrationRole(payload.role)) {
         return { ok: false, statusCode: 403, message: 'Selected role cannot self-register.' };
       }
 
-      const passwordHash = hashPassword(input.password);
+      const passwordHash = hashPassword(payload.password);
       let user: LocalUserRow = {
         id: crypto.randomUUID(),
         email: normEmail,
         password_hash: passwordHash,
-        full_name: input.name.trim(),
-        phone: input.phone?.trim() || null,
-        company: input.company?.trim() || null,
-        rera_number: input.reraNumber?.trim() || null,
-        role: input.role,
+        full_name: payload.name.trim(),
+        phone: payload.phone?.trim() || null,
+        company: payload.company?.trim() || null,
+        rera_number: payload.reraNumber?.trim() || null,
+        role: payload.role,
         status: 'Active',
         email_verified: true,
       };
@@ -442,6 +487,7 @@ export function createLocalAuthService(
           if (code === '23505') {
             return { ok: false, statusCode: 409, message: 'An account with this email already exists.' };
           }
+          console.error('[local-auth] registerUser failed:', err instanceof Error ? err.message : err);
           return { ok: false, statusCode: 500, message: 'Could not create account.' };
         }
       } else {
@@ -459,6 +505,22 @@ export function createLocalAuthService(
       return { ok: true, statusCode: 200, message: 'Local accounts are verified immediately.' };
     },
 
+    async sendPhoneOtp() {
+      return {
+        ok: false,
+        statusCode: 501,
+        message: 'SMS OTP is not enabled on Hostinger local auth. Please sign in with email and password.',
+      };
+    },
+
+    async verifyPhoneOtp() {
+      return {
+        ok: false,
+        statusCode: 501,
+        message: 'SMS OTP is not enabled on Hostinger local auth. Please sign in with email and password.',
+      };
+    },
+
     async requestPasswordReset() {
       return {
         ok: true,
@@ -467,22 +529,36 @@ export function createLocalAuthService(
       };
     },
 
-    async confirmPasswordReset() {
+    async completePasswordReset() {
       return {
         ok: false,
         statusCode: 400,
-        message: 'Use the TLC admin password reset tool on Hostinger VPS.',
+        message: 'Use the TLC admin password reset tool on Hostinger VPS (scripts/seed-admin.ts).',
       };
     },
 
-    async signOut(refreshToken?: string) {
-      if (refreshToken && pool) {
+    async signOut(token?: string, refreshToken?: string) {
+      if (pool) {
+        if (token) {
+          const decoded = verifyLocalJwt(token);
+          if (decoded?.sid) {
+            await pool
+              .query(`UPDATE public.tlc_local_sessions SET revoked_at = NOW() WHERE id::text = $1`, [decoded.sid])
+              .catch(() => {});
+          }
+        }
+        if (refreshToken) {
+          const hash = crypto.createHash('sha256').update(refreshToken).digest('hex');
+          await pool
+            .query(`UPDATE public.tlc_local_sessions SET revoked_at = NOW() WHERE refresh_token_hash = $1`, [hash])
+            .catch(() => {});
+        }
+      } else if (refreshToken) {
         const hash = crypto.createHash('sha256').update(refreshToken).digest('hex');
-        await pool
-          .query(`UPDATE public.tlc_local_sessions SET revoked_at = NOW() WHERE refresh_token_hash = $1`, [hash])
-          .catch(() => {});
+        const mem = memSessions.get(hash);
+        if (mem) mem.revoked = true;
       }
       return { ok: true, statusCode: 200, message: 'Signed out.' };
     },
-  } as unknown as AuthService;
+  };
 }

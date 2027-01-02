@@ -1157,7 +1157,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       total: typeof projData.count === 'number' ? projData.count : list.length,
       commercial,
       residential,
-      source: projData.source || 'supabase-postgres',
+      source: projData.source || 'hostinger-postgres',
       fetchedAt: projData.fetchedAt || null,
     });
   };
@@ -1901,7 +1901,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
     notify(
-      'Direct account switching is disabled. Sign in with verified Supabase credentials.',
+      'Direct account switching is disabled. Sign in with verified TLC credentials.',
       'warning'
     );
   };

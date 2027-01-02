@@ -601,7 +601,7 @@ const AuthDialog: React.FC<{
                 solely to verify your account, manage enquiries, and coordinate site visits.
               </p>
               <p>
-                Authentication tokens are handled securely via Supabase Auth with HttpOnly refresh
+                Authentication tokens are handled securely via server-side sessions with HttpOnly
                 cookies. We do not sell your personal contact information.
               </p>
             </div>

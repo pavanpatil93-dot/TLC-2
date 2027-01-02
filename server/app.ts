@@ -1795,24 +1795,60 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   );
 
   // =========================================================================
-  // 2. REAL SUPABASE AUTHENTICATION (cphnghmxnylcmpusmnvl) — ZERO SIMULATED AUTH
+  // 2. HOSTINGER LOCAL POSTGRESQL AUTHENTICATION
   // =========================================================================
-  // Only the rotating refresh token persists, in a host-only, HttpOnly HTTPS cookie.
-  // All privileged API requests still require an independently verified Bearer token.
+  // Issues a signed HttpOnly `tlc_session` cookie (SameSite=Lax) plus a rotating
+  // HttpOnly `tlc_refresh` cookie backed by PostgreSQL `tlc_local_sessions`.
   const refreshCookieName = 'tlc_refresh';
-  const refreshCookieOptions = { httpOnly: true, secure: true, sameSite: 'strict' as const, path: '/api/auth' };
+  const sessionCookieName = 'tlc_session';
+  const isSecureCookie = process.env.NODE_ENV === 'production';
+  const refreshCookieOptions = {
+    httpOnly: true,
+    secure: isSecureCookie,
+    sameSite: 'lax' as const,
+    path: '/api/auth',
+  };
+  const sessionCookieOptions = {
+    httpOnly: true,
+    secure: isSecureCookie,
+    sameSite: 'lax' as const,
+    path: '/',
+  };
+  const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+  const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+  const LOGIN_MAX_FAILURES = 10;
   const readRefreshCookie = (req: Request) => {
     const part = (req.headers.cookie || '').split(';').map(v => v.trim()).find(v => v.startsWith(refreshCookieName + '='));
     if (!part) return '';
     try { return decodeURIComponent(part.slice(refreshCookieName.length + 1)); } catch { return ''; }
   };
   const sendSession = (res: Response, result: AuthServiceResult<Partial<SessionPayload>>) => {
+    if (result.ok && result.data?.accessToken && result.data.principal) {
+      res.cookie(sessionCookieName, result.data.accessToken, {
+        ...sessionCookieOptions,
+        maxAge: 24 * 60 * 60 * 1000,
+      });
+    }
     if (result.ok && result.data?.refreshToken && result.data.accessToken && result.data.principal) {
-      res.cookie(refreshCookieName, result.data.refreshToken, { ...refreshCookieOptions, maxAge: 30 * 24 * 60 * 60 * 1000 });
+      res.cookie(refreshCookieName, result.data.refreshToken, {
+        ...refreshCookieOptions,
+        maxAge: 30 * 24 * 60 * 60 * 1000,
+      });
     }
     // The refresh token must never be exposed in the browser JSON response.
     const { refreshToken: _privateRefreshToken, ...publicData } = result.data || {};
-    res.status(result.statusCode).json({ ...result, data: result.data ? publicData : undefined });
+    const minimalUser = result.data?.principal
+      ? {
+          id: result.data.principal.id,
+          email: result.data.principal.email,
+          name: result.data.principal.name,
+          role: result.data.principal.role,
+        }
+      : undefined;
+    res.status(result.statusCode).json({
+      ...result,
+      data: result.data ? { ...publicData, ...(minimalUser ? { user: minimalUser } : {}) } : undefined,
+    });
   };
   app.post('/api/auth/refresh', async (req, res) => {
     try {
@@ -1823,7 +1859,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       const token = readRefreshCookie(req);
       if (!token) { res.status(401).json({ ok: false, message: 'No saved session.' }); return; }
       const result = await authService.refreshSession(token);
-      if (result.statusCode === 401 || result.statusCode === 403) res.clearCookie(refreshCookieName, refreshCookieOptions);
+      if (result.statusCode === 401 || result.statusCode === 403) {
+        res.clearCookie(refreshCookieName, refreshCookieOptions);
+        res.clearCookie(sessionCookieName, sessionCookieOptions);
+      }
       sendSession(res, result);
     } catch (err) { handleRouteError(res, err); }
   });
@@ -1835,11 +1874,32 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         password?: string;
         requireStaff?: boolean;
       };
+      const normEmail = String(email ?? '').trim().toLowerCase();
+      const attemptKey = `${req.ip || 'ip'}:${normEmail}`;
+      const now = Date.now();
+      const entry = loginAttempts.get(attemptKey);
+      if (entry && now < entry.resetAt && entry.count >= LOGIN_MAX_FAILURES) {
+        res.status(429).json({
+          ok: false,
+          statusCode: 429,
+          message: 'Too many failed login attempts. Please wait 15 minutes and try again.',
+        });
+        return;
+      }
+
       const result = await authService.signInWithPassword(
-        String(email ?? ''),
+        normEmail,
         String(password ?? ''),
         Boolean(requireStaff)
       );
+      if (!result.ok && result.statusCode === 401) {
+        const nextCount = entry && now < entry.resetAt ? entry.count + 1 : 1;
+        loginAttempts.set(attemptKey, { count: nextCount, resetAt: now + LOGIN_WINDOW_MS });
+        await new Promise((r) => setTimeout(r, Math.min(1200, nextCount * 150)));
+      } else if (result.ok) {
+        loginAttempts.delete(attemptKey);
+      }
+
       if (result.ok && result.data?.principal && isStaffRole(result.data.principal.role)) {
         await db.recordAuditLog({
           actorId: result.data.principal.id,
@@ -2400,6 +2460,21 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   });
 
+  app.get('/api/auth/me', requireAuth, (req, res) => {
+    const p = req.principal!;
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({
+      ok: true,
+      user: {
+        id: p.id,
+        email: p.email,
+        name: p.name,
+        role: p.role,
+      },
+      principal: p,
+    });
+  });
+
   app.get('/api/auth/session', requireAuth, (req, res) => {
     res.json({
       ok: true,
@@ -2414,6 +2489,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       res.status(403).json({ok:false,message:'Invalid session request.'}); return;
     }
     res.clearCookie(refreshCookieName, refreshCookieOptions);
+    res.clearCookie(sessionCookieName, sessionCookieOptions);
     try {
       const result = await authService.signOut(req.accessToken,refreshToken);
       res.status(result.statusCode).json(result);
@@ -2721,7 +2797,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         res.json({
           ok: true,
           count: adminItems.length,
-          source: 'supabase-postgres',
+          source: 'hostinger-postgres',
           items: adminItems,
         });
         return;
@@ -2745,12 +2821,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         return {
           ok: true,
           count: verifiedPublic.length,
-          source: 'supabase-postgres',
+          source: 'hostinger-postgres',
           items: verifiedPublic,
         };
       });
       sendPublicJsonWithEtag(req, res, payload, 'public, max-age=60, stale-while-revalidate=300');
     } catch (err) {
+      console.error('[api/properties/public] database query failed:', err instanceof Error ? err.message : err);
       res.setHeader('Cache-Control', 'no-store');
       handleRouteError(res, err);
     }
@@ -4411,15 +4488,28 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         if (projectResult.status === 'fulfilled') {
           dbProjects = projectResult.value;
           dbAvailable = true;
-        } else if (!(projectResult.reason instanceof DatabaseUnavailableError)) {
-          throw projectResult.reason;
+        } else {
+          console.error(
+            '[api/projects] database project query failed:',
+            projectResult.reason instanceof Error ? projectResult.reason.message : projectResult.reason
+          );
+          if (!(projectResult.reason instanceof DatabaseUnavailableError)) {
+            throw projectResult.reason;
+          }
         }
         if (mediaResult.status === 'fulfilled') {
           approvedMedia = mediaResult.value.filter(
             (m) => m.approvedForPublic && m.approvalStatus === 'Approved'
           );
           mediaAvailable = true;
+        } else {
+          console.error(
+            '[api/projects] database media query failed:',
+            mediaResult.reason instanceof Error ? mediaResult.reason.message : mediaResult.reason
+          );
         }
+      } else {
+        console.error('[api/projects] DATABASE_URL is not configured on server.');
       }
       if (!mediaAvailable) {
         res.setHeader('Cache-Control', 'no-store');
@@ -4441,7 +4531,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         const commercialCount = storedProjects.length;
         const payload = {
           ok: true,
-          source: 'supabase-postgres',
+          source: 'hostinger-postgres',
           mediaAvailable,
           directoryFreshness: 'stored',
           count: storedProjects.length,

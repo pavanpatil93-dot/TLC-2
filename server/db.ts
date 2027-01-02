@@ -869,8 +869,8 @@ export function createPostgresRepository(
         issue: 'AUTH_FAILED',
         pgCode: pgCode ?? '28P01',
         message: /tenant or user not found/i.test(msg)
-          ? 'Supabase Pooler rejected the tenant/user format (ensure username is postgres.cphnghmxnylcmpusmnvl and region matches the project).'
-          : 'Supabase PostgreSQL authentication failed (28P01). Verify the database password in TLC_DATABASE_POOLER_URL and ensure special characters in the password are URL-encoded.',
+          ? 'PostgreSQL rejected the database username/tenant format. Verify DATABASE_URL.'
+          : 'PostgreSQL authentication failed (28P01). Verify the database password in DATABASE_URL and ensure special characters are URL-encoded.',
       };
     }
     if (pgCode === 'ECONNREFUSED' || pgCode === 'ENETUNREACH' || pgCode === 'EHOSTUNREACH') {

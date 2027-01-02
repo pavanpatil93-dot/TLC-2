@@ -1,7 +1,8 @@
 import type { Express } from 'express';
 import { loadServerConfig, ServerRuntimeConfig } from './config.js';
 import { createPostgresRepository, TlcDataRepository } from './db.js';
-import { AuthService, createSupabaseAuthService } from './auth.js';
+import { AuthService } from './auth.js';
+import { createLocalAuthService } from './localAuth.js';
 import { createMasterSheetService, MasterSheetService } from './masterSheet.js';
 import { createTlcApiApp } from './app.js';
 import { selectCommercialOperationalRows } from './operationalInventoryScope.js';
@@ -24,7 +25,7 @@ declare global {
 /**
  * Builds and caches a single server runtime container shared between:
  * - Local / Node.js server (`server.ts` with Vite dev middleware or built `/dist`)
- * - Vercel Node.js Serverless Function (`/api/index.ts` alongside Vite frontend)
+ * - Hostinger VPS PM2 process (`ecosystem.config.cjs`)
  */
 export function getServerRuntime(): TlcServerRuntime {
   if (globalThis.__tlcServerRuntime) {
@@ -38,10 +39,11 @@ export function getServerRuntime(): TlcServerRuntime {
       authServiceRef?.invalidatePrincipalCache?.(userId, email);
     },
   });
-  const authService = createSupabaseAuthService(
+  const rawPool = db.getRawPool?.() ?? null;
+  const authService = createLocalAuthService(
     config,
     (userId, email) => db.getUserProfile(userId, email),
-    { telemetry: db.getEgressTelemetryCollector?.() }
+    { pool: rawPool }
   );
   authServiceRef = authService;
   const masterSheet = createMasterSheetService(config);
@@ -60,7 +62,6 @@ export function getServerRuntime(): TlcServerRuntime {
       }
     },
   };
-  const rawPool = db.getRawPool?.() ?? null;
   const projectCleanupRepo = createPostgresProjectCleanupRepository({
     pool: rawPool,
     db,

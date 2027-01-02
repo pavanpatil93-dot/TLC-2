@@ -1,8 +1,6 @@
 /**
  * Server-only runtime configuration for The Leasing Company (TLC V2.0).
- * Uses the existing TLC2-Staging Supabase project (cphnghmxnylcmpusmnvl) with the
- * anon/publishable key for authentication and TLC_DATABASE_URL for PostgreSQL persistence.
- * Does NOT require TLC_SUPABASE_SERVICE_ROLE_KEY.
+ * Runs on Hostinger VPS with local PostgreSQL (DATABASE_URL) and local session auth.
  */
 
 export const EXPECTED_SUPABASE_PROJECT_REF = 'cphnghmxnylcmpusmnvl';

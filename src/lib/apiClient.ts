@@ -291,7 +291,7 @@ export interface AdminDashboardSummaryPayload {
     pendingWhatsappIntake?: number;
     totalPendingApprovals?: number;
   };
-  projectsSource: 'supabase-postgres' | 'tlc-master-sheet-live';
+  projectsSource: 'hostinger-postgres' | 'tlc-master-sheet-live';
   masterSheetSync: {
     lastSyncAt: string | null;
     lastSyncStatus: string;

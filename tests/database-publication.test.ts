@@ -150,7 +150,7 @@ test('database project authority serves commercial projects from DB without call
     const res = await fetch(`http://127.0.0.1:${port}/api/projects`);
     assert.equal(res.status, 200);
     const body = await res.json();
-    assert.equal(body.source, 'supabase-postgres');
+    assert.equal(body.source, 'hostinger-postgres');
     assert.equal(body.commercialCount, 1);
     assert.equal(body.projects[0].officialName, 'Gera Imperium Alpha');
     assert.equal(sheetCalls, 0);

@@ -218,21 +218,11 @@ export function createSupabaseAuthService(
   }
 
   function notConfiguredResult(): AuthServiceResult<never> {
-    if (config.supabaseUrl && !config.supabaseProjectMatchesExpected) {
-      return {
-        ok: false,
-        statusCode: 503,
-        code: 'SUPABASE_PROJECT_MISMATCH',
-        message:
-          'Configured Supabase URL does not match authorized TLC2-Staging project cphnghmxnylcmpusmnvl. Verify NEXT_PUBLIC_TLC_SUPABASE_URL and TLC_SUPABASE_URL.',
-      };
-    }
     return {
       ok: false,
       statusCode: 503,
-      code: 'SUPABASE_AUTH_NOT_CONFIGURED',
-      message:
-        'Production Supabase Auth (cphnghmxnylcmpusmnvl) is not yet configured on this server. Set NEXT_PUBLIC_TLC_SUPABASE_URL and NEXT_PUBLIC_TLC_SUPABASE_ANON_KEY on the server.',
+      code: 'AUTH_NOT_CONFIGURED',
+      message: 'Authentication service is not configured on this server. Configure DATABASE_URL and SESSION_SECRET.',
     };
   }
 
@@ -835,9 +825,23 @@ export function extractBearerToken(req: Request): string {
   return header.slice(7).trim();
 }
 
+export function extractSessionCookie(req: Request, cookieName = 'tlc_session'): string {
+  const cookieHeader = req.headers.cookie || '';
+  const part = cookieHeader
+    .split(';')
+    .map((v) => v.trim())
+    .find((v) => v.startsWith(`${cookieName}=`));
+  if (!part) return '';
+  try {
+    return decodeURIComponent(part.slice(cookieName.length + 1));
+  } catch {
+    return '';
+  }
+}
+
 export function createAuthMiddlewares(authService: AuthService) {
   const attachPrincipal = async (req: Request, _res: Response, next: NextFunction) => {
-    const token = extractBearerToken(req);
+    const token = extractBearerToken(req) || extractSessionCookie(req, 'tlc_session');
     req.accessToken = token || undefined;
     if (!token) {
       req.principal = null;
@@ -857,7 +861,7 @@ export function createAuthMiddlewares(authService: AuthService) {
       res.status(401).json({
         ok: false,
         code: 'UNAUTHORIZED',
-        message: 'Authentication required. Sign in with a valid Supabase session.',
+        message: 'Authentication required. Sign in with a valid TLC session.',
       });
       return;
     }
