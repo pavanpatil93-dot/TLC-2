@@ -39,15 +39,8 @@ export function buildNanoBananaPrompt(input: NanoBananaImageOptions): string {
   ].join(' ');
 }
 
-function getSupabaseStorageConfig(): { url: string; serviceKey: string } | null {
-  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').replace(/\/+$/, '');
-  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-  if (!url || !serviceKey) return null;
-  return { url, serviceKey };
-}
-
 /**
- * Uploads raw image bytes to Supabase Storage `news-media/<slug>.<ext>` with 1-year immutable caching.
+ * Saves raw image bytes to local VPS disk storage (`news-media/<slug>.<ext>`).
  */
 export async function uploadNewsImageToSupabase(params: {
   slug: string;
@@ -55,9 +48,7 @@ export async function uploadNewsImageToSupabase(params: {
   contentType: string;
   fetchImpl?: typeof fetch;
 }): Promise<{ publicUrl: string; storagePath: string } | null> {
-  const cfg = getSupabaseStorageConfig();
-  if (!cfg) return null;
-
+  const { saveLocalUpload } = await import('../storageLocal.js');
   const ext = params.contentType.includes('webp')
     ? 'webp'
     : params.contentType.includes('jpeg') || params.contentType.includes('jpg')
@@ -65,32 +56,12 @@ export async function uploadNewsImageToSupabase(params: {
       : 'png';
   const safeSlug = params.slug.replace(/[^a-z0-9-]+/gi, '-').toLowerCase().slice(0, 80);
   const storagePath = `news-media/${safeSlug}.${ext}`;
-  const bucket = 'news-media';
-  const objectPath = `${safeSlug}.${ext}`;
-  const uploadUrl = `${cfg.url}/storage/v1/object/${bucket}/${objectPath}`;
-  const doFetch = params.fetchImpl ?? fetch;
-
-  const res = await doFetch(uploadUrl, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${cfg.serviceKey}`,
-      apikey: cfg.serviceKey,
-      'Content-Type': params.contentType,
-      'x-upsert': 'true',
-      'cache-control': '31536000',
-    },
-    body: new Uint8Array(params.buffer),
-  });
-
-  if (!res.ok) {
-    console.warn(`[news:image] Supabase upload failed (${res.status}) for ${storagePath}`);
+  try {
+    const saved = await saveLocalUpload(storagePath, params.buffer);
+    return { publicUrl: saved.publicUrl, storagePath: saved.objectPath };
+  } catch {
     return null;
   }
-
-  return {
-    publicUrl: `${cfg.url}/storage/v1/object/public/${bucket}/${objectPath}`,
-    storagePath,
-  };
 }
 
 /**

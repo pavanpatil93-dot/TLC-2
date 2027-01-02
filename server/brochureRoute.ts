@@ -5,7 +5,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { createClient } from '@supabase/supabase-js';
+import {
+  createSignedPrivateUploadUrl,
+  getPublicLocalUploadUrl,
+  saveLocalUpload,
+} from './storageLocal.js';
 import type { Pool } from 'pg';
 import { UserRole, type DirectoryProject } from '../src/types/tlc.js';
 import type { ServerRuntimeConfig } from './config.js';
@@ -128,53 +132,24 @@ export interface BrochureStorageAdapter {
 }
 
 function createSupabaseStorageAdapter(
-  config: ServerRuntimeConfig
-): BrochureStorageAdapter | null {
-  const url = config.supabaseUrl?.trim();
-  const key = (
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.TLC_SUPABASE_SERVICE_ROLE_KEY ||
-    ''
-  ).trim();
-  if (!url || !key || url.includes('example.supabase.co')) return null;
-
-  const client = createClient(url, key, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-  const bucket = process.env.TLC_STORAGE_BUCKET?.trim() || DEFAULT_STORAGE_BUCKET;
-
+  _config: ServerRuntimeConfig
+): BrochureStorageAdapter {
   return {
     async uploadPublicPage(projectId, pageNumber, buffer, contentType) {
       const safeId = projectId.replace(/[^a-zA-Z0-9_-]/g, '_');
       const ext = contentType.includes('webp') ? 'webp' : 'png';
       const objectPath = `${safeId}/brochure-pages/page-${String(pageNumber).padStart(2, '0')}.${ext}`;
-      const { error } = await client.storage.from(bucket).upload(objectPath, buffer, {
-        contentType,
-        upsert: true,
-        cacheControl: '31536000',
-      });
-      if (error) throw new Error(error.message);
-      const { data } = client.storage.from(bucket).getPublicUrl(objectPath);
-      return data.publicUrl;
+      await saveLocalUpload(objectPath, buffer);
+      return getPublicLocalUploadUrl(objectPath);
     },
     async uploadPrivatePdf(projectId, buffer) {
       const safeId = projectId.replace(/[^a-zA-Z0-9_-]/g, '_');
       const objectPath = `private-brochures/${safeId}/brochure.pdf`;
-      const { error } = await client.storage.from(bucket).upload(objectPath, buffer, {
-        contentType: 'application/pdf',
-        upsert: true,
-      });
-      if (error) throw new Error(error.message);
+      await saveLocalUpload(objectPath, buffer);
       return objectPath;
     },
     async createSignedPdfUrl(privatePdfPath, expiresInSeconds) {
-      const { data, error } = await client.storage
-        .from(bucket)
-        .createSignedUrl(privatePdfPath, expiresInSeconds);
-      if (error || !data?.signedUrl) {
-        throw new Error(error?.message || 'Failed to generate signed brochure URL.');
-      }
-      return data.signedUrl;
+      return createSignedPrivateUploadUrl(privatePdfPath, expiresInSeconds);
     },
   };
 }

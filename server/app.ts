@@ -69,6 +69,7 @@ import { createProjectUnitMasterRouter } from './projectUnitMasterRoute.js';
 import { createClientShortlistRouter } from './clientShortlistRoute.js';
 import { createCommercialRequirementsRouter } from './commercialRequirementsRoute.js';
 import { createLeaseCheckerRouter } from './leaseCheckerRoute.js';
+import { createLocalUploadsRouter } from './storageLocal.js';
 import {
   createInMemoryWhatsAppIntakeQueueStore,
   createMetaCloudMediaAdapter,
@@ -7831,6 +7832,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }),
   );
   app.use(createLeaseCheckerRouter());
+  app.use(createLocalUploadsRouter());
 
   const renderDeveloperInviteOgHtml = async (
     req: express.Request,

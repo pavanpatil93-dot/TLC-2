@@ -1,5 +1,13 @@
-import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
 import type { NextFunction, Request, Response } from 'express';
+export interface LocalAuthUser {
+  id: string;
+  email?: string;
+  phone?: string;
+  user_metadata?: Record<string, unknown>;
+  app_metadata?: Record<string, unknown>;
+  email_confirmed_at?: string | null;
+}
+type User = LocalAuthUser;
 import { authCallbackUrl } from './authRedirect.js';
 import { revokeCurrentSession } from './authLogout.js';
 import {
@@ -192,17 +200,9 @@ export function createSupabaseAuthService(
     telemetry: options.telemetry,
   });
 
-  function createStatelessClient(): SupabaseClient | null {
-    if (!config.supabaseUrl || !config.supabaseAnonKey || !config.supabaseProjectMatchesExpected) {
-      return null;
-    }
-    return createClient(config.supabaseUrl, config.supabaseAnonKey, {
-      auth: {
-        persistSession: false,
-        autoRefreshToken: false,
-        detectSessionInUrl: false,
-      },
-    });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  function createStatelessClient(): Record<string, any> | null {
+    return null;
   }
 
   function invalidateCachedPrincipal(userId?: string, email?: string, rawToken?: string): void {

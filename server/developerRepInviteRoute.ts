@@ -112,8 +112,7 @@ export function createDeveloperRepSessionSigner(secretSeed?: string) {
   const secret =
     (secretSeed && secretSeed.trim()) ||
     process.env.TLC_SESSION_SECRET ||
-    process.env.TLC_SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.JWT_SECRET ||
     crypto.randomBytes(32).toString('hex');
 
   function sign(payloadB64: string): string {

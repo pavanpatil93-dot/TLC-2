@@ -1,6 +1,6 @@
 import express, { Router, type Request, type Response } from 'express';
 import crypto from 'node:crypto';
-import { createClient } from '@supabase/supabase-js';
+import { saveLocalUpload } from '../storageLocal.js';
 import type { Pool } from 'pg';
 import {
   type AiPropertyParsePayload,
@@ -875,25 +875,6 @@ export function createMetaCloudMediaAdapter(config: {
     DEFAULT_STORAGE_BUCKET
   ).trim();
 
-  const supabaseUrl = (
-    config.serverConfig.supabaseUrl ||
-    process.env.TLC_SUPABASE_URL ||
-    process.env.SUPABASE_URL ||
-    ''
-  ).trim();
-  const supabaseKey = (
-    process.env.TLC_SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    ''
-  ).trim();
-
-  const supabaseClient =
-    supabaseUrl && supabaseKey
-      ? createClient(supabaseUrl, supabaseKey, {
-          auth: { persistSession: false, autoRefreshToken: false },
-        })
-      : null;
-
   return {
     async downloadMedia(mediaId) {
       if (!accessToken) throw new Error('TLC_WHATSAPP_ACCESS_TOKEN is not configured.');
@@ -923,17 +904,8 @@ export function createMetaCloudMediaAdapter(config: {
     async uploadToStorage({ sha256, mimeType, buffer }) {
       const ext = mimeToExt(mimeType);
       const objectPath = `whatsapp-intake/${sha256}.${ext}`;
-      if (!supabaseClient) {
-        // Safe degraded path when storage credentials are absent (e.g. local dev)
-        return objectPath;
-      }
-      const { error } = await supabaseClient.storage.from(bucket).upload(objectPath, buffer, {
-        contentType: mimeType,
-        upsert: true,
-        cacheControl: '31536000',
-      });
-      if (error) throw new Error(`Supabase Storage upload failed: ${error.message}`);
-      return objectPath;
+      const saved = await saveLocalUpload(objectPath, buffer);
+      return saved.objectPath;
     },
 
     async sendWhatsAppReply(toPhone, body) {

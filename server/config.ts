@@ -276,8 +276,11 @@ export function loadServerConfig(): ServerRuntimeConfig {
   const supabaseAnonKey =
     tlcAnonKey || nextPublicAnonKey || tlcPublishableKey || nextPublicPublishableKey || previewKey;
 
-  // Explicit pooler override lets a newly injected secret supersede a stale legacy URI.
-  // If supplied (non-empty) but invalid, fail closed rather than silently using the legacy connection.
+  const rawLocalDbEnv = unwrapPgEnvInput(process.env.DATABASE_URL, [
+    'DATABASE_URL',
+    'TLC_DATABASE_URL',
+    'TLC_DATABASE_POOLER_URL',
+  ]);
   const rawPoolerEnv = unwrapPgEnvInput(process.env.TLC_DATABASE_POOLER_URL, [
     'TLC_DATABASE_POOLER_URL',
     'TLC_DATABASE_URL',
@@ -288,15 +291,9 @@ export function loadServerConfig(): ServerRuntimeConfig {
     'TLC_DATABASE_POOLER_URL',
     'DATABASE_URL',
   ]);
-  const hasPoolerOverride = rawPoolerEnv.length > 0;
-  const candidateRawDb = hasPoolerOverride ? rawPoolerEnv : rawPrimaryDbEnv;
+  const candidateRawDb = rawLocalDbEnv || rawPoolerEnv || rawPrimaryDbEnv;
   const normalizedDbUrl = normalizePostgresUri(candidateRawDb);
-  const poolerStatus = classifyDatabaseUrlSafe(normalizedDbUrl);
-  const validOverride =
-    !hasPoolerOverride ||
-    ((poolerStatus.hostType === 'session-pooler' || poolerStatus.hostType === 'transaction-pooler') &&
-      poolerStatus.poolerUserScoped);
-  const databaseUrl = validOverride && isValidPostgresUrl(normalizedDbUrl) ? normalizedDbUrl : '';
+  const databaseUrl = isValidPostgresUrl(normalizedDbUrl) ? normalizedDbUrl : '';
 
   const configuredSheetId = extractGoogleSheetId(
     process.env.TLC_MASTER_SHEET_ID || process.env.TLC_GOOGLE_MASTER_SHEET_ID,
@@ -510,7 +507,6 @@ const SAFE_GIT_COMMIT_REGEX = /^[0-9a-f]{7,40}$/i;
 
 const RELEASE_COMMIT_ENV_KEYS = [
   'TLC_RELEASE_COMMIT',
-  'RENDER_GIT_COMMIT',
   'VERCEL_GIT_COMMIT_SHA',
   'GIT_COMMIT_SHA',
   'COMMIT_SHA',

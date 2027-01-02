@@ -7,14 +7,14 @@ import { createTlcApiApp, type TlcServerDeps } from '../server/app.js';
 test('resolveSafeReleaseCommit accepts valid 7..40 hex commit SHAs and rejects malformed or secret values', () => {
   assert.equal(resolveSafeReleaseCommit({}), null);
   assert.equal(
-    resolveSafeReleaseCommit({ RENDER_GIT_COMMIT: '  F59B5780A1B8EF2194A879B970409B644190837F  ' }),
+    resolveSafeReleaseCommit({ TLC_RELEASE_COMMIT: '  F59B5780A1B8EF2194A879B970409B644190837F  ' }),
     'f59b5780a1b8ef2194a879b970409b644190837f'
   );
   assert.equal(resolveSafeReleaseCommit({ VERCEL_GIT_COMMIT_SHA: '527f3ed' }), '527f3ed');
   assert.equal(
     resolveSafeReleaseCommit({
       TLC_RELEASE_COMMIT: 'abcdef1',
-      RENDER_GIT_COMMIT: '1234567890abcdef1234567890abcdef12345678',
+      GIT_COMMIT_SHA: '1234567890abcdef1234567890abcdef12345678',
     }),
     'abcdef1'
   );
@@ -23,7 +23,7 @@ test('resolveSafeReleaseCommit accepts valid 7..40 hex commit SHAs and rejects m
   assert.equal(
     resolveSafeReleaseCommit({
       TLC_RELEASE_COMMIT: 'ghp_superSecretTokenValue1234567890',
-      RENDER_GIT_COMMIT: 'postgres://user:pass@host:5432/db',
+      COMMIT_SHA: 'postgres://user:pass@host:5432/db',
       VERCEL_GIT_COMMIT_SHA: '123456', // 6 chars < 7
       GIT_COMMIT_SHA: 'a'.repeat(41), // 41 chars > 40
     }),
@@ -32,7 +32,7 @@ test('resolveSafeReleaseCommit accepts valid 7..40 hex commit SHAs and rejects m
   assert.equal(
     resolveSafeReleaseCommit({
       TLC_RELEASE_COMMIT: 'not-a-valid-sha',
-      RENDER_GIT_COMMIT: '527f3ed',
+      GIT_COMMIT_SHA: '527f3ed',
     }),
     '527f3ed'
   );
@@ -40,7 +40,7 @@ test('resolveSafeReleaseCommit accepts valid 7..40 hex commit SHAs and rejects m
 
 test('GET /api/health exposes sanitized releaseCommit at top level and under integrations', async () => {
   const savedEnv: Record<string, string | undefined> = {};
-  const keys = ['TLC_RELEASE_COMMIT', 'RENDER_GIT_COMMIT', 'VERCEL_GIT_COMMIT_SHA', 'GIT_COMMIT_SHA', 'COMMIT_SHA'];
+  const keys = ['TLC_RELEASE_COMMIT', 'VERCEL_GIT_COMMIT_SHA', 'GIT_COMMIT_SHA', 'COMMIT_SHA'];
   for (const k of keys) {
     savedEnv[k] = process.env[k];
     delete process.env[k];
@@ -93,8 +93,8 @@ test('GET /api/health exposes sanitized releaseCommit at top level and under int
     assert.equal(bodyNull.releaseCommit, null);
     assert.equal(bodyNull.integrations.releaseCommit, null);
 
-    // 2. Valid RENDER_GIT_COMMIT -> normalized hex SHA
-    process.env.RENDER_GIT_COMMIT = '527F3ED0123456789ABCDEF0123456789ABCDEF0';
+    // 2. Valid TLC_RELEASE_COMMIT -> normalized hex SHA
+    process.env.TLC_RELEASE_COMMIT = '527F3ED0123456789ABCDEF0123456789ABCDEF0';
     const resSha = await fetch(healthUrl);
     assert.equal(resSha.status, 200);
     const bodySha = await resSha.json();
@@ -102,7 +102,7 @@ test('GET /api/health exposes sanitized releaseCommit at top level and under int
     assert.equal(bodySha.integrations.releaseCommit, '527f3ed0123456789abcdef0123456789abcdef0');
 
     // 3. Invalid secret-like string -> sanitized to null (zero leak)
-    process.env.RENDER_GIT_COMMIT = 'secret_value_that_must_never_appear';
+    process.env.TLC_RELEASE_COMMIT = 'secret_value_that_must_never_appear';
     const resInvalid = await fetch(healthUrl);
     const textInvalid = await resInvalid.text();
     assert.doesNotMatch(textInvalid, /secret_value_that_must_never_appear/);
