@@ -70,6 +70,7 @@ import { createClientShortlistRouter } from './clientShortlistRoute.js';
 import { createCommercialRequirementsRouter } from './commercialRequirementsRoute.js';
 import { createLeaseCheckerRouter } from './leaseCheckerRoute.js';
 import { createLocalUploadsRouter } from './storageLocal.js';
+import { runAutoSyncInventory } from './autoSyncInventory.js';
 import {
   createInMemoryWhatsAppIntakeQueueStore,
   createMetaCloudMediaAdapter,
@@ -7833,6 +7834,41 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   );
   app.use(createLeaseCheckerRouter());
   app.use(createLocalUploadsRouter());
+
+  // Admin-only 1-click Google Sheet -> Hostinger PostgreSQL auto-sync endpoint
+  app.post('/api/admin/sync-master-sheet', async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const principal = req.principal;
+    if (
+      !principal ||
+      principal.status !== 'Active' ||
+      (principal.role !== UserRole.ADMIN && principal.role !== UserRole.SUPER_ADMIN)
+    ) {
+      res.status(principal ? 403 : 401).json({
+        ok: false,
+        code: 'ADMIN_REQUIRED',
+        message: 'Only active Admin or Super Admin accounts can trigger Master Sheet sync.',
+      });
+      return;
+    }
+
+    const dryRun = Boolean(req.body?.dryRun);
+    try {
+      const summary = await runAutoSyncInventory({
+        pool: crmPgPool,
+        dryRun,
+      });
+      if (!dryRun && typeof (db as { invalidateEgressCache?: (scope?: string) => void }).invalidateEgressCache === 'function') {
+        (db as { invalidateEgressCache: (scope?: string) => void }).invalidateEgressCache('projects');
+        (db as { invalidateEgressCache: (scope?: string) => void }).invalidateEgressCache('properties');
+      }
+      res.json({ ok: true, summary });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Master Sheet sync failed.';
+      console.error('[auto-sync-inventory] admin endpoint error:', message);
+      res.status(500).json({ ok: false, code: 'SYNC_FAILED', message });
+    }
+  });
 
   const renderDeveloperInviteOgHtml = async (
     req: express.Request,
